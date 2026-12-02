@@ -140,6 +140,45 @@ def main(args):
                 rows.append(dict(date=datefmt(d),n=n,bias=100*math.log(p/ema),ma200=(100*(p/ma200-1) if ma200 else None),drawdown=(100*(p/high-1) if high else None)))
         for r,p in zip(rows,rank_exp([r["bias"] for r in rows])):r["percentile"]=p
         if rows:bias[k]=dict(name=MARKETS[k],type="market",rows=rows)
+    # Current daily valuations and historical percentiles for every active covered stock.
+    # Use actual dates; never label a short pilot as complete 3/5/10-year history.
+    from array import array
+    current_rows={r["ts_code"]:r for r in latest_rows}
+    histories={k:[array("I"),array("d"),array("d"),array("d")] for k in current_rows}
+    for day,raw in con.execute("select d, rows from daily where d>=? and d<=? order by d",(args.start,last_day)):
+        for r in json.loads(raw):
+            h=histories.get(r["ts_code"])
+            if h is None:continue
+            h[0].append(int(day))
+            for a,key in zip(h[1:],("pe_ttm","pb","dv_ttm")):
+                v=r.get(key)
+                a.append(float(v) if finite(v) and (v>=0 if key=="dv_ttm" else v>0) else float("nan"))
+    current_valuation={}
+    end_date=pd.Timestamp(datefmt(last_day))
+    for code,r in current_rows.items():
+        info=master.get(code,{})
+        h=histories[code];days=np.asarray(h[0]);vals=[np.asarray(x) for x in h[1:]]
+        periods={}
+        for years in (3,5,10):
+            cutoff=int((end_date-pd.DateOffset(years=years)).strftime("%Y%m%d"))
+            selected=days>=cutoff
+            actual=days[selected]
+            metrics={}
+            for key,series in zip(("pe","pb","yieldPct"),vals):
+                a=series[selected];a=a[np.isfinite(a)]
+                c=r.get({"pe":"pe_ttm","pb":"pb","yieldPct":"dv_ttm"}[key])
+                n=len(a)
+                if n<60 or not finite(c) or (c<0 if key=="yieldPct" else c<=0):
+                    metrics[key]=dict(n=n,rank=None,quantiles=None)
+                else:
+                    rank=100*(int(np.count_nonzero(a<c))+(int(np.count_nonzero(a==c))+1)/2)/n
+                    metrics[key]=dict(n=n,rank=round(rank,2),quantiles=[round(float(x),4) for x in np.quantile(a,[.10,.25,.50,.75,.90])])
+            list_date=info.get("list_date")
+            listed=int(list_date) if isinstance(list_date,str) and re.fullmatch(r"[0-9]{8}",list_date) else None
+            coverage="complete_window" if int(args.start)<=cutoff else ("since_listing" if listed and listed>=int(args.start) else "partial")
+            periods[str(years)]=dict(start=datefmt(str(actual[0])) if len(actual) else None,end=datefmt(last_day),coverage=coverage,metrics=metrics)
+        industry=info.get("industry") or "未知"
+        current_valuation[code]=dict(name=info.get("name",code),industry=industry,primary="pb" if "银行" in industry else "pe",date=datefmt(last_day),price=r.get("close"),pe=r.get("pe_ttm"),pb=r.get("pb"),yieldPct=r.get("dv_ttm"),periods=periods)
     # Exact individual daily valuation series, fetched for selected tickers only.
     valuation={}
     selected=[x.strip().upper() for x in args.codes.split(",") if x.strip()]
@@ -153,9 +192,9 @@ def main(args):
         valuation[code]=dict(name=info.get("name",code),industry=industry,primary="pb" if "银行" in industry else "pe_ttm",rows=[dict(date=datefmt(r["trade_date"]),pe=r.get("pe_ttm"),pb=r.get("pb"),yieldPct=r.get("dv_ttm"),cap=r.get("total_mv"),close=r.get("close")) for r in rr])
     if args.start>"20170131":warnings.append("试运行历史起点较晚；情绪和乖离分位仅比较实际可用历史，不可与完整版直接比较。")
     warnings.append("无行情的股票日期不跨日计算收益；停牌日价格和历史成分/行业缺失尚未补全。")
-    payload=dict(source="Tushare Pro（个人研究）",basis="post_adjusted",mode="expanding",asOf=datefmt(last_day),historyStart=datefmt(dates[0]),synthetic=False,sentiment=sent,bias=bias,warnings=warnings,valuation=valuation,audit=dict(sessions=len(dates),latest_rows=len(latest_rows),excluded_observations=skipped))
+    payload=dict(source="Tushare Pro（个人研究）",basis="post_adjusted",mode="expanding",asOf=datefmt(last_day),historyStart=datefmt(dates[0]),synthetic=False,sentiment=sent,bias=bias,warnings=warnings,valuation=valuation,current_valuation=current_valuation,audit=dict(sessions=len(dates),latest_rows=len(latest_rows),excluded_observations=skipped))
     if args.check_only:
-        print("VALIDATED session count",len(dates),"latest universe",len(latest_rows),"sentiment lengths",{k:len(v) for k,v in sent.items()},"bias lengths",{k:len(v["rows"]) for k,v in bias.items()},"valuation samples",{k:len(v["rows"]) for k,v in valuation.items()})
+        print("VALIDATED current valuation stocks",len(current_valuation));print("VALIDATED session count",len(dates),"latest universe",len(latest_rows),"sentiment lengths",{k:len(v) for k,v in sent.items()},"bias lengths",{k:len(v["rows"]) for k,v in bias.items()},"valuation samples",{k:len(v["rows"]) for k,v in valuation.items()})
     else:
         out=Path(args.out);out.parent.mkdir(parents=True,exist_ok=True)
         tmp=out.with_suffix(".tmp");tmp.write_text(json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")),encoding="utf-8");tmp.replace(out)

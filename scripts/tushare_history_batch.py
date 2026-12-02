@@ -111,8 +111,11 @@ def backfill(token, cache, status_file, start, end, batch_size):
                 processed.append(day)
                 print("COMMITTED trading date",day,"rows",len(rows),flush=True)
         except Exception as exc:
-            state="error"
             error_category=type(exc).__name__
+            # Include a short, token-redacted diagnostic; no paid rows or quotes.
+            # This is a bounded smoke test: actionable failure information
+            # is far more useful than exit code 1 or a second archive failure.
+            error_hint=str(exc).replace(token,"[REDACTED]")[:300]
             raise
         finally:
             stored={d for (d,) in db.execute("SELECT d FROM daily WHERE d>=? AND d<=?",
@@ -131,7 +134,10 @@ def backfill(token, cache, status_file, start, end, batch_size):
                 nextMissingDate=next((d for d in days if d not in stored),None),
                 historicalDatabaseBuilt=(left==0),
                 safeMetadataOnly=True)
-            if "error_category" in locals(): safe["errorType"]=error_category
+            if "error_category" in locals():
+                safe["errorType"]=error_category
+                safe["errorAtTradeDate"]=batch[len(processed)] if len(processed)<len(batch) else None
+                safe["errorHint"]=error_hint
             save_status(status_file,safe)
             print("BACKFILL_PROGRESS",safe["state"],done,"/",len(days),
                   "remaining",left,flush=True)

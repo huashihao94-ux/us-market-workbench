@@ -1,0 +1,34 @@
+{
+  "sessions": 2407,
+  "asOf": "2026-12-02",
+  "simulatedMemberships": true,
+  "memberSnapshots": {
+    "chinext100": 12,
+    "star50": 24
+  },
+  "missingMarkets": [
+    "chinext100",
+    "star50"
+  ],
+  "lowConstituentCoverage": [],
+  "brokenBaskets": {
+    "star50": {
+      "date": "2021-01-06",
+      "reason": "missing held constituent price",
+      "count": 1
+    },
+    "chinext100": {
+      "date": "2021-07-19",
+      "reason": "missing held constituent price",
+      "count": 2
+    }
+  },
+  "industryCoverage": 0.9927559626847452,
+  "industryLatestCoverage": 1.0,
+  "industrySeries": 31,
+  "industryMedian": 0.042131528852240946,
+  "industryBelowEMA20": 15,
+  "fullPDFVerified": false,
+  "generatedAt": "2026-12-02T23:35:56.978556+08:00",
+  "state": "partial_pdf_model"
+}

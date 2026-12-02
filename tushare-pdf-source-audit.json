@@ -1,0 +1,117 @@
+{
+  "generatedAt": "2026-12-02T22:53:33.794665+08:00",
+  "probes": {
+    "chinext100_weights": {
+      "ok": true,
+      "periods": [
+        {
+          "start": "20210101",
+          "end": "20210201",
+          "snapshotCounts": {
+            "20210129": 100
+          },
+          "expected": 100,
+          "complete": true
+        },
+        {
+          "start": "20260601",
+          "end": "20260701",
+          "snapshotCounts": {
+            "20260630": 100
+          },
+          "expected": 100,
+          "complete": true
+        }
+      ],
+      "frequency": "monthly; effective rebalances still need official notices"
+    },
+    "star50_weights": {
+      "ok": true,
+      "periods": [
+        {
+          "start": "20210101",
+          "end": "20210201",
+          "snapshotCounts": {
+            "20210129": 50
+          },
+          "expected": 50,
+          "complete": true
+        },
+        {
+          "start": "20260601",
+          "end": "20260701",
+          "snapshotCounts": {
+            "20260630": 50
+          },
+          "expected": 50,
+          "complete": true
+        }
+      ],
+      "frequency": "monthly; effective rebalances still need official notices"
+    },
+    "historical_industry": {
+      "ok": false,
+      "error": ""
+    },
+    "industry_taxonomy": {
+      "ok": true,
+      "rows": 31,
+      "columns": [
+        "index_code",
+        "industry_name",
+        "level",
+        "industry_code",
+        "is_pub",
+        "parent_code",
+        "src"
+      ]
+    },
+    "delisted_stock_listing_metadata": {
+      "ok": true,
+      "rows": 344,
+      "columns": [
+        "ts_code",
+        "list_date",
+        "delist_date",
+        "industry"
+      ]
+    },
+    "historical_st": {
+      "ok": true,
+      "rows": 68,
+      "columns": [
+        "ts_code",
+        "trade_date"
+      ]
+    },
+    "historical_turnover": {
+      "ok": true,
+      "rows": 2877,
+      "columns": [
+        "ts_code",
+        "trade_date",
+        "amount",
+        "close"
+      ]
+    },
+    "historical_market_cap": {
+      "ok": true,
+      "rows": 2832,
+      "columns": [
+        "ts_code",
+        "trade_date",
+        "total_mv"
+      ]
+    },
+    "historical_adjustment": {
+      "ok": true,
+      "rows": 3031,
+      "columns": [
+        "ts_code",
+        "trade_date",
+        "adj_factor"
+      ]
+    }
+  },
+  "allRequiredDataValidated": false
+}

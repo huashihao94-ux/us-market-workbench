@@ -1,4 +1,5 @@
 name: Tushare two-day database smoke test (NO full backfill)
+# Diagnostic rerun: report the first failed date/field without exposing prices.
 on:
   push:
     branches: [main]

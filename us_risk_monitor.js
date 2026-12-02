@@ -23,14 +23,34 @@ function events(s,unit){
  if(!s?.events?.length)return '<p class="muted small">当前数据源没有足够完整的股灾阶段历史，暂不显示。</p>';
  return '<table><thead><tr><th>阶段（预设观察窗口）</th><th>阶段最高</th><th>阶段最低</th><th>当前－阶段最高</th><th>当前－阶段最低</th><th>同期指数最大回撤</th></tr></thead><tbody>'+s.events.map(e=>'<tr><td>'+esc(e.name)+'</td><td>'+fmt(e.high.value)+unit+'<br><small>'+esc(e.high.date)+'</small></td><td>'+fmt(e.low.value)+unit+'<br><small>'+esc(e.low.date)+'</small></td><td>'+fmt(s.value-e.high.value)+(unit==="%"?"百分点":"")+'</td><td>'+fmt(s.value-e.low.value)+(unit==="%"?"百分点":"")+'</td><td>'+fmt(e.drawdown)+'%</td></tr>').join("")+'</tbody></table>';
 }
+function peakChart(s){
+ const id="sharpeChart";if(charts[id]){charts[id].destroy();delete charts[id]}
+ if(!window.Chart||!s?.history?.length)return;
+ const rows=s.history.filter(r=>Number.isFinite(r.v)),n=rows.length,pre=126,post=252;
+ const make=(idx)=>rows.slice(Math.max(0,idx-pre),Math.min(n,idx+post+1)).map(r=>({x:rows.indexOf(r)-idx,y:r.v,d:r.d}));
+ let start=Math.max(0,n-252),cur=start;
+ for(let i=start+1;i<n;i++)if(rows[i].v>=rows[cur].v)cur=i;
+ const seen=new Set(),sets=[],colors=["#8296ad","#c0a1b1","#b8a880","#8f9ac0","#94b4a2","#ae91bd"];
+ const historical=(p,name,color)=>{const idx=rows.findIndex(r=>r.d===p?.date);if(idx<0||seen.has(idx)||idx===cur)return;seen.add(idx);sets.push({label:name,data:make(idx),borderColor:color,borderWidth:1.5,pointRadius:0,pointHoverRadius:4,tension:0,spanGaps:false})};
+ historical(s.high,"全样本最高峰","#ffbd69");
+ for(const [i,e] of (s.events||[]).entries())historical(e.high,e.name,colors[i%colors.length]);
+ const now=make(cur);
+ sets.push({label:"当前周期（截至 "+s.asof+"）",data:now,borderColor:"#62d8e7",borderWidth:3.5,pointRadius:0,pointHoverRadius:5,tension:0,spanGaps:false,order:-2});
+ sets.push({label:"最新值 "+fmt(s.value),data:[now.at(-1)],showLine:false,pointRadius:6,pointBackgroundColor:"#68d5b0",borderColor:"#68d5b0",order:-3});
+ sets.push({label:"历史最高水平 "+fmt(s.high.value),data:[{x:-pre,y:s.high.value},{x:post,y:s.high.value}],borderColor:"#ffbd69",borderDash:[6,5],borderWidth:1,pointRadius:0,order:5});
+ sets.push({label:"历史最低水平 "+fmt(s.low.value),data:[{x:-pre,y:s.low.value},{x:post,y:s.low.value}],borderColor:"#ff7789",borderDash:[6,5],borderWidth:1,pointRadius:0,order:5});
+ const guide={id:"peakGuide",beforeDatasetsDraw(c){const {ctx,scales,chartArea}=c;const x=scales.x.getPixelForValue(0);ctx.save();ctx.strokeStyle="#a8b6c9";ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(x,chartArea.top);ctx.lineTo(x,chartArea.bottom);ctx.stroke();ctx.restore()}};
+ charts[id]=new Chart($(id),{type:"line",data:{datasets:sets},plugins:[guide],options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:"nearest",intersect:false},scales:{x:{type:"linear",min:-pre,max:post,title:{display:true,text:"相对峰值的交易日（峰前 ← 0 → 峰后）",color:"#90a1b6"},ticks:{stepSize:63,color:"#9aacc1",callback:v=>v===0?"峰值":v>0?"+"+v:v},grid:{color:"#27364b"}},y:{title:{display:true,text:"252日滚动夏普比率",color:"#90a1b6"},ticks:{color:"#9aacc1"},grid:{color:"#27364b"}}},plugins:{legend:{position:"bottom",labels:{color:"#bdccdd",boxWidth:14}},tooltip:{callbacks:{title:items=>{const r=items[0].raw;return (r.d||"参考水平")+" · "+(r.x===0?"峰值日":"相对峰值 "+r.x+" 日")},label:item=>item.dataset.label+"："+fmt(item.parsed.y)}}}}});
+ $("sharpeCycle").textContent="当前周期峰值 "+fmt(rows[cur].v)+"（"+rows[cur].d+"） · 最新 "+fmt(s.value)+" · 距本轮峰值 "+fmt(s.value-rows[cur].v)+" · 峰后 "+(n-1-cur)+" 个交易日。";
+}
 function render(){
  const t=data?.treasury,v=data?.vix,s=data?.sharpe?.[$("sharpeIndex").value],year=Number($("riskYears").value);
  $("sharpeDate").textContent=label(s);$("treasuryDate").textContent=label(t);$("vixDate").textContent=label(v);
  $("sharpeValue").textContent=s?fmt(s.value):"—";
- $("sharpeMetrics").innerHTML=s?metric("样本历史最高",fmt(s.high.value),s.high.date)+metric("距历史最高",fmt(s.value-s.high.value),"比率差，非百分比")+metric("样本历史分位",num(s.percentile,"%"),"最低 "+fmt(s.low.value)+" / "+s.low.date):"";
+ $("sharpeMetrics").innerHTML=s?metric("样本历史最高",fmt(s.high.value),s.high.date)+metric("距历史最高",fmt(s.value-s.high.value),"比率差，非百分比")+metric("距历史最低",fmt(s.value-s.low.value),"最低 "+fmt(s.low.value)+" / "+s.low.date):"";
  $("sharpeCoverage").textContent=s?"实际历史："+s.history[0].d+" 至 "+s.asof+"；价格指数不含股息。":"等待真实历史数据。";
  $("sharpeEvents").innerHTML=events(s,"");
- showChart("sharpeChart",rowsFor(s?.history,year),"252日滚动夏普","",s?[{...s.high,label:"历史最高"},{...s.low,label:"历史最低",color:"#ff7789"},...s.events.map(e=>({...e.low,label:e.name,color:"#ff7789"})),{date:s.asof,value:s.value,label:"最新",color:"#68d5b0"}]:[]);
+ peakChart(s);
  $("treasuryValue").textContent=t?num(t.value,"%"):"—";
  $("treasuryMetrics").innerHTML=t?metric("全样本最高",num(t.high.value,"%"),t.high.date)+metric("距历史最高",fmt(t.value-t.high.value)+"百分点","近10年最高 "+num(t.high10.value,"%"))+metric("近10年分位",num(t.percentile10,"%"),"全样本 "+num(t.percentile,"%")):"";
  $("treasuryCoverage").textContent=t?"实际历史："+t.history[0].d+" 至 "+t.asof+"；FRED H.15。":"等待真实历史数据。";

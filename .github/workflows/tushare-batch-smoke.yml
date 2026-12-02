@@ -1,5 +1,5 @@
 name: Tushare two-day database smoke test (NO full backfill)
-# Diagnostic rerun: report the first failed date/field without exposing prices.
+# Regression: skip only invalid-factor stocks; verify two complete trade-date caches.
 on:
   push:
     branches: [main]

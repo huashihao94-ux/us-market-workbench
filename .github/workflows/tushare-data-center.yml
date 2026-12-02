@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   compute:
-    # 仅手动或定时分批运行；不再由代码提交触发无限制历史回补。
+    # One durable checkpoint per run; dispatch next only when the verified count grows.
     if: vars.WORKBENCH_ENCRYPTED_SYNC != 'NO'
     runs-on: ubuntu-latest
     permissions:
@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: true
+          ref: main
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -93,7 +95,7 @@ jobs:
             exit 1
           fi
           if [ "$restored" -eq 0 ]; then echo "Starting initial history collection"; fi
-      - name: Fill consecutive bounded batches of missing historical dates
+      - name: Fill one checkpointed batch of missing historical dates
         id: batch
         continue-on-error: true
         env:
@@ -103,55 +105,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          complete=false
-          deadline=$((SECONDS + 5400))
-          for batch in $(seq 1 20); do
-            echo "Backfill batch $batch"
-            python -u scripts/tushare_history_batch.py \
-              --start "$START" --batch-size "$BATCH_SIZE" \
-              --cache "$RUNNER_TEMP/tushare.sqlite" \
-              --status-file "$RUNNER_TEMP/tushare-backfill-status.json"
-            complete=$(python -c 'import os,json; d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"tushare-backfill-status.json"))); print("true" if d["state"]=="complete" else "false")')
-            if [ "$complete" = true ] || [ "$SECONDS" -ge "$deadline" ]; then break; fi
-          done
+          python -u scripts/tushare_history_batch.py \
+            --start "$START" --batch-size "$BATCH_SIZE" \
+            --cache "$RUNNER_TEMP/tushare.sqlite" \
+            --status-file "$RUNNER_TEMP/tushare-backfill-status.json"
+          complete=$(python -c 'import os,json; d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"tushare-backfill-status.json"))); print("true" if d["state"]=="complete" else "false")')
           echo "complete=$complete" >> "$GITHUB_OUTPUT"
-      - name: Calculate full valuation and encrypt web snapshot ONLY after complete history
-        id: publish
-        if: steps.batch.outcome == 'success' && steps.batch.outputs.complete == 'true'
-        env:
-          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
-          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-          START: ${{ inputs.start || '20170101' }}
-          CODES: ${{ inputs.codes || '600036.SH,600519.SH' }}
-          EVENT: ${{ github.event_name }}
-          SYNC: ${{ vars.WORKBENCH_ENCRYPTED_SYNC }}
-        shell: bash
-        run: |
-          set -eu
-          python -m py_compile scripts/tushare_data_center.py scripts/private_history_store.py
-          if [ -z "$WORKBENCH_DATA_KEY" ]; then
-            echo "::error::Existing encrypted-view secret not available"; exit 1
-          fi
-          python - <<'PY'
-          import os
-          if len(os.environ["WORKBENCH_DATA_KEY"])<32:
-              raise SystemExit("Set a unique random data-view password of at least 32 characters; do not use the Tushare token.")
-          PY
-          timeout --signal=TERM --kill-after=120s 16800s python -u scripts/tushare_data_center.py --start "$START" --codes "$CODES" --cache "$RUNNER_TEMP/tushare.sqlite" --out "$RUNNER_TEMP/personal-snapshot.json"
-          python - <<'PY'
-          import os, json, base64, hashlib
-          from pathlib import Path
-          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-          base=Path(os.environ["RUNNER_TEMP"])
-          raw=base/"personal-snapshot.json"
-          salt=os.urandom(16);iv=os.urandom(12)
-          key=hashlib.pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),salt,600000,32)
-          ciphertext=AESGCM(key).encrypt(iv,raw.read_bytes(),None)
-          b64=lambda x:base64.b64encode(x).decode("ascii")
-          (base/"private-workbench.enc.json").write_text(json.dumps(dict(version=1,iterations=600000,salt=b64(salt),iv=b64(iv),ciphertext=b64(ciphertext))),encoding="utf-8")
-          raw.unlink()
-          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write("## Encrypted snapshot created\nDownload the encrypted artifact and unlock it in the A-share data center. No raw licensed data is committed.\n")
-          PY
       - name: Seal historical SQLite for incremental resume
         id: archive
         if: always()
@@ -177,10 +136,47 @@ jobs:
         with:
           name: private-tushare-history
           path: ${{ runner.temp }}/private-tushare-history.enc
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30
+      - name: Publish safe historical-backfill progress metadata
+        id: progress
+        if: always() && steps.archive.outcome == 'success' && steps.upload.outcome == 'success'
+        env:
+          BATCH_OUTCOME: ${{ steps.batch.outcome }}
+          ARCHIVE_ID: ${{ steps.upload.outputs.artifact-id }}
+          RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -eu
+          python - <<'PY'
+          import os,json,pathlib
+          source=pathlib.Path(os.environ["RUNNER_TEMP"])/"tushare-backfill-status.json"
+          previous=json.loads(pathlib.Path("tushare-backfill-status.json").read_text())
+          d=json.loads(source.read_text()) if source.exists() else {**previous,"state":"error","errorHint":"Restore or collector failed before writing new progress; previous verified count retained."}
+          if d.get("cachedAfter",0)<previous.get("cachedAfter",0):
+              raise RuntimeError("Refusing to publish regressed historical count")
+          d["batchOutcome"]=os.environ.get("BATCH_OUTCOME","unknown")
+          d["noPaidPricesPublished"]=True
+          d["archiveId"]=os.environ["ARCHIVE_ID"]
+          d["runId"]=os.environ["RUN_ID"]
+          if not d["archiveId"].isdigit(): raise RuntimeError("No durable encrypted archive ID")
+          pathlib.Path("tushare-backfill-status.json").write_text(
+            json.dumps(d,ensure_ascii=False,indent=2))
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tushare-backfill-status.json
+          if ! git diff --cached --quiet; then
+            git commit -m "ci: record Tushare historical backfill counts"
+            for n in 1 2 3 4; do
+              if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+              git rebase --abort || true
+              sleep 3
+            done
+            echo "::error::Could not publish safe progress"; exit 1
+          fi
       - name: Prune redundant encrypted archives after new verified upload
-        if: steps.upload.outcome == 'success' && steps.archive.outcome == 'success'
+        if: steps.progress.outcome == 'success' && steps.upload.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -204,37 +200,43 @@ jobs:
               fi
             fi
           done
-      - name: Publish safe historical-backfill progress metadata
-        if: always()
+      - name: Calculate full valuation and encrypt web snapshot ONLY after complete history
+        id: publish
+        if: steps.batch.outcome == 'success' && steps.batch.outputs.complete == 'true' && steps.progress.outcome == 'success'
         env:
-          BATCH_OUTCOME: ${{ steps.batch.outcome }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          START: ${{ inputs.start || '20170101' }}
+          CODES: ${{ inputs.codes || '600036.SH,600519.SH' }}
+          EVENT: ${{ github.event_name }}
+          SYNC: ${{ vars.WORKBENCH_ENCRYPTED_SYNC }}
         shell: bash
         run: |
           set -eu
-          python - <<'PY'
-          import os,json,pathlib
-          source=pathlib.Path(os.environ["RUNNER_TEMP"])/"tushare-backfill-status.json"
-          previous=json.loads(pathlib.Path("tushare-backfill-status.json").read_text())
-          d=json.loads(source.read_text()) if source.exists() else {**previous,"state":"error","errorHint":"Restore or collector failed before writing new progress; previous verified count retained."}
-          if d.get("cachedAfter",0)<previous.get("cachedAfter",0):
-              raise RuntimeError("Refusing to publish regressed historical count")
-          d["batchOutcome"]=os.environ.get("BATCH_OUTCOME","unknown")
-          d["noPaidPricesPublished"]=True
-          pathlib.Path("tushare-backfill-status.json").write_text(
-            json.dumps(d,ensure_ascii=False,indent=2))
-          PY
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add tushare-backfill-status.json
-          if ! git diff --cached --quiet; then
-            git commit -m "ci: record Tushare historical backfill counts"
-            for n in 1 2 3 4; do
-              if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
-              git rebase --abort || true
-              sleep 3
-            done
-            echo "::error::Could not publish safe progress"; exit 1
+          python -m py_compile scripts/tushare_data_center.py scripts/private_history_store.py
+          if [ -z "$WORKBENCH_DATA_KEY" ]; then
+            echo "::error::Existing encrypted-view secret not available"; exit 1
           fi
+          python - <<'PY'
+          import os
+          if len(os.environ["WORKBENCH_DATA_KEY"])<32:
+              raise SystemExit("Set a unique random data-view password of at least 32 characters; do not use the Tushare token.")
+          PY
+          timeout --signal=TERM --kill-after=120s 7200s python -u scripts/tushare_data_center.py --start "$START" --codes "$CODES" --cache "$RUNNER_TEMP/tushare.sqlite" --out "$RUNNER_TEMP/personal-snapshot.json"
+          python - <<'PY'
+          import os, json, base64, hashlib
+          from pathlib import Path
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          base=Path(os.environ["RUNNER_TEMP"])
+          raw=base/"personal-snapshot.json"
+          salt=os.urandom(16);iv=os.urandom(12)
+          key=hashlib.pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),salt,600000,32)
+          ciphertext=AESGCM(key).encrypt(iv,raw.read_bytes(),None)
+          b64=lambda x:base64.b64encode(x).decode("ascii")
+          (base/"private-workbench.enc.json").write_text(json.dumps(dict(version=1,iterations=600000,salt=b64(salt),iv=b64(iv),ciphertext=b64(ciphertext))),encoding="utf-8")
+          raw.unlink()
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write("## Encrypted snapshot created\nDownload the encrypted artifact and unlock it in the A-share data center. No raw licensed data is committed.\n")
+          PY
       - name: Upload encrypted snapshot only
         if: steps.publish.outcome == 'success' && steps.batch.outputs.complete == 'true'
         uses: actions/upload-artifact@v4
@@ -263,11 +265,35 @@ jobs:
           BATCH: ${{ steps.batch.outcome }}
           COMPLETE: ${{ steps.batch.outputs.complete }}
           PUBLISH: ${{ steps.publish.outcome }}
+          ARCHIVE: ${{ steps.archive.outcome }}
+          UPLOAD: ${{ steps.upload.outcome }}
+          PROGRESS: ${{ steps.progress.outcome }}
         shell: bash
         run: |
           set -eu
           test "$BATCH" = success
+          test "$ARCHIVE" = success
+          test "$UPLOAD" = success
+          test "$PROGRESS" = success
           if [ "$COMPLETE" = true ]; then test "$PUBLISH" = success; fi
+      - name: Automatically dispatch next batch only after durable checkpoint
+        if: success() && steps.batch.outputs.complete == 'false' && steps.progress.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          START: ${{ inputs.start || '20170101' }}
+          BATCH_SIZE: ${{ inputs.batch_size || '200' }}
+          CODES: ${{ inputs.codes || '600036.SH,600519.SH' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          d=json.load(open("tushare-backfill-status.json"))
+          if d["state"]!="partial" or d["collectedThisRun"]<=0 or d["remainingTradeDays"]<=0:
+              raise SystemExit("Refusing recursive dispatch without verified progress")
+          print("Verified durable checkpoint:",d["cachedAfter"],"/",d["totalTradeDays"])
+          PY
+          gh workflow run tushare-data-center.yml --ref main -f "start=$START" -f "batch_size=$BATCH_SIZE" -f "codes=$CODES"
       - name: Remove temporary private market data
         if: always()
         shell: bash

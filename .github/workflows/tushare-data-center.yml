@@ -106,12 +106,15 @@ jobs:
         shell: bash
         run: |
           set -eu
-          if [ -s "$RUNNER_TEMP/tushare.sqlite" ]; then
+          # A failing collector may leave behind an empty SQLite file.
+          # Do not raise a second error from the archive step and obscure
+          # the original failing Tushare endpoint.
+          if [ -s "$RUNNER_TEMP/tushare.sqlite" ] && python -c 'import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); n=d.execute("SELECT COUNT(*) FROM daily").fetchone()[0]; d.close(); sys.exit(0 if n>0 else 1)' "$RUNNER_TEMP/tushare.sqlite"; then
             python scripts/private_history_store.py encrypt \
               "$RUNNER_TEMP/tushare.sqlite" \
               "$RUNNER_TEMP/private-tushare-history.enc"
           else
-            echo "::warning::No historical SQLite exists yet"
+            echo "::notice::Collector stopped before the first valid trading day; skip empty history backup. Read the FIRST error in Calculate personal research snapshot."
           fi
       - name: Upload encrypted historical database
         if: always()
@@ -119,7 +122,7 @@ jobs:
         with:
           name: private-tushare-history
           path: ${{ runner.temp }}/private-tushare-history.enc
-          if-no-files-found: warn
+          if-no-files-found: ignore
           retention-days: 70
       - name: Upload encrypted snapshot only
         if: success()

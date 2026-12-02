@@ -26,9 +26,16 @@ jobs:
         id: offline
         shell: bash
         run: |
-          python -m py_compile scripts/tushare_data_center.py scripts/private_history_store.py scripts/tushare_preflight.py
-          python scripts/test_tushare_collector_offline.py
-          python scripts/test_private_history_store.py
+          set +e
+          (
+            python -m py_compile scripts/tushare_data_center.py scripts/private_history_store.py scripts/tushare_preflight.py &&
+            python scripts/test_tushare_collector_offline.py &&
+            python scripts/test_private_history_store.py
+          ) > "$RUNNER_TEMP/offline-preflight.log" 2>&1
+          rc=$?
+          cat "$RUNNER_TEMP/offline-preflight.log"
+          echo "OFFLINE_EXIT=$rc" >> "$GITHUB_ENV"
+          exit "$rc"
       - name: One historical trading-day API sample (NO bulk requests)
         id: sample
         env:
@@ -46,7 +53,19 @@ jobs:
         run: |
           set -eu
           if [ ! -s tushare-preflight-status.json ]; then
-            printf '{"state":"offline_or_runner_failed","historicalDatabaseBuilt":false,"accountTokenOrPricesPublished":false}\n' > tushare-preflight-status.json
+            python - <<'PY'
+          import json,os,pathlib
+          log=pathlib.Path(os.environ["RUNNER_TEMP"])/"offline-preflight.log"
+          tail=log.read_text(errors="replace")[-1600:] if log.exists() else "Runner failed before offline tests"
+          # These tests have no real token or licensed records; only this test log is published.
+          pathlib.Path("tushare-preflight-status.json").write_text(json.dumps({
+            "state":"offline_or_runner_failed",
+            "offlineOutcome":os.environ.get("OFFLINE_EXIT","unknown"),
+            "offlineLogTail":tail,
+            "historicalDatabaseBuilt":False,
+            "accountTokenOrPricesPublished":False
+          },ensure_ascii=False,indent=2))
+          PY
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

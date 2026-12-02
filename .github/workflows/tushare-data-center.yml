@@ -12,9 +12,6 @@ on:
         required: true
   schedule:
     - cron: '30 10 * * 1-5' # 18:30 Beijing time, weekdays
-  push:
-    branches: [main]
-    paths: ['.github/workflows/tushare-data-center.yml']
 permissions:
   actions: read
   contents: write
@@ -23,6 +20,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   compute:
+    # 用户已经授权自动加密同步：仅在手动或交易日定时任务运行。
     if: vars.WORKBENCH_ENCRYPTED_SYNC != 'NO'
     runs-on: ubuntu-latest
     permissions:

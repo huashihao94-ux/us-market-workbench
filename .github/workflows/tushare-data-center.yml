@@ -10,8 +10,8 @@ on:
         description: '个股估值代码，逗号分隔，如600036.SH,600519.SH'
         default: '600036.SH,600519.SH'
         required: true
-  schedule:
-    - cron: '30 10 * * 1-5' # 18:30 Beijing time, weekdays
+  # Full-history daily schedule is temporarily paused until the independent
+  # one-day SDK/API preflight passes; manual dispatch remains available.
 permissions:
   actions: read
   contents: write

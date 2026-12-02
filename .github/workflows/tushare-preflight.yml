@@ -1,4 +1,5 @@
 name: Tushare one-day API preflight (NO history backfill)
+# This workflow never backfills history or publishes market prices.
 on:
   push:
     branches: [main]

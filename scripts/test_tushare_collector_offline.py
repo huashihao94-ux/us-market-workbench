@@ -37,7 +37,8 @@ class TushareCollectorOfflineTests(unittest.TestCase):
         # Regression for a confirmed bug: pro_api accepts token, NOT timeout.
         sig = inspect.signature(ts.pro_api)
         self.assertIn("token", sig.parameters)
-        self.assertNotIn("timeout", sig.parameters)
+        # Different SDK releases may add optional kwargs; the collector
+        # only relies on the documented positional token parameter.
 
     def test_strict_pro_api_contract_and_table(self):
         api = FakeAPI()

@@ -63,8 +63,29 @@ function renderCape(c){
  if(window.Chart)charts[id]=new Chart($(id),{type:"line",data:{datasets:series},options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:"nearest",intersect:false},scales:{x:{type:"linear",ticks:{maxTicksLimit:9,color:"#9aacc1",callback:v=>new Date(v).getUTCFullYear()},grid:{color:"#27364b"}},y:{min:0,title:{display:true,text:"席勒市盈率（倍）",color:"#90a1b6"},ticks:{color:"#9aacc1"},grid:{color:"#27364b"}}},plugins:{legend:{position:"bottom",labels:{color:"#bdccdd",boxWidth:14}},tooltip:{callbacks:{title:a=>a[0].raw.d||new Date(a[0].parsed.x).toISOString().slice(0,10),label:a=>a.dataset.label+"："+fmt(a.parsed.y)+" 倍"}}}}});
  $("capePeaks").innerHTML='<table><thead><tr><th>历史阶段</th><th>峰值月份</th><th>席勒PE</th><th>当前－峰值</th></tr></thead><tbody>'+(c.peaks||[]).map(p=>'<tr><td>'+esc(p.name)+'</td><td>'+esc(p.d.slice(0,7))+'</td><td>'+fmt(p.v)+'</td><td>'+fmt(current.v-p.v)+'</td></tr>').join("")+'</tbody></table>';
 }
+function renderTrailingPE(c){
+ const id="peTTMChart",status=$("peTTMStatus");if(!status)return;
+ if(charts[id]){charts[id].destroy();delete charts[id]}
+ if(!c?.history?.length){status.textContent="尚未取得标普500历史盈利数据，暂不显示估值。";return}
+ const current=c.estimate||{d:c.asof,v:c.value},isEst=!!c.estimate;
+ $("peTTMValue").textContent=fmt(current.v)+" 倍";
+ $("peTTMDate").textContent=(isEst?"日收盘估算 "+current.d:"正式月度值 "+c.asof.slice(0,7))+(c.stale?" · 旧缓存":"");
+ const rank=100*(c.history.filter(r=>r.v<current.v).length+.5*c.history.filter(r=>r.v===current.v).length)/c.history.length;
+ $("peTTMMetrics").innerHTML=metric("历史最高",fmt(c.high.v)+" 倍",c.high.d.slice(0,7))+metric("距历史最高",fmt(current.v-c.high.v)+" 倍","相差 "+fmt(100*(current.v/c.high.v-1))+"%")+metric("历史分位",fmt(rank)+"%","正式月度样本");
+ status.textContent="原始月度数据："+c.history[0].d.slice(0,7)+" 至 "+c.asof.slice(0,7)+"；末月 PE(TTM) "+fmt(c.value)+" 倍。"+(isEst?" 最新点为固定末月过去12个月盈利口径、以标普500日收盘价推算的估算值，并非正式日频PE。":"");
+ const years=Number($("peTTMYears").value),rows=rowsFor(c.history,years);
+ const pts=rows.map(r=>({x:Date.parse(r.d),y:r.v,d:r.d}));
+ const series=[{label:"标普500 PE(TTM)月度历史",data:pts,borderColor:"#79b6ed",borderWidth:1.7,pointRadius:0,pointHoverRadius:4,tension:0}];
+ for(const p of c.peaks||[]){if(p.d<rows[0].d)continue;series.push({label:p.name+" "+fmt(p.v),data:[{x:Date.parse(p.d),y:p.v,d:p.d}],showLine:false,pointRadius:5,borderColor:"#ffbd69",pointBackgroundColor:"#ffbd69"})}
+ if(isEst){series.push({label:"最新收盘估算 "+fmt(current.v),data:[pts.at(-1),{x:Date.parse(current.d),y:current.v,d:current.d}],borderColor:"#ff7789",borderDash:[4,3],borderWidth:2,pointRadius:4})}
+ else series.push({label:"最新月度 "+fmt(current.v),data:[{x:Date.parse(current.d),y:current.v,d:current.d}],showLine:false,pointRadius:5,borderColor:"#ff7789",pointBackgroundColor:"#ff7789"});
+ series.push({label:"当前估值水平",data:[{x:pts[0].x,y:current.v},{x:Date.parse(current.d),y:current.v}],borderDash:[6,5],borderColor:"#ff7789",borderWidth:1,pointRadius:0});
+ if(window.Chart)charts[id]=new Chart($(id),{type:"line",data:{datasets:series},options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:"nearest",intersect:false},scales:{x:{type:"linear",ticks:{maxTicksLimit:9,color:"#9aacc1",callback:v=>new Date(v).getUTCFullYear()},grid:{color:"#27364b"}},y:{min:0,title:{display:true,text:"标普500市盈率(TTM)（倍）",color:"#90a1b6"},ticks:{color:"#9aacc1"},grid:{color:"#27364b"}}},plugins:{legend:{position:"bottom",labels:{color:"#bdccdd",boxWidth:14}},tooltip:{callbacks:{title:a=>a[0].raw.d||new Date(a[0].parsed.x).toISOString().slice(0,10),label:a=>a.dataset.label+"："+fmt(a.parsed.y)+" 倍"}}}}});
+ $("peTTMPeaks").innerHTML='<table><thead><tr><th>历史阶段</th><th>峰值月份</th><th>标普500 PE(TTM)</th><th>当前－峰值</th></tr></thead><tbody>'+(c.peaks||[]).map(p=>'<tr><td>'+esc(p.name)+'</td><td>'+esc(p.d.slice(0,7))+'</td><td>'+fmt(p.v)+'</td><td>'+fmt(current.v-p.v)+'</td></tr>').join("")+'</tbody></table>';
+}
 function render(){
  renderCape(data?.cape);
+ renderTrailingPE(data?.cape?.trailingPE);
  const t=data?.treasury,v=data?.vix,s=data?.sharpe?.[$("sharpeIndex").value],year=Number($("riskYears").value);
  $("sharpeDate").textContent=label(s);$("treasuryDate").textContent=label(t);$("vixDate").textContent=label(v);
  $("sharpeValue").textContent=s?fmt(s.value):"—";
@@ -97,6 +118,6 @@ async function refresh(payload){
  }catch(e){$("riskRefreshStatus").textContent="尚未更新："+e.message+(data?"；保留原观察数据。":"；不显示模拟值。")}
  finally{busy=false}
 }
-$("capeYears").onchange=render;$("sharpeIndex").onchange=render;$("riskYears").onchange=render;$("riskRefresh").onclick=()=>refresh();
+$("capeYears").onchange=render;$("peTTMYears").onchange=render;$("sharpeIndex").onchange=render;$("riskYears").onchange=render;$("riskRefresh").onclick=()=>refresh();
 document.addEventListener("market:refresh",e=>refresh(e.detail?.index));refresh();
 })();

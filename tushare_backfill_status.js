@@ -24,8 +24,18 @@ async function refresh(){
    if(!response.ok)throw Error("status not published");
    const result=await response.json();
    node.textContent=statusText(result);
+   const mainStatus=document.getElementById("status");
+   if(mainStatus && !(window.TusharePrivate?.get?.()) &&
+      (mainStatus.textContent.includes("等待私人数据快照") ||
+       mainStatus.textContent.includes("尚未连接已验证行情数据"))) {
+     mainStatus.textContent=result.state==="complete"
+       ? "历史采集已完成，正在等待加密快照完成计算和发布。请勿把采集完成等同于页面可用。"
+       : "历史数据正在真实分批回补：已入库 "+result.cachedAfter+" / "+result.totalTradeDays+
+         " 个交易日，剩余 "+result.remainingTradeDays+
+         " 个。完整历史PE/PB/股息率分位尚未发布；无需上传文件或重复输入Tushare Token。";
+   }
  }catch(_){
-   node.textContent="历史数据库：尚未发布正式分批进度；已单独验收4个2017年交易日的加密断点续传。";
+   node.textContent="历史进度暂时无法读取，请查看 GitHub 数据中心运行记录。";
  }
 }
 function start(){

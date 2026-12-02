@@ -70,7 +70,7 @@ jobs:
           check("Bank historical valuation","daily_basic",["trade_date","pb","pe_ttm","dv_ttm"],minimum=1000,cap=6000,ts_code="600036.SH",start_date="20170101",end_date=latest,fields="ts_code,trade_date,pb,pe_ttm,dv_ttm")
           for k,n in (("399006.SZ",100),("000688.SH",50)):
               for month in ("202206","202512"):
-                  check(k+" monthly membership "+month,"index_weight",["con_code","trade_date"],minimum=n,cap=5000,index_code=k,start_date=month+"01",end_date=month+"30")
+                  check(k+" monthly membership "+month,"index_weight",["con_code","trade_date"],minimum=n,cap=5000,index_code=k,start_date=month+"01",end_date=month+("31" if month.endswith("12") else "30"))
           for flag in ("Y","N"):
               check("Industry membership "+flag,"index_member_all",["ts_code","l1_code","in_date","out_date"],minimum=1,cap=2000,ts_code="600036.SH",is_new=flag)
           check("Convertible bond daily","cb_daily",["ts_code","trade_date","pct_chg"],minimum=1,trade_date=latest,fields="ts_code,trade_date,pct_chg")

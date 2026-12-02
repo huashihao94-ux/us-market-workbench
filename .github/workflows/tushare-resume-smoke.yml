@@ -1,0 +1,129 @@
+name: Tushare encrypted history resume verification (4 dates only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tushare-resume-smoke.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  resume:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install SDK and encryption codec
+        run: python -m pip install tushare six pandas numpy cryptography
+      - name: Restore previously saved two-day encrypted SQLite, not raw CSV
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/in"
+          found=0
+          while read -r run; do
+            [ -n "$run" ] || continue
+            if gh run download "$run" --repo "$GITHUB_REPOSITORY" \
+              --name private-tushare-history --dir "$RUNNER_TEMP/in" >/dev/null 2>&1; then
+              python scripts/private_history_store.py decrypt \
+                "$RUNNER_TEMP/in/private-tushare-history.enc" "$RUNNER_TEMP/history.sqlite"
+              found=1
+              break
+            fi
+          done < <(gh run list --repo "$GITHUB_REPOSITORY" --workflow tushare-batch-smoke.yml \
+            --status completed --limit 15 --json databaseId -q '.[].databaseId')
+          test "$found" -eq 1
+          python - <<'PY'
+          import os,sqlite3
+          with sqlite3.connect(os.path.join(os.environ["RUNNER_TEMP"],"history.sqlite")) as db:
+              dates=[x[0] for x in db.execute("SELECT d FROM daily ORDER BY d")]
+          assert dates==["20170103","20170104"], dates
+          print("Restored precisely two known cached days without re-querying them")
+          PY
+      - name: Fetch ONLY missing January 5 and 6 and preserve first two
+        id: batch
+        continue-on-error: true
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          python -u scripts/tushare_history_batch.py --start 20170101 --end 20170106 \
+            --batch-size 2 --cache "$RUNNER_TEMP/history.sqlite" \
+            --status-file "$RUNNER_TEMP/resume-status.json"
+      - name: Encrypt and independently restore four-day database
+        id: encryption
+        if: always()
+        continue-on-error: true
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -eu
+          python scripts/private_history_store.py encrypt \
+             "$RUNNER_TEMP/history.sqlite" "$RUNNER_TEMP/private-tushare-history.enc"
+          python scripts/private_history_store.py decrypt \
+             "$RUNNER_TEMP/private-tushare-history.enc" "$RUNNER_TEMP/roundtrip.sqlite"
+          python - <<'PY'
+          import os,sqlite3
+          with sqlite3.connect(os.path.join(os.environ["RUNNER_TEMP"],"roundtrip.sqlite")) as db:
+              dates=[x[0] for x in db.execute("SELECT d FROM daily ORDER BY d")]
+          assert dates==["20170103","20170104","20170105","20170106"], dates
+          print("Recovered all four trading days; the first two were not re-fetched")
+          PY
+      - name: Retain privately only encrypted database
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-tushare-history
+          path: ${{ runner.temp }}/private-tushare-history.enc
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Publish safe incremental-resume test result
+        if: always()
+        env:
+          BATCH: ${{ steps.batch.outcome }}
+          ENCRYPTION: ${{ steps.encryption.outcome }}
+        run: |
+          set -eu
+          python - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"resume-status.json"
+          d=json.loads(p.read_text()) if p.exists() else {"state":"restore_or_runner_failed"}
+          d["batchStepOutcome"]=os.environ.get("BATCH")
+          d["encryptionRestoreOutcome"]=os.environ.get("ENCRYPTION")
+          d["noPaidRowsPublished"]=True
+          pathlib.Path("tushare-resume-smoke-status.json").write_text(json.dumps(d,ensure_ascii=False,indent=2))
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tushare-resume-smoke-status.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "ci: validate Tushare encrypted resume and only two missing sessions (metadata only)"
+          for n in 1 2 3 4; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1
+      - name: Refuse false green if any resume step failed
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          d=json.load(open("tushare-resume-smoke-status.json"))
+          assert d["state"]=="complete",d
+          assert d["totalTradeDays"]==4 and d["cachedBefore"]==2,d
+          assert d["collectedThisRun"]==2 and d["cachedAfter"]==4,d
+          assert d["remainingTradeDays"]==0,d
+          assert d["batchStepOutcome"]=="success" and d["encryptionRestoreOutcome"]=="success",d
+          print("PASS: 2017 two-day history resumed to four days, no restart")
+          PY
+      - name: Delete plaintext temporary databases
+        if: always()
+        run: rm -f "$RUNNER_TEMP/history.sqlite" "$RUNNER_TEMP/roundtrip.sqlite"

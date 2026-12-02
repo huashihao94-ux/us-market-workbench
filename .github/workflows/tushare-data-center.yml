@@ -11,11 +11,11 @@ on:
         default: '600036.SH,600519.SH'
         required: true
       batch_size:
-        description: '每批补齐的交易日（1至200；默认60，不从头重复）'
-        default: '60'
+        description: '每批补齐的交易日（1至200；默认150，不从头重复）'
+        default: '150'
         required: true
-  # Full-history daily schedule is temporarily paused until the independent
-  # one-day SDK/API preflight passes; manual dispatch remains available.
+  schedule:
+    - cron: '30 2,10 * * 1-5' # Beijing 10:30 and 18:30; bounded incremental batches
 permissions:
   actions: read
   contents: write
@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   compute:
-    # 用户已经授权自动加密同步：仅在手动或交易日定时任务运行。
+    # 仅手动或定时分批运行；不再由代码提交触发无限制历史回补。
     if: vars.WORKBENCH_ENCRYPTED_SYNC != 'NO'
     runs-on: ubuntu-latest
     permissions:
@@ -115,7 +115,7 @@ jobs:
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           START: ${{ inputs.start || '20170101' }}
-          BATCH_SIZE: ${{ inputs.batch_size || '60' }}
+          BATCH_SIZE: ${{ inputs.batch_size || '150' }}
         shell: bash
         run: |
           set -euo pipefail

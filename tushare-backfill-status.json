@@ -1,0 +1,19 @@
+{
+  "generatedAt": "2026-12-02T17:51:52+08:00",
+  "source": "Tushare Pro",
+  "historicalStart": "20170101",
+  "requestedEnd": "20261201",
+  "mode": "encrypted-sqlite-backfill",
+  "state": "partial",
+  "totalTradeDays": 2406,
+  "cachedBefore": 4,
+  "collectedThisRun": 150,
+  "cachedAfter": 154,
+  "remainingTradeDays": 2252,
+  "lastCollectedDate": "20170818",
+  "nextMissingDate": "20170821",
+  "historicalDatabaseBuilt": false,
+  "safeMetadataOnly": true,
+  "batchOutcome": "success",
+  "noPaidPricesPublished": true
+}

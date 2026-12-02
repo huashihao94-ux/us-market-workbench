@@ -26,6 +26,19 @@
    e=await res.json()
   }
   let d;try{d=await decrypt(e,pw)}catch{throw Error("解密失败：请核对独立查看密码")}
+  if(!file){
+   try{
+    const marketUrl="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-pdf-market.enc.json";
+    const response=await fetch(marketUrl+"?v="+Date.now(),{cache:"no-store"});
+    if(response.ok){
+     const pdf=await decrypt(await response.json(),pw);
+     if(pdf.asOf===d.asOf&&pdf.audit?.fullPDFVerified===true){
+      d={...d,sentiment:pdf.sentiment,bias:pdf.bias,mode:pdf.mode,
+         audit:{...d.audit,pdfMarket:pdf.audit},warnings:[...new Set([...(d.warnings||[]),...(pdf.warnings||[])])]};
+     }
+    }
+   }catch(_){ /* Keep authenticated individual or market snapshot if independent PDF data is not available. */ }
+  }
   loadedEnvelope=e;try{sessionStorage.setItem(KEY,pw)}catch{}
   return accept(d)
  }

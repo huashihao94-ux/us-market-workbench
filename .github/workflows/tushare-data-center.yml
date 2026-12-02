@@ -10,6 +10,10 @@ on:
         description: '个股估值代码，逗号分隔，如600036.SH,600519.SH'
         default: '600036.SH,600519.SH'
         required: true
+      batch_size:
+        description: '每批补齐的交易日（1至200；默认60，不从头重复）'
+        default: '60'
+        required: true
   # Full-history daily schedule is temporarily paused until the independent
   # one-day SDK/API preflight passes; manual dispatch remains available.
 permissions:
@@ -26,7 +30,7 @@ jobs:
     permissions:
       actions: read
       contents: write
-    timeout-minutes: 330
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,7 +70,25 @@ jobs:
           if [ "$restored" -eq 0 ]; then
             echo "No previous encrypted history found; starting requested historical backfill"
           fi
-      - name: Calculate personal research snapshot
+      - name: Fill ONE bounded batch of missing historical dates
+        id: batch
+        continue-on-error: true
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          START: ${{ inputs.start || '20170101' }}
+          BATCH_SIZE: ${{ inputs.batch_size || '60' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -u scripts/tushare_history_batch.py \
+            --start "$START" --batch-size "$BATCH_SIZE" \
+            --cache "$RUNNER_TEMP/tushare.sqlite" \
+            --status-file "$RUNNER_TEMP/tushare-backfill-status.json"
+          complete=$(python -c 'import os,json; d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"tushare-backfill-status.json"))); print("true" if d["state"]=="complete" else "false")')
+          echo "complete=$complete" >> "$GITHUB_OUTPUT"
+      - name: Calculate full valuation and encrypt web snapshot ONLY after complete history
+        id: publish
+        if: steps.batch.outcome == 'success' && steps.batch.outputs.complete == 'true'
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
@@ -126,16 +148,44 @@ jobs:
           path: ${{ runner.temp }}/private-tushare-history.enc
           if-no-files-found: ignore
           retention-days: 70
+      - name: Publish safe historical-backfill progress metadata
+        if: always()
+        env:
+          BATCH_OUTCOME: ${{ steps.batch.outcome }}
+        shell: bash
+        run: |
+          set -eu
+          python - <<'PY'
+          import os,json,pathlib
+          source=pathlib.Path(os.environ["RUNNER_TEMP"])/"tushare-backfill-status.json"
+          d=json.loads(source.read_text()) if source.exists() else {"state":"no_data_collected"}
+          d["batchOutcome"]=os.environ.get("BATCH_OUTCOME","unknown")
+          d["noPaidPricesPublished"]=True
+          pathlib.Path("tushare-backfill-status.json").write_text(
+            json.dumps(d,ensure_ascii=False,indent=2))
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tushare-backfill-status.json
+          if ! git diff --cached --quiet; then
+            git commit -m "ci: record Tushare historical backfill counts"
+            for n in 1 2 3 4; do
+              if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+              git rebase --abort || true
+              sleep 3
+            done
+            echo "::error::Could not publish safe progress"; exit 1
+          fi
       - name: Upload encrypted snapshot only
-        if: success()
+        if: steps.publish.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: private-workbench-encrypted
           path: ${{ runner.temp }}/private-workbench.enc.json
           if-no-files-found: ignore
           retention-days: 3
-      - name: Sync encrypted snapshot (explicit opt-in only)
-        if: success()
+      - name: Sync encrypted snapshot after verified history
+        if: steps.publish.outcome == 'success'
         shell: bash
         run: |
           set -eu
@@ -148,6 +198,17 @@ jobs:
           git pull --rebase origin main
           git push origin HEAD:main
           printf '\nEncrypted sync enabled by repository owner; only ciphertext published.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Enforce real collector outcome without false-green runs
+        if: always()
+        env:
+          BATCH: ${{ steps.batch.outcome }}
+          COMPLETE: ${{ steps.batch.outputs.complete }}
+          PUBLISH: ${{ steps.publish.outcome }}
+        shell: bash
+        run: |
+          set -eu
+          test "$BATCH" = success
+          if [ "$COMPLETE" = true ]; then test "$PUBLISH" = success; fi
       - name: Remove temporary private market data
         if: always()
         shell: bash

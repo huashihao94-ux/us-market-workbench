@@ -30,18 +30,38 @@ def rank_exp(values):
         a.insert(h,v);out.append(100*(l+h+2)/2/len(a))
     return out
 def query(token,endpoint,**kwargs):
+    # Preserve the useful error category and endpoint, but never print tokens.
+    # Previous code discarded the original exception and made 25-second failures
+    # impossible to troubleshoot without repeatedly restarting the entire job.
     for attempt in range(3):
         try:
-            d=ts.pro_api(token,timeout=30).query(endpoint,**kwargs)
-            return d
-        except Exception:
-            if attempt==2:raise RuntimeError("Tushare request failed: "+endpoint) from None
+            result=ts.pro_api(token,timeout=30).query(endpoint,**kwargs)
+            if result is None or not hasattr(result,"columns"):
+                raise RuntimeError("API returned a missing/non-tabular payload")
+            return result
+        except Exception as exc:
+            if attempt==2:
+                cause=str(exc).replace(token,"[REDACTED]")
+                cause=re.sub(r"(?i)(token|authorization|password)\\s*[:=]\\s*[^,\\s}]+",
+                             r"\\1=[REDACTED]",cause)
+                safe_args={k:v for k,v in kwargs.items() if k in
+                           ("trade_date","start_date","end_date","list_status")}
+                raise RuntimeError(
+                    "Tushare endpoint "+endpoint+" failed after three attempts; "+
+                    "params="+str(safe_args)+"; error="+type(exc).__name__+
+                    ": "+cause[:350]) from None
             time.sleep(2**attempt)
 def datefmt(s):return str(s)[:4]+"-"+str(s)[4:6]+"-"+str(s)[6:8]
-def require(d,cols,minimum,cap=6000):
-    if len(d)<minimum or len(d)>=cap or set(cols)-set(d.columns):
-        raise RuntimeError("Incomplete API sample or row cap: "+str(len(d)))
-    if "ts_code" in d and d.ts_code.duplicated().any():raise RuntimeError("Duplicate stock code")
+def require(d,cols,minimum,cap=6000,endpoint="unknown",day=""):
+    missing=set(cols)-set(d.columns)
+    if len(d)<minimum or len(d)>=cap or missing:
+        raise RuntimeError(
+            "Tushare response validation failed: endpoint="+endpoint+
+            ", date="+str(day)+", rows="+str(len(d))+
+            ", expected_min="+str(minimum)+", max_exclusive="+str(cap)+
+            ", missing_columns="+str(sorted(missing)))
+    if "ts_code" in d and d.ts_code.duplicated().any():
+        raise RuntimeError("Duplicate stock code from "+endpoint+" on "+str(day))
     return d
 def main(args):
     token=os.environ.get("TUSHARE_TOKEN","").strip()
@@ -75,10 +95,10 @@ def main(args):
                   ("stock_st",dict(trade_date=d,fields="ts_code,trade_date"))]
                 fs=[pool.submit(query,token,ep,**kw) for ep,kw in requests]
                 bars,basic,fac,st=[f.result() for f in fs]
-                require(bars,["ts_code","trade_date","close","pre_close","amount"],1000)
-                require(basic,["ts_code","total_mv","pe_ttm","pb","dv_ttm"],1000)
-                require(fac,["ts_code","adj_factor"],1000)
-                require(st,["ts_code","trade_date"],0,1000)
+                require(bars,["ts_code","trade_date","close","pre_close","amount"],1000,endpoint="daily",day=d)
+                require(basic,["ts_code","total_mv","pe_ttm","pb","dv_ttm"],1000,endpoint="daily_basic",day=d)
+                require(fac,["ts_code","adj_factor"],1000,endpoint="adj_factor",day=d)
+                require(st,["ts_code","trade_date"],0,1000,endpoint="stock_st",day=d)
                 for b in (bars,st):
                     if len(b) and set(b.trade_date.astype(str))!={d}:raise RuntimeError("Unexpected trade date")
                 bars=bars[bars.ts_code.map(board).notna()]

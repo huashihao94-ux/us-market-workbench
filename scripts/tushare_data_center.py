@@ -140,6 +140,16 @@ def main(args):
                 rows.append(dict(date=datefmt(d),n=n,bias=100*math.log(p/ema),ma200=(100*(p/ma200-1) if ma200 else None),drawdown=(100*(p/high-1) if high else None)))
         for r,p in zip(rows,rank_exp([r["bias"] for r in rows])):r["percentile"]=p
         if rows:bias[k]=dict(name=MARKETS[k],type="market",rows=rows)
+    # Confirm that every requested SSE trading session was actually committed to
+    # SQLite; having the earliest day alone is NOT proof of complete history.
+    stored_dates=[d for (d,) in con.execute(
+        "select d from daily where d>=? and d<=? order by d", (args.start,last_day))]
+    if stored_dates != dates:
+        missing=sorted(set(dates)-set(stored_dates))
+        raise RuntimeError("History database has missing sessions: "+
+                           str(len(missing))+" (first "+str(missing[:3])+")")
+    print("VERIFIED requested history",len(stored_dates),"sessions from",
+          stored_dates[0],"to",stored_dates[-1],flush=True)
     # Current daily valuations and historical percentiles for every active covered stock.
     # Use actual dates; never label a short pilot as complete 3/5/10-year history.
     from array import array
@@ -175,7 +185,12 @@ def main(args):
                     metrics[key]=dict(n=n,rank=round(rank,2),quantiles=[round(float(x),4) for x in np.quantile(a,[.10,.25,.50,.75,.90])])
             list_date=info.get("list_date")
             listed=int(list_date) if isinstance(list_date,str) and re.fullmatch(r"[0-9]{8}",list_date) else None
-            coverage="complete_window" if int(args.start)<=cutoff else ("since_listing" if listed and listed>=int(args.start) else "partial")
+            if listed is not None and listed>cutoff:
+                coverage="since_listing"
+            elif int(args.start)<=cutoff and len(actual) and int(actual[0])<=cutoff+10:
+                coverage="complete_window"
+            else:
+                coverage="partial"
             periods[str(years)]=dict(start=datefmt(str(actual[0])) if len(actual) else None,end=datefmt(last_day),coverage=coverage,metrics=metrics)
         industry=info.get("industry") or "未知"
         current_valuation[code]=dict(name=info.get("name",code),industry=industry,primary="pb" if "银行" in industry else "pe",date=datefmt(last_day),price=r.get("close"),pe=r.get("pe_ttm"),pb=r.get("pb"),yieldPct=r.get("dv_ttm"),periods=periods)
@@ -192,7 +207,7 @@ def main(args):
         valuation[code]=dict(name=info.get("name",code),industry=industry,primary="pb" if "银行" in industry else "pe_ttm",rows=[dict(date=datefmt(r["trade_date"]),pe=r.get("pe_ttm"),pb=r.get("pb"),yieldPct=r.get("dv_ttm"),cap=r.get("total_mv"),close=r.get("close")) for r in rr])
     if args.start>"20170131":warnings.append("试运行历史起点较晚；情绪和乖离分位仅比较实际可用历史，不可与完整版直接比较。")
     warnings.append("无行情的股票日期不跨日计算收益；停牌日价格和历史成分/行业缺失尚未补全。")
-    payload=dict(generatedAt=dt.datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"),source="Tushare Pro（个人研究）",basis="post_adjusted",mode="expanding",asOf=datefmt(last_day),historyStart=datefmt(dates[0]),synthetic=False,sentiment=sent,bias=bias,warnings=warnings,valuation=valuation,current_valuation=current_valuation,audit=dict(sessions=len(dates),latest_rows=len(latest_rows),excluded_observations=skipped))
+    payload=dict(generatedAt=dt.datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"),source="Tushare Pro（个人研究）",basis="post_adjusted",mode="expanding",asOf=datefmt(last_day),historyStart=datefmt(dates[0]),synthetic=False,sentiment=sent,bias=bias,warnings=warnings,valuation=valuation,current_valuation=current_valuation,audit=dict(sessions=len(dates),cached_sessions=len(stored_dates),history_complete_since_2017=(args.start<="20170101" and stored_dates==dates),latest_rows=len(latest_rows),excluded_observations=skipped))
     if args.check_only:
         print("VALIDATED current valuation stocks",len(current_valuation));print("VALIDATED session count",len(dates),"latest universe",len(latest_rows),"sentiment lengths",{k:len(v) for k,v in sent.items()},"bias lengths",{k:len(v["rows"]) for k,v in bias.items()},"valuation samples",{k:len(v["rows"]) for k,v in valuation.items()})
     else:

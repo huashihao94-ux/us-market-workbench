@@ -24,6 +24,7 @@ jobs:
         run: python -m pip install tushare six pandas numpy cryptography
       - name: Run offline Tushare SDK and encryption tests first
         id: offline
+        continue-on-error: true
         shell: bash
         run: |
           set +e
@@ -49,6 +50,9 @@ jobs:
           exit 0
       - name: Save only safe metadata for owner to check
         if: always()
+        env:
+          OFFLINE_OUTCOME: ${{ steps.offline.outcome }}
+          SAMPLE_OUTCOME: ${{ steps.sample.outcome }}
         shell: bash
         run: |
           set -eu
@@ -67,6 +71,14 @@ jobs:
           },ensure_ascii=False,indent=2))
           PY
           fi
+          python - <<'PY'
+          import json,os,pathlib
+          path=pathlib.Path("tushare-preflight-status.json")
+          payload=json.loads(path.read_text())
+          payload["offlineTestOutcome"]=os.environ.get("OFFLINE_OUTCOME","unknown")
+          payload["liveApiSampleOutcome"]=os.environ.get("SAMPLE_OUTCOME","unknown")
+          path.write_text(json.dumps(payload,ensure_ascii=False,indent=2))
+          PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add tushare-preflight-status.json

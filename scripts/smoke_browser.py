@@ -123,16 +123,13 @@ def us_test(page):
         assert required in detail,(ticker,kind,detail[:1000])
         if kind=="consumer":
             assert "消费股：ROE硬标准" in detail
-            assert "前瞻PE ≤ 合理PE" in detail
-            assert "分析师年度EPS平均预测" in detail
-            assert page.locator('input[data-field="consumerForecastEPS"]').count()==1
-            assert page.locator('input[data-field="consumerGrowth"]').count()==1
-            page.locator('input[data-field="consumerForecastEPS"]').fill("2.81")
-            page.locator('input[data-field="consumerForecastEPS"]').press("Tab")
-            page.locator('input[data-field="consumerGrowth"]').fill("5")
-            page.locator('input[data-field="consumerGrowth"]').press("Tab")
-            updated=page.locator("#detail").inner_text()
-            assert "10＋2×5.0% = 20.00倍" in updated,updated[:2000]
+            assert "按PE倒推的隐含增长率 g" in detail
+            assert "最近完整财年实际EPS同比增速" in detail
+            assert "过去三年实际EPS复合增长率（CAGR）" in detail
+            assert "前瞻PE ≤ 合理PE" not in detail
+            assert "分析师年度EPS平均预测" not in detail
+            assert page.locator('input[data-field="consumerForecastEPS"]').count()==0
+            assert page.locator('input[data-field="consumerGrowth"]').count()==0
         else:
             assert "Burry：现价相对52周低点" in detail
             assert "Michael Burry 参考：日线位置与低位支撑" in detail
@@ -151,6 +148,22 @@ def a_test(page):
     page.wait_for_selector("#details h2",timeout=18000)
     content=page.locator("#details").inner_text()
     assert "600519" in content
+    # Test real price-selection and yield code with controlled fixtures, without
+    # claiming that mock quotes are live provider observations.
+    assert page.evaluate("""() => {
+      const saved=paidSnapshot;
+      try {
+        const x={code:"600519",exchange:"SH",price:100,priceDate:"2026-12-02",quoteTime:"20261202143000",dividend10:50};
+        paidSnapshot={current_valuation:{"600519.SH":{date:"2026-12-01",price:90,yieldPct:5}}};
+        const newest=displayPrice(x)===100 && quoteLabel(x).includes("公开行情") && Math.abs(yieldOf(x)-5)<1e-8;
+        x.priceDate="2026-11-30";x.quoteTime="20261130143000";
+        const fallback=displayPrice(x)===90 && quoteLabel(x).includes("Tushare");
+        delete x.dividend10;
+        const paidYield=Math.abs(yieldOf(x)-5)<1e-8;
+        return newest && fallback && paidYield;
+      } finally {paidSnapshot=saved;}
+    }"""), "Quote recency / dividend consistency regression"
+    print("A_SHARE_PRICE_PRIORITY PASS",flush=True)
     print("A_SHARE",content[:450].replace("\n"," | "),flush=True)
 
 def index_test(page):
@@ -165,9 +178,9 @@ def main():
         page=browser.new_page(viewport={"width":1400,"height":900})
         errors=[]
         page.on("pageerror",lambda ex:errors.append(str(ex)))
+        a_test(page)
         index_test(page)
         us_test(page)
-        a_test(page)
         if errors:
             print("BROWSER_JS_ERRORS",errors[:10],flush=True)
             raise AssertionError("Uncaught JavaScript errors")

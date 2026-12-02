@@ -67,6 +67,25 @@ jobs:
           done < <(gh run list --repo "$GITHUB_REPOSITORY" \
             --workflow tushare-data-center.yml --status completed --limit 40 \
             --json databaseId -q '.[].databaseId')
+          # Prefer the verified four-day restored archive over the original
+          # two-day seed: this prevents repeating successfully collected days.
+          if [ "$restored" -eq 0 ]; then
+            while read -r run; do
+              [ -n "$run" ] || continue
+              rm -f "$RUNNER_TEMP/history-restore/private-tushare-history.enc"
+              if gh run download "$run" --repo "$GITHUB_REPOSITORY" \
+                --name private-tushare-history --dir "$RUNNER_TEMP/history-restore" >/dev/null 2>&1; then
+                python scripts/private_history_store.py decrypt \
+                  "$RUNNER_TEMP/history-restore/private-tushare-history.enc" \
+                  "$RUNNER_TEMP/tushare.sqlite"
+                echo "Resumed the four-day audited historical seed"
+                restored=1
+                break
+              fi
+            done < <(gh run list --repo "$GITHUB_REPOSITORY" \
+              --workflow tushare-resume-smoke.yml --status completed --limit 20 \
+              --json databaseId -q '.[].databaseId')
+          fi
           # Bootstrap from the already verified 2017 two-day smoke archive
           # only when there is no previous production batch. Never re-fetch
           # a valid archived trading day.

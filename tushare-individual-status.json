@@ -1,0 +1,26 @@
+{
+  "state": "verified_individual_only",
+  "generatedAt": "2026-12-02T22:48:31+08:00",
+  "asOf": "2026-12-02",
+  "stocks": {
+    "600036.SH": {
+      "sessions": 2407,
+      "first": "2017-01-03",
+      "last": "2026-12-02",
+      "matchesDailyBars": true,
+      "validPE": 2407,
+      "validPB": 2407,
+      "validYield": 2385
+    },
+    "600519.SH": {
+      "sessions": 2407,
+      "first": "2017-01-03",
+      "last": "2026-12-02",
+      "matchesDailyBars": true,
+      "validPE": 2407,
+      "validPB": 2407,
+      "validYield": 2390
+    }
+  },
+  "fullMarketComplete": false
+}

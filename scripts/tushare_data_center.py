@@ -35,7 +35,7 @@ def query(token,endpoint,**kwargs):
     # impossible to troubleshoot without repeatedly restarting the entire job.
     for attempt in range(3):
         try:
-            result=ts.pro_api(token,timeout=30).query(endpoint,**kwargs)
+            result=ts.pro_api(token).query(endpoint,**kwargs)
             if result is None or not hasattr(result,"columns"):
                 raise RuntimeError("API returned a missing/non-tabular payload")
             return result

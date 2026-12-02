@@ -71,8 +71,17 @@ jobs:
           for k,n in (("399006.SZ",100),("000688.SH",50)):
               for month in ("202206","202512"):
                   check(k+" monthly membership "+month,"index_weight",["con_code","trade_date"],minimum=n,cap=5000,index_code=k,start_date=month+"01",end_date=month+("31" if month.endswith("12") else "30"))
-          for flag in ("Y","N"):
-              check("Industry membership "+flag,"index_member_all",["ts_code","l1_code","in_date","out_date"],minimum=1,cap=2000,ts_code="600036.SH",is_new=flag)
+          check("Bank current industry","index_member_all",["ts_code","l1_code","in_date","out_date"],minimum=1,cap=2000,ts_code="600036.SH",is_new="Y")
+          # A stock with no recorded reassignment can legitimately have zero expired rows.
+          # Test the historical interface at sector level, using documented SW industry codes.
+          for code in ("850531.SI","801050.SI"):
+              df=check("Expired industry records "+code,"index_member_all",["ts_code","l1_code","in_date","out_date"],minimum=1,cap=2000,is_new="N",**({"l3_code":code} if code=="850531.SI" else {"l1_code":code}))
+              if df is not None and not df.empty and "out_date" in df.columns:
+                  dates=df["out_date"].fillna("").astype(str)
+                  valid=dates.str.fullmatch(r"[0-9]{8}")
+                  report.append(("Dated industry exits "+code,"PASS" if valid.any() else "REVIEW",int(valid.sum())))
+          # Distinguish successful access from coverage gaps and avoid treating a bank's
+          # absent history as a permission failure. Full time-point coverage remains unverified.
           check("Convertible bond daily","cb_daily",["ts_code","trade_date","pct_chg"],minimum=1,trade_date=latest,fields="ts_code,trade_date,pct_chg")
           summary=Path(os.environ["GITHUB_STEP_SUMMARY"])
           with summary.open("a",encoding="utf-8") as f:
@@ -81,7 +90,7 @@ jobs:
               f.write("| Test | Result | Rows |\n|---|---|---:|\n")
               for label,result,n in report:
                   f.write(f"| {label} | {result} | {n} |\n")
-              f.write("\nPASS means a sampled request returned expected columns and minimum rows, not proof of complete history. Monthly index weights are not exact rebalance records. No market data or token published.\n")
+              f.write("\nPASS means a sampled request returned expected columns and minimum rows, not proof of complete history. Industry exit samples do not prove complete point-in-time sector coverage. Monthly index weights are not exact rebalance records. No market data or token published.\n")
           if any(r[1]!="PASS" for r in report):
               sys.exit("Some samples need review; see run summary.")
           PY

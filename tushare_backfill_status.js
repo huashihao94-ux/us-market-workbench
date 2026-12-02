@@ -2,7 +2,7 @@
    The live A-share snapshot remains encrypted and unlocked separately. */
 (function(){
 "use strict";
-const SOURCE="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/tushare-backfill-status.json";
+const SOURCE="tushare-backfill-status.json";
 function statusText(d){
  if(!d || typeof d!=="object" || !Number.isInteger(d.totalTradeDays) || !Number.isInteger(d.cachedAfter))
    return "历史数据库：尚未发布正式分批进度；已单独验收4个2017年交易日的加密断点续传。";

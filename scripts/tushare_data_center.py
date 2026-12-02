@@ -7,7 +7,7 @@ Run:
 Use --start 20260101 for a shorter pilot. Local SQLite cache avoids re-fetching
 completed dates. Never commit cache or output to a public repository.
 """
-import argparse, collections, datetime as dt, json, math, os, re, sqlite3, time
+import argparse, collections, datetime as dt, json, math, os, re, sqlite3, time, threading
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor
@@ -29,12 +29,27 @@ def rank_exp(values):
         l=bisect.bisect_left(a,v);h=bisect.bisect_right(a,v)
         a.insert(h,v);out.append(100*(l+h+2)/2/len(a))
     return out
+_query_lock=threading.Lock()
+_next_request=0.0
+def pace_tushare_request():
+    # Shared across thread workers. 5000-point accounts have a published
+    # general request-frequency tier; avoid bursting all four endpoints.
+    # 0.21s reservation gap = at most ~285 requests/minute.
+    global _next_request
+    with _query_lock:
+        now=time.monotonic()
+        scheduled=max(now,_next_request)
+        _next_request=scheduled+0.21
+        delay=scheduled-now
+    if delay>0:time.sleep(delay)
+
 def query(token,endpoint,**kwargs):
     # Preserve the useful error category and endpoint, but never print tokens.
     # Previous code discarded the original exception and made 25-second failures
     # impossible to troubleshoot without repeatedly restarting the entire job.
     for attempt in range(3):
         try:
+            pace_tushare_request()
             result=ts.pro_api(token).query(endpoint,**kwargs)
             if result is None or not hasattr(result,"columns"):
                 raise RuntimeError("API returned a missing/non-tabular payload")

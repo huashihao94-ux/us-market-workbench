@@ -176,4 +176,4 @@ window.addEventListener("tushare:data",e=>showPaid(e.detail));window.addEventLis
 async function loadPaid(){let pw=$("paidPassword").value;try{$("paidStatus").textContent="正在读取云端已计算数据…";await window.TusharePrivate.load(pw||undefined);$("paidPassword").value=""}catch(e){$("paidStatus").textContent="未能更新："+e.message+(paidSnapshot?"；保留 "+paidSnapshot.asOf+" 的数据。":"；没有Tushare快照，不伪造新读数。")}}
 $("paidRefresh").onclick=loadPaid;document.addEventListener("market:refresh",()=>{if(window.TusharePrivate?.hasPassword())loadPaid()});
 window.addEventListener("DOMContentLoaded",()=>{if(window.TusharePrivate?.hasPassword())loadPaid()});
-</script><script src="tushare_private.js" defer></script><script src="a_share_f10.js" defer></script><script src="refresh_center.js?v=20261126c" defer></script><script src="tushare_backfill_status.js?v=20261202" defer></script></body></html>
+</script><script src="tushare_private.js" defer></script><script src="a_share_f10.js" defer></script><script src="refresh_center.js?v=20261126c" defer></script><script src="tushare_backfill_status.js?v=20261202b" defer></script></body></html>

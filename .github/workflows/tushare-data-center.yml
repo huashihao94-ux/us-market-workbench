@@ -67,8 +67,28 @@ jobs:
           done < <(gh run list --repo "$GITHUB_REPOSITORY" \
             --workflow tushare-data-center.yml --status completed --limit 40 \
             --json databaseId -q '.[].databaseId')
+          # Bootstrap from the already verified 2017 two-day smoke archive
+          # only when there is no previous production batch. Never re-fetch
+          # a valid archived trading day.
           if [ "$restored" -eq 0 ]; then
-            echo "No previous encrypted history found; starting requested historical backfill"
+            while read -r run; do
+              [ -n "$run" ] || continue
+              rm -f "$RUNNER_TEMP/history-restore/private-tushare-history.enc"
+              if gh run download "$run" --repo "$GITHUB_REPOSITORY" \
+                --name private-tushare-history --dir "$RUNNER_TEMP/history-restore" >/dev/null 2>&1; then
+                python scripts/private_history_store.py decrypt \
+                  "$RUNNER_TEMP/history-restore/private-tushare-history.enc" \
+                  "$RUNNER_TEMP/tushare.sqlite"
+                echo "Resumed from authenticated two-day smoke-test history archive"
+                restored=1
+                break
+              fi
+            done < <(gh run list --repo "$GITHUB_REPOSITORY" \
+              --workflow tushare-batch-smoke.yml --status completed --limit 20 \
+              --json databaseId -q '.[].databaseId')
+          fi
+          if [ "$restored" -eq 0 ]; then
+            echo "::notice::No encrypted history yet. Starting the first bounded batch."
           fi
       - name: Fill ONE bounded batch of missing historical dates
         id: batch

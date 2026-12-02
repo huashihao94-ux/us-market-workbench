@@ -1,0 +1,87 @@
+name: Tushare API permission check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tushare-api-check.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tushare-api-check
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install SDK
+        run: python -m pip install tushare
+      - name: Check permission and historical coverage (counts only)
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, sys, time, datetime
+          from zoneinfo import ZoneInfo
+          from pathlib import Path
+          import tushare as ts
+
+          token=os.environ.get("TUSHARE_TOKEN","").strip()
+          if not token:
+              sys.exit("TUSHARE_TOKEN is missing.")
+          api=ts.pro_api(token, timeout=25)
+          report=[]
+          def check(label, endpoint, required, minimum=1, cap=None, **kwargs):
+              try:
+                  df=api.query(endpoint, **kwargs)
+                  n=len(df)
+                  missing=set(required)-set(df.columns)
+                  result="PASS" if n>=minimum and not missing else "REVIEW"
+                  if cap and n>=cap: result="REVIEW: possible row limit"
+                  report.append((label,result,n))
+                  print(label, result, "rows:", n, flush=True)
+                  time.sleep(0.5)
+                  return df
+              except Exception:
+                  # Never print raw responses or exception text containing credentials.
+                  report.append((label,"ERROR",0))
+                  print(label,"ERROR (permission, network or API failure)",flush=True)
+                  time.sleep(0.5)
+                  return None
+          today=datetime.datetime.now(ZoneInfo("Asia/Shanghai")).date()
+          end=(today-datetime.timedelta(days=1)).strftime("%Y%m%d")
+          start=(today-datetime.timedelta(days=15)).strftime("%Y%m%d")
+          cal=check("Trade calendar","trade_cal",["cal_date","is_open"],exchange="SSE",start_date=start,end_date=end,is_open="1")
+          if cal is None or cal.empty:
+              sys.exit("No verified trading calendar; stopping.")
+          latest=max(cal.cal_date.astype(str))
+          print("Latest test session:",latest)
+          for d in (latest,"20170103","20220104"):
+              check("Daily "+d,"daily",["ts_code","trade_date","close","amount"],minimum=1000,cap=6000,trade_date=d,fields="ts_code,trade_date,close,amount,pre_close")
+              check("Valuation "+d,"daily_basic",["ts_code","trade_date","pe_ttm","pb","dv_ttm","total_mv"],minimum=1000,cap=6000,trade_date=d,fields="ts_code,trade_date,pe_ttm,pb,dv_ttm,total_mv")
+              check("Adjustment factors "+d,"adj_factor",["ts_code","trade_date","adj_factor"],minimum=1000,cap=6000,trade_date=d)
+              check("ST history "+d,"stock_st",["ts_code","trade_date"],minimum=1,cap=1000,trade_date=d)
+          for status in ("L","D","P"):
+              check("Stock master "+status,"stock_basic",["ts_code","list_date","delist_date"],minimum=0 if status=="P" else 1,cap=6000,list_status=status,fields="ts_code,market,exchange,list_date,delist_date")
+          check("Bank historical valuation","daily_basic",["trade_date","pb","pe_ttm","dv_ttm"],minimum=1000,cap=6000,ts_code="600036.SH",start_date="20170101",end_date=latest,fields="ts_code,trade_date,pb,pe_ttm,dv_ttm")
+          for k,n in (("399006.SZ",100),("000688.SH",50)):
+              for month in ("202206","202512"):
+                  check(k+" monthly membership "+month,"index_weight",["con_code","trade_date"],minimum=n,cap=5000,index_code=k,start_date=month+"01",end_date=month+"30")
+          for flag in ("Y","N"):
+              check("Industry membership "+flag,"index_member_all",["ts_code","l1_code","in_date","out_date"],minimum=1,cap=2000,ts_code="600036.SH",is_new=flag)
+          check("Convertible bond daily","cb_daily",["ts_code","trade_date","pct_chg"],minimum=1,trade_date=latest,fields="ts_code,trade_date,pct_chg")
+          summary=Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary.open("a",encoding="utf-8") as f:
+              f.write("## Tushare access test (counts only)\n\n")
+              f.write("Reference session: "+latest+"\n\n")
+              f.write("| Test | Result | Rows |\n|---|---|---:|\n")
+              for label,result,n in report:
+                  f.write(f"| {label} | {result} | {n} |\n")
+              f.write("\nPASS means a sampled request returned expected columns and minimum rows, not proof of complete history. Monthly index weights are not exact rebalance records. No market data or token published.\n")
+          if any(r[1]!="PASS" for r in report):
+              sys.exit("Some samples need review; see run summary.")
+          PY

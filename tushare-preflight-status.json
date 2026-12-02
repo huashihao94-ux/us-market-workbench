@@ -1,1 +1,14 @@
-{"state":"offline_or_runner_failed","historicalDatabaseBuilt":false,"accountTokenOrPricesPublished":false}
+{
+  "generatedAt": "2026-12-02T07:20:57+00:00",
+  "sampleTradeDate": "20170103",
+  "mode": "one-day-metadata-only",
+  "historicalDatabaseBuilt": false,
+  "accountTokenOrPricesPublished": false,
+  "checks": [],
+  "state": "init_failed",
+  "initErrorType": "RuntimeError",
+  "initErrorCategory": "other",
+  "initStep": "pro_api(token)",
+  "offlineTestOutcome": "failure",
+  "liveApiSampleOutcome": "success"
+}

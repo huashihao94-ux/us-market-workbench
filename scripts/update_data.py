@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 import requests
+from us_risk_monitor import monitor
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data.json"
@@ -38,7 +39,7 @@ def yahoo(symbol):
             for ts, close in zip(data["timestamp"], quotes):
                 if close is not None and close > 0:
                     date = datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
-                    if date >= "2008-01-01":
+                    if date >= "1999-01-01":
                         rows[date] = round(float(close), 4)
             if len(rows) < 2000:
                 raise ValueError("Not enough data for historical comparisons")
@@ -50,7 +51,7 @@ def yahoo(symbol):
 
 def stooq(symbol):
     url = "https://stooq.com/q/d/l/"
-    resp = requests.get(url, params={"s": symbol, "i": "d", "d1": "20080101"}, headers=UA, timeout=35)
+    resp = requests.get(url, params={"s": symbol, "i": "d", "d1": "19990101"}, headers=UA, timeout=35)
     resp.raise_for_status()
     parsed = list(csv.DictReader(io.StringIO(resp.text)))
     rows = {}
@@ -58,7 +59,7 @@ def stooq(symbol):
         try:
             dt = p["Date"]
             close = float(p["Close"])
-            if close > 0 and dt >= "2008-01-01":
+            if close > 0 and dt >= "1999-01-01":
                 rows[dt] = round(close, 4)
         except (KeyError, ValueError, TypeError):
             pass
@@ -88,7 +89,7 @@ def fred(spec):
         if len(fields) <= price_col:
             continue
         date, value = fields[0].strip(), fields[price_col].strip()
-        if date < "2008-01-01" or value in {"", "."}:
+        if date < "1999-01-01" or value in {"", "."}:
             continue
         try:
             price = float(value)
@@ -116,7 +117,7 @@ def cboe_sp500(spec):
             raw_value = (line.get("SPX") or "").replace(",", "").strip()
             date = datetime.strptime(raw_date, "%m/%d/%Y").strftime("%Y-%m-%d")
             value = float(raw_value)
-            if date >= "2008-01-01" and value > 0:
+            if date >= "1999-01-01" and value > 0:
                 rows[date] = round(value, 4)
         except (ValueError, TypeError):
             continue
@@ -152,7 +153,7 @@ def nasdaq_index_history(spec):
                 date = datetime.strptime(ds, "%m/%d/%Y").strftime("%Y-%m-%d") if "/" in ds else ds[:10]
                 raw = str(item.get("close") or item.get("close/last") or "").replace("$","").replace(",","").strip()
                 p = float(raw)
-                if p > 0 and date >= "2008-01-01":
+                if p > 0 and date >= "1999-01-01":
                     parsed[date] = round(p,4)
             except (ValueError, TypeError):
                 continue
@@ -316,9 +317,11 @@ def main():
     if OUT.exists():
         try: prior = json.loads(OUT.read_text(encoding="utf-8"))
         except Exception: pass
+    histories = {}
     for key, spec in SPECS.items():
         try:
             rows, source = fetch(spec)
+            histories[key] = rows
             result["indices"][key] = make_index(spec, rows, source)
             print(key, len(rows), rows[-1][0], source, flush=True)
         except Exception as exc:
@@ -327,6 +330,9 @@ def main():
             if prior and key in prior.get("indices", {}):
                 result["indices"][key] = prior["indices"][key]
                 result["indices"][key]["source"] += "（旧缓存）"
+    result["riskMonitor"] = monitor(histories, (prior or {}).get("riskMonitor"))
+    if result["riskMonitor"]["errors"]:
+        print("Risk monitor warnings:", result["riskMonitor"]["errors"], flush=True)
     if not result["indices"]:
         # The user sees a clear data-unavailable message; never invent market values.
         result["status"] = "unavailable"

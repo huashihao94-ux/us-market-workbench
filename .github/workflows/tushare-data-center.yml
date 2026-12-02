@@ -11,9 +11,13 @@ on:
         default: '600036.SH,600519.SH'
         required: true
       batch_size:
-        description: '每批补齐的交易日（1至200；默认150，不从头重复）'
-        default: '150'
+        description: '每批补齐的交易日（1至200；默认200，不从头重复）'
+        default: '200'
         required: true
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tushare-data-center.yml'
   schedule:
     - cron: '30 2,10 * * 1-5' # Beijing 10:30 and 18:30; bounded incremental batches
 permissions:
@@ -30,7 +34,7 @@ jobs:
     permissions:
       actions: write
       contents: write
-    timeout-minutes: 100
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,79 +55,65 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/history-restore"
+          expected=$(python -c 'import json; print(json.load(open("tushare-backfill-status.json")).get("cachedAfter",0))')
+          # Use the repository artifact catalog directly, not gh run list workflow-name resolution.
+          # Select largest encrypted databases first, then verify the actual SQLite session count.
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name=="private-tushare-history" and .expired==false and .workflow_run.head_branch=="main") | [.size_in_bytes,.id,.workflow_run.id] | @tsv' \
+            > "$RUNNER_TEMP/history-candidates.tsv"
+          sort -t $'\t' -k1,1nr "$RUNNER_TEMP/history-candidates.tsv" > "$RUNNER_TEMP/history-sorted.tsv"
           restored=0
-          while read -r run; do
-            [ -n "$run" ] || continue
-            rm -f "$RUNNER_TEMP/history-restore/private-tushare-history.enc"
-            if gh run download "$run" --repo "$GITHUB_REPOSITORY" \
-              --name private-tushare-history --dir "$RUNNER_TEMP/history-restore" >/dev/null 2>&1; then
-              python scripts/private_history_store.py decrypt \
-                "$RUNNER_TEMP/history-restore/private-tushare-history.enc" \
-                "$RUNNER_TEMP/tushare.sqlite"
-              echo "Restored authenticated historical SQLite from prior run $run"
-              restored=1
-              break
+          while IFS=$'\t' read -r size artifact run; do
+            [ -n "$artifact" ] || continue
+            rm -f "$RUNNER_TEMP/history-restore/private-tushare-history.enc" "$RUNNER_TEMP/history.zip" "$RUNNER_TEMP/tushare.sqlite"
+            if ! curl --fail --silent --show-error --location --retry 2 --max-time 300 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" \
+              -o "$RUNNER_TEMP/history.zip"; then
+              echo "::warning::Artifact $artifact download failed; checking next candidate"
+              continue
             fi
-          done < <(gh run list --repo "$GITHUB_REPOSITORY" \
-            --workflow tushare-data-center.yml --status completed --limit 40 \
-            --json databaseId -q '.[].databaseId')
-          # Prefer the verified four-day restored archive over the original
-          # two-day seed: this prevents repeating successfully collected days.
-          if [ "$restored" -eq 0 ]; then
-            while read -r run; do
-              [ -n "$run" ] || continue
-              rm -f "$RUNNER_TEMP/history-restore/private-tushare-history.enc"
-              if gh run download "$run" --repo "$GITHUB_REPOSITORY" \
-                --name private-tushare-history --dir "$RUNNER_TEMP/history-restore" >/dev/null 2>&1; then
-                python scripts/private_history_store.py decrypt \
-                  "$RUNNER_TEMP/history-restore/private-tushare-history.enc" \
-                  "$RUNNER_TEMP/tushare.sqlite"
-                echo "Resumed the four-day audited historical seed"
-                restored=1
-                break
-              fi
-            done < <(gh run list --repo "$GITHUB_REPOSITORY" \
-              --workflow tushare-resume-smoke.yml --status completed --limit 20 \
-              --json databaseId -q '.[].databaseId')
+            if ! unzip -o -j "$RUNNER_TEMP/history.zip" private-tushare-history.enc -d "$RUNNER_TEMP/history-restore"; then continue; fi
+            if ! python scripts/private_history_store.py decrypt \
+              "$RUNNER_TEMP/history-restore/private-tushare-history.enc" "$RUNNER_TEMP/tushare.sqlite"; then continue; fi
+            count=$(python -c 'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(db.execute("SELECT COUNT(*) FROM daily").fetchone()[0])' "$RUNNER_TEMP/tushare.sqlite")
+            if [ "$count" -lt "$expected" ]; then
+              echo "::warning::Rejecting regression: artifact $artifact has $count days; expected at least $expected"
+              rm -f "$RUNNER_TEMP/tushare.sqlite"
+              continue
+            fi
+            echo "Restored artifact $artifact from run $run: $count days (required >= $expected)"
+            restored=1
+            break
+          done < "$RUNNER_TEMP/history-sorted.tsv"
+          rm -f "$RUNNER_TEMP/history.zip"
+          if [ "$restored" -eq 0 ] && [ "$expected" -gt 0 ]; then
+            echo "::error::Cannot restore previously verified $expected trading days; refusing to repeat or regress"
+            exit 1
           fi
-          # Bootstrap from the already verified 2017 two-day smoke archive
-          # only when there is no previous production batch. Never re-fetch
-          # a valid archived trading day.
-          if [ "$restored" -eq 0 ]; then
-            while read -r run; do
-              [ -n "$run" ] || continue
-              rm -f "$RUNNER_TEMP/history-restore/private-tushare-history.enc"
-              if gh run download "$run" --repo "$GITHUB_REPOSITORY" \
-                --name private-tushare-history --dir "$RUNNER_TEMP/history-restore" >/dev/null 2>&1; then
-                python scripts/private_history_store.py decrypt \
-                  "$RUNNER_TEMP/history-restore/private-tushare-history.enc" \
-                  "$RUNNER_TEMP/tushare.sqlite"
-                echo "Resumed from authenticated two-day smoke-test history archive"
-                restored=1
-                break
-              fi
-            done < <(gh run list --repo "$GITHUB_REPOSITORY" \
-              --workflow tushare-batch-smoke.yml --status completed --limit 20 \
-              --json databaseId -q '.[].databaseId')
-          fi
-          if [ "$restored" -eq 0 ]; then
-            echo "::notice::No encrypted history yet. Starting the first bounded batch."
-          fi
-      - name: Fill ONE bounded batch of missing historical dates
+          if [ "$restored" -eq 0 ]; then echo "Starting initial history collection"; fi
+      - name: Fill consecutive bounded batches of missing historical dates
         id: batch
         continue-on-error: true
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           START: ${{ inputs.start || '20170101' }}
-          BATCH_SIZE: ${{ inputs.batch_size || '150' }}
+          BATCH_SIZE: ${{ inputs.batch_size || '200' }}
         shell: bash
         run: |
           set -euo pipefail
-          python -u scripts/tushare_history_batch.py \
-            --start "$START" --batch-size "$BATCH_SIZE" \
-            --cache "$RUNNER_TEMP/tushare.sqlite" \
-            --status-file "$RUNNER_TEMP/tushare-backfill-status.json"
-          complete=$(python -c 'import os,json; d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"tushare-backfill-status.json"))); print("true" if d["state"]=="complete" else "false")')
+          complete=false
+          deadline=$((SECONDS + 5400))
+          for batch in $(seq 1 20); do
+            echo "Backfill batch $batch"
+            python -u scripts/tushare_history_batch.py \
+              --start "$START" --batch-size "$BATCH_SIZE" \
+              --cache "$RUNNER_TEMP/tushare.sqlite" \
+              --status-file "$RUNNER_TEMP/tushare-backfill-status.json"
+            complete=$(python -c 'import os,json; d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"tushare-backfill-status.json"))); print("true" if d["state"]=="complete" else "false")')
+            if [ "$complete" = true ] || [ "$SECONDS" -ge "$deadline" ]; then break; fi
+          done
           echo "complete=$complete" >> "$GITHUB_OUTPUT"
       - name: Calculate full valuation and encrypt web snapshot ONLY after complete history
         id: publish
@@ -188,7 +178,7 @@ jobs:
           name: private-tushare-history
           path: ${{ runner.temp }}/private-tushare-history.enc
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 30
       - name: Prune redundant encrypted archives after new verified upload
         if: steps.upload.outcome == 'success' && steps.archive.outcome == 'success'
         env:
@@ -224,7 +214,10 @@ jobs:
           python - <<'PY'
           import os,json,pathlib
           source=pathlib.Path(os.environ["RUNNER_TEMP"])/"tushare-backfill-status.json"
-          d=json.loads(source.read_text()) if source.exists() else {"state":"no_data_collected"}
+          previous=json.loads(pathlib.Path("tushare-backfill-status.json").read_text())
+          d=json.loads(source.read_text()) if source.exists() else {**previous,"state":"error","errorHint":"Restore or collector failed before writing new progress; previous verified count retained."}
+          if d.get("cachedAfter",0)<previous.get("cachedAfter",0):
+              raise RuntimeError("Refusing to publish regressed historical count")
           d["batchOutcome"]=os.environ.get("BATCH_OUTCOME","unknown")
           d["noPaidPricesPublished"]=True
           pathlib.Path("tushare-backfill-status.json").write_text(
@@ -243,7 +236,7 @@ jobs:
             echo "::error::Could not publish safe progress"; exit 1
           fi
       - name: Upload encrypted snapshot only
-        if: steps.publish.outcome == 'success'
+        if: steps.publish.outcome == 'success' && steps.batch.outputs.complete == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: private-workbench-encrypted

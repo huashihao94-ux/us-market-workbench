@@ -6,7 +6,7 @@
 <p class="notice small">这是部署在同一GitHub Pages上的独立A股在线版，不会改动原 chatgpt.site 私有股票池。原站观察记录无法自动读取；本页面支持JSON备份和手动录入。股息率仅在有股价与同一财年每10股现金派息合计数据时计算，缺值绝不填造。</p>
 <section class="panel"><h2>搜索A股（名字优先，代码备用）</h2>
 <div class="control"><label class="field searcharea"><span>股票名称</span><input id="q" type="search" autocomplete="off" placeholder="例如：招商银行、长江电力、贵州茅台"><div class="matches" id="matches" hidden></div></label><button class="btn primary" id="add">＋ 加入观察区</button></div>
-<p class="small muted" id="selectMessage">请选择搜索结果中的股票名称与代码。</p><p class="small muted" id="dataMessage">正在读取股票名称目录…</p></section>
+<p class="small muted" id="selectMessage">请选择搜索结果中的股票名称与代码。</p><p class="small muted" id="paidStatus">Tushare付费数据：等待私人快照。</p><div class="control"><label class="field"><span>首次查看：独立数据密码（非API Token）</span><input id="paidPassword" type="password" autocomplete="off"></label><button class="btn" id="paidRefresh">↻ 刷新Tushare数据</button></div><p class="small muted" id="dataMessage">正在读取股票名称目录…</p></section>
 <section class="panel" style="margin-top:14px"><h2>原版股息率四区（固定区间）</h2><p class="muted small">等待区 ＜4% ｜ 观察区 4%—＜5% ｜ 击球区 5%—＜6% ｜ 深度区 ≥6%。已恢复原A股股票池的分区规则，不再允许修改阈值。</p></section>
 <div id="zones" class="four"></div>
 <div class="grid"><section class="panel"><div class="tags"><h2 id="zoneTitle">观察列表</h2><span class="small muted" id="total">0只</span></div><div id="stockList"></div><h3>记录迁移</h3><div class="tools"><button class="btn" id="export">导出JSON</button><button class="btn" id="import">导入JSON</button><input id="file" type="file" accept=".json" hidden></div><p class="small muted" id="storeStatus">网站可跨设备打开，观察记录保存在各自浏览器，暂不自动同步。</p></section>
@@ -16,14 +16,14 @@
 "use strict";
 const $=x=>document.getElementById(x),esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY="ashare-online-dividend-v1";
-function quoteLabel(x){const t=String(x?.quoteTime||"");return /^\d{14}$/.test(t)?t.slice(0,4)+"-"+t.slice(4,6)+"-"+t.slice(6,8)+" "+t.slice(8,10)+":"+t.slice(10,12)+":"+t.slice(12,14)+"（北京时间；行情快照）":(x?.priceDate?x.priceDate+"（最近有记录的行情）":"报价日期未知")}
+function paidRow(x){return paidSnapshot?.current_valuation?.[x.code+"."+x.exchange]||null}function displayPrice(x){return numeric(paidRow(x)?.price)||numeric(x.manualPrice)||numeric(x.price)}function quoteLabel(x){const r=paidRow(x);if(r)return r.date+"（Tushare收盘；付费行情）";const t=String(x?.quoteTime||"");return /^\d{14}$/.test(t)?t.slice(0,4)+"-"+t.slice(4,6)+"-"+t.slice(6,8)+" "+t.slice(8,10)+":"+t.slice(10,12)+":"+t.slice(12,14)+"（北京时间；行情快照）":(x?.priceDate?x.priceDate+"（最近有记录的行情）":"报价日期未知")}
 
-let list=[],catalog=[],selected=null,choice=null,zone="all";const threshold=[6,5,4];
+let list=[],catalog=[],selected=null,choice=null,zone="all",paidSnapshot=null;const threshold=[6,5,4];
 function getStore(){try{return JSON.parse(localStorage.getItem(KEY))||{}}catch{return {}}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify({list,threshold}));$("storeStatus").textContent="此设备本地保存成功 · "+new Date().toLocaleTimeString("zh-CN")}catch(e){$("storeStatus").textContent="无法保存："+e.message}}
 function numeric(v){if(v===null||v===undefined||v==="")return null;const n=Number(v);return Number.isFinite(n)?n:null}
 function fmt(v,d=2){return Number.isFinite(v)?v.toLocaleString("zh-CN",{minimumFractionDigits:d,maximumFractionDigits:d}):"—"}
-function yieldOf(item){const p=numeric(item.manualPrice)||numeric(item.price),cash=numeric(item.dividend10);return p>0&&cash!==null&&cash>=0?cash/10/p*100:null}
+function yieldOf(item){const r=paidRow(item);if(r&&numeric(r.yieldPct)!==null&&r.yieldPct>=0)return r.yieldPct;const p=numeric(item.manualPrice)||numeric(item.price),cash=numeric(item.dividend10);return p>0&&cash!==null&&cash>=0?cash/10/p*100:null}
 function bucket(item){const y=yieldOf(item);if(y===null)return"pending";if(y>=6)return"deep";if(y>=5)return"hit";if(y>=4)return"watch";return"wait"}
 const ZONES=[["wait","等待区"],["watch","观察区"],["hit","击球区"],["deep","深度区"]];
 function renderZones(){
@@ -33,8 +33,20 @@ function renderZones(){
 function renderList(){
  const arr=list.filter(x=>zone==="all"||bucket(x)===zone);
  $("zoneTitle").textContent=zone==="all"?"全部观察股":ZONES.find(x=>x[0]===zone)?.[1]||"观察股";$("total").textContent=arr.length+"只";
- $("stockList").innerHTML=arr.length?arr.map(x=>'<button class="item '+(selected===x.code?"on":"")+'" data-id="'+esc(x.code)+'"><b>'+esc(x.name)+'</b> <span class="small muted">'+esc(x.code)+'</span><div class="small muted">股息率 '+(yieldOf(x)===null?'待补分红数据':fmt(yieldOf(x))+'%')+'　最近价 '+(numeric(x.manualPrice)||numeric(x.price)?fmt(numeric(x.manualPrice)||numeric(x.price))+"元":"—")+" · "+esc(quoteLabel(x))+'</div></button>').join(""):'<p class="muted small">暂无股票，或者股息率数据仍未填写。</p>';
+ $("stockList").innerHTML=arr.length?arr.map(x=>'<button class="item '+(selected===x.code?"on":"")+'" data-id="'+esc(x.code)+'"><b>'+esc(x.name)+'</b> <span class="small muted">'+esc(x.code)+'</span><div class="small muted">股息率 '+(yieldOf(x)===null?'待补分红数据':fmt(yieldOf(x))+'%')+'　最近价 '+(displayPrice(x)>0?fmt(displayPrice(x))+"元":"—")+" · "+esc(quoteLabel(x))+'</div></button>').join(""):'<p class="muted small">暂无股票，或者股息率数据仍未填写。</p>';
  document.querySelectorAll("#stockList .item").forEach(btn=>btn.addEventListener("click",()=>{selected=btn.dataset.id;render()}));
+}
+function historicalPanel(item){
+ const r=paidRow(item);if(!r)return '<p class="notice small">未取得该股Tushare数据；当前使用原公开数据或人工记录，不显示历史分位。</p>';
+ const num=(x,k)=>Number.isFinite(x)?fmt(x,2)+(k==="yieldPct"?"%":"倍"):"—";
+ const pct=x=>Number.isFinite(x)?fmt(x)+"%":"—";
+ let h='<div class="summary"><strong>Tushare收盘估值与历史股息率</strong><p class="small muted">行情交易日 '+esc(r.date)+' · '+esc(r.industry)+' · 付费数据优先；股息率采用Tushare dv_ttm。</p><div class="details"><div class="kpi"><small>PE(TTM)</small><b>'+num(r.pe,"pe")+'</b></div><div class="kpi"><small>PB '+(r.primary==="pb"?"（银行主指标）":"")+'</small><b>'+num(r.pb,"pb")+'</b></div></div>';
+ for(const [years,p] of Object.entries(r.periods||{})){
+  let a=p.metrics?.yieldPct,b=p.metrics?.[r.primary||"pe"],coverage=p.coverage==="complete_window"?"历史起点已覆盖":p.coverage==="since_listing"?"上市以来（不足所选年限）":"仅已有数据（不足所选年限）";
+  h+='<p><b>近'+esc(years)+'年 · '+esc(coverage)+'</b></p><p class="small muted">'+esc(p.start||"—")+' 至 '+esc(p.end||"—")+' · 股息率有效样本 '+esc(a?.n||0)+'日</p><p>股息率历史分位 <b>'+pct(a?.rank)+'</b> · '+(r.primary==="pb"?"PB":"PE")+'历史分位 <b>'+pct(b?.rank)+'</b></p>';
+  if(a?.quantiles)h+='<p class="small muted">股息率历史阈值：'+[10,25,50,75,90].map((q,i)=>q+'%分位 '+num(a.quantiles[i],"yieldPct")).join(" ｜ ")+'</p><div class="bar" role="img" aria-label="股息率历史分位"><div class="fill" style="width:'+Math.max(0,Math.min(100,a.rank||0))+'%"></div></div>';
+ }
+ return h+'</div>';
 }
 function detail(){
  const item=list.find(x=>x.code===selected);
@@ -44,9 +56,9 @@ function detail(){
  $("details").innerHTML='<h2>'+esc(item.name)+' · '+esc(item.code)+'</h2><div class="details">'+
  '<div class="kpi"><small>股息率</small><b>'+(y===null?"待补数据":fmt(y)+"%")+'</b></div>'+
  '<div class="kpi"><small>目标深度区</small><b>≥'+fmt(threshold[0])+'%</b></div>'+
- '<div class="kpi"><small>最近获取的公开报价</small><b>'+(numeric(item.price)>0?fmt(item.price)+"元":"—")+'</b></div>'+
+ '<div class="kpi"><small>最近获取的行情</small><b>'+(displayPrice(item)>0?fmt(displayPrice(item))+"元":"—")+'</b></div>'+
  '<div class="kpi"><small>距离目标</small><b>'+(delta===null?"未知":delta>0?"差 "+fmt(delta)+" 个百分点":"已达标")+'</b></div></div>'+
- '<div class="summary"><strong>距离深度区的进度</strong><div class="bar"><div class="fill" style="width:'+bar+'%"></div></div><p class="small muted">进度按股息率目标计算，满格不意味着股价存在安全边际。</p></div>'+
+ historicalPanel(item)+ '<div class="summary"><strong>距离深度区的进度</strong><div class="bar"><div class="fill" style="width:'+bar+'%"></div></div><p class="small muted">进度按股息率目标计算，满格不意味着股价存在安全边际。</p></div>'+
  '<div class="details"><label class="field"><span>手填股价（元，可覆盖旧价）</span><input id="manualPrice" type="number" min="0" step=".01" value="'+esc(item.manualPrice??"")+'"></label>'+
  '<label class="field"><span>本财年每10股现金派息合计（元）</span><input id="dividend10" type="number" min="0" step=".01" value="'+esc(item.dividend10??"")+'"></label>'+
  '<label class="field"><span>对应财年/报告期</span><input id="fiscal" type="text" value="'+esc(item.fiscal||"")+'" placeholder="例如2025年度"></label>'+
@@ -83,7 +95,7 @@ $("add").addEventListener("click",()=>{
 });
 async function refreshCurrentStock(){
  const item=list.find(x=>x.code===selected);
- if(!item)return;
+ if(!item||paidRow(item))return;
  const prefix=item.exchange==="SH"?"sh":item.exchange==="BJ"?"bj":"sz";
  const url="https://proxy.cors.dev/https://qt.gtimg.cn/q="+prefix+item.code;
  try{
@@ -159,4 +171,9 @@ document.addEventListener("market:refresh",async event=>{
  if(selected)refreshCurrentStock();
 });
 reloadAData();
-</script><script src="a_share_f10.js" defer></script><script src="refresh_center.js?v=20261126c" defer></script></body></html>
+function showPaid(d){paidSnapshot=d;const count=Object.keys(d.current_valuation||{}).length;$("paidStatus").textContent="Tushare最新行情交易日："+d.asOf+" · 计算历史起点："+d.historyStart+" · 覆盖 "+count+"只 · "+(d.generatedAt?"计算时间 "+d.generatedAt:"计算时间未记录");render()}
+window.addEventListener("tushare:data",e=>showPaid(e.detail));window.addEventListener("tushare:clear",()=>{paidSnapshot=null;render()});
+async function loadPaid(){let pw=$("paidPassword").value;try{$("paidStatus").textContent="正在读取云端已计算数据…";await window.TusharePrivate.load(pw||undefined);$("paidPassword").value=""}catch(e){$("paidStatus").textContent="未能更新："+e.message+(paidSnapshot?"；保留 "+paidSnapshot.asOf+" 的数据。":"；没有Tushare快照，不伪造新读数。")}}
+$("paidRefresh").onclick=loadPaid;document.addEventListener("market:refresh",()=>{if(window.TusharePrivate?.hasPassword())loadPaid()});
+window.addEventListener("DOMContentLoaded",()=>{if(window.TusharePrivate?.hasPassword())loadPaid()});
+</script><script src="tushare_private.js" defer></script><script src="a_share_f10.js" defer></script><script src="refresh_center.js?v=20261126c" defer></script></body></html>

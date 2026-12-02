@@ -47,9 +47,11 @@ jobs:
           probe("chinext100_weights",lambda:weights("399006.SZ",100))
           probe("star50_weights",lambda:weights("000688.SH",50))
           def industry():
-              d=query(token,"index_member_all",ts_code="600036.SH",is_new="N")
-              assert len(d)>0 and {"in_date","out_date","l1_name"}<=set(d.columns)
-              return dict(rows=len(d),hasHistoricalIntervals=True,columns=list(d.columns))
+              frames=[query(token,"index_member_all",l1_code="801780.SI",is_new=flag) for flag in ("Y","N")]
+              import pandas as pd
+              d=pd.concat(frames,ignore_index=True).drop_duplicates()
+              assert len(d)>0 and {"in_date","out_date","l1_name"}<=set(d.columns), "Historical membership columns or rows absent"
+              return dict(rows=len(d),currentRows=len(frames[0]),formerRows=len(frames[1]),datedEntries=int(d.in_date.notna().sum()),datedExits=int(d.out_date.notna().sum()),columns=list(d.columns))
           probe("historical_industry",industry)
           def classified():
               d=query(token,"index_classify",level="L1",src="SW2021")

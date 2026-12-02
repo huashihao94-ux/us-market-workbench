@@ -1,0 +1,110 @@
+name: PDF historical metadata collection
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tushare-pdf-metadata.yml'
+  schedule:
+    - cron: '15 11 * * 1-5'
+permissions:
+  contents: write
+concurrency:
+  group: pdf-history-metadata
+  cancel-in-progress: false
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install tushare six pandas numpy cryptography
+      - name: Collect all available monthly memberships and historical industry intervals
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          python - <<'PY'
+          import sys,os,json,pathlib,datetime as dt,base64,hashlib
+          import pandas as pd
+          from zoneinfo import ZoneInfo
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          sys.path.insert(0,"scripts")
+          from tushare_data_center import query
+          token=os.environ["TUSHARE_TOKEN"]
+          password=os.environ["WORKBENCH_DATA_KEY"]
+          now=dt.datetime.now(ZoneInfo("Asia/Shanghai"))
+          assert token and len(password)>=32
+          periods=pd.period_range("2020-12",pd.Timestamp(now.date())-pd.offsets.MonthBegin(1),freq="M")
+          metadata={"monthlyWeights":{},"industryIntervals":{},"listing":[]}
+          audit={"monthlyWeights":{},"industryIntervals":{},"listing":{}}
+          issues=[]
+          def rec(d):return json.loads(d.to_json(orient="records"))
+          for key,code,n,prefixes in [("chinext100","399006.SZ",100,("300","301","302")),("star50","000688.SH",50,("688","689"))]:
+              metadata["monthlyWeights"][key]=[]
+              verified=[]; missing=[]
+              for month in periods:
+                  start=month.start_time.strftime("%Y%m%d");end=month.end_time.strftime("%Y%m%d")
+                  try:
+                      d=query(token,"index_weight",index_code=code,start_date=start,end_date=end)
+                      if d.empty:raise ValueError("No monthly observations")
+                      for day,g in d.groupby("trade_date"):
+                          codes=g.con_code.astype(str)
+                          if len(g)!=n or codes.nunique()!=n or not codes.str.startswith(prefixes).all():
+                              raise ValueError("Incomplete or invalid member snapshot")
+                      metadata["monthlyWeights"][key].extend(rec(d));verified.append(str(month))
+                  except Exception as e:
+                      missing.append(str(month));issues.append(key+" "+str(month)+": "+str(e).replace(token,"[REDACTED]")[:150])
+              audit["monthlyWeights"][key]=dict(expectedMonths=len(periods),verifiedMonths=len(verified),missingMonths=missing,rows=len(metadata["monthlyWeights"][key]),source="Tushare index_weight monthly observations; not effective-date membership")
+              print(key,audit["monthlyWeights"][key],flush=True)
+          taxonomy=query(token,"index_classify",level="L1",src="SW2021")
+          assert len(taxonomy)==31
+          for _,row in taxonomy.iterrows():
+              code=str(row.index_code);name=str(row.industry_name)
+              frames=[];failed=[]
+              for flag in ("Y","N"):
+                  try:
+                      d=query(token,"index_member_all",l1_code=code,is_new=flag)
+                      if len(d)>=2000:raise ValueError("Potential endpoint truncation; split by L2")
+                      frames.append(d)
+                  except Exception as e:failed.append(flag);issues.append("industry "+code+" "+flag+": "+str(e).replace(token,"[REDACTED]")[:150])
+              if frames:
+                  d=pd.concat(frames,ignore_index=True).drop_duplicates()
+                  metadata["industryIntervals"][code]=rec(d)
+                  audit["industryIntervals"][code]=dict(name=name,rows=len(d),entryDates=int(d.in_date.notna().sum()) if "in_date" in d else 0,exitDates=int(d.out_date.notna().sum()) if "out_date" in d else 0,earliest=str(d.in_date.dropna().min()) if "in_date" in d and d.in_date.notna().any() else None,failedFlags=failed)
+              else:audit["industryIntervals"][code]=dict(name=name,rows=0,failedFlags=failed)
+          for flag in ("L","D","P"):
+              d=query(token,"stock_basic",list_status=flag,fields="ts_code,name,list_date,delist_date,industry")
+              metadata["listing"].extend(rec(d))
+              audit["listing"][flag]=len(d)
+          # Persist authorized records separately from public counts; never publish raw data.
+          raw=json.dumps(metadata,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+          salt=os.urandom(16);iv=os.urandom(12)
+          key=hashlib.pbkdf2_hmac("sha256",password.encode(),salt,600000,32)
+          cipher=AESGCM(key).encrypt(iv,raw,None)
+          assert AESGCM(key).decrypt(iv,cipher,None)==raw
+          b64=lambda x:base64.b64encode(x).decode()
+          pathlib.Path("private-pdf-metadata.enc.json").write_text(json.dumps(dict(version=1,iterations=600000,salt=b64(salt),iv=b64(iv),ciphertext=b64(cipher))))
+          audit.update(generatedAt=now.isoformat(),issues=issues,officialEffectiveDatesVerified=False,industryCoverageByTradingDayVerified=False,encryptedMetadataVerified=True)
+          pathlib.Path("tushare-pdf-metadata-status.json").write_text(json.dumps(audit,ensure_ascii=False,indent=2))
+          print("METADATA_SAVED",len(metadata["listing"]),len(metadata["industryIntervals"]),len(issues),flush=True)
+          PY
+      - name: Save encrypted metadata and public coverage counts
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add private-pdf-metadata.enc.json tushare-pdf-metadata-status.json
+          git commit -m "ci: save encrypted PDF historical metadata and coverage"
+          for i in 1 2 3 4; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1

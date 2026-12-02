@@ -26,6 +26,7 @@ jobs:
     if: vars.WORKBENCH_ENCRYPTED_SYNC != 'NO'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     timeout-minutes: 330
     steps:

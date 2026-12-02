@@ -37,6 +37,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install tushare six pandas numpy cryptography
+      - name: Offline regression test of encrypted history restoration
+        run: python scripts/test_private_history_store.py
       - name: Restore last encrypted SQLite history (resume partial backfills)
         env:
           GH_TOKEN: ${{ github.token }}

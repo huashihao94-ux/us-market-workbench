@@ -1,0 +1,127 @@
+name: PDF five-market calculation and verification
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Tushare personal data center", "PDF historical metadata collection"]
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/pdf_members.py'
+      - 'scripts/pdf_market_metrics.py'
+      - '.github/workflows/tushare-pdf-market.yml'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: pdf-market-compute
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install tushare six pandas numpy cryptography
+      - name: Verify PDF selection and calculation logic
+        run: |
+          python -m py_compile scripts/pdf_members.py scripts/pdf_market_metrics.py
+          python scripts/pdf_market_metrics.py --self-test
+      - name: Check prerequisites without claiming full data
+        id: ready
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          p=pathlib.Path("tushare-backfill-status.json")
+          d=json.loads(p.read_text())
+          ok=d.get("state")=="complete" and d.get("cachedAfter")==d.get("totalTradeDays") and pathlib.Path("private-pdf-metadata.enc.json").exists()
+          print("CALCULATION_PREREQUISITES",ok,d.get("cachedAfter"),d.get("totalTradeDays"))
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("ready="+str(ok).lower()+"\n")
+          PY
+      - name: Restore authenticated complete history
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          expected=$(python -c 'import json; print(json.load(open("tushare-backfill-status.json"))["totalTradeDays"])')
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name=="private-tushare-history" and .expired==false and .workflow_run.head_branch=="main") | [.size_in_bytes,.id] | @tsv' > "$RUNNER_TEMP/pdf-candidates.tsv"
+          sort -k1,1nr "$RUNNER_TEMP/pdf-candidates.tsv" > "$RUNNER_TEMP/pdf-sorted.tsv"
+          found=0
+          while read -r size id; do
+            [ -n "$id" ] || continue
+            rm -f "$RUNNER_TEMP/history.zip" "$RUNNER_TEMP/private-tushare-history.enc" "$RUNNER_TEMP/pdf-history.sqlite"
+            curl -fsSL --retry 2 --max-time 300 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "$RUNNER_TEMP/history.zip" || continue
+            unzip -oj "$RUNNER_TEMP/history.zip" private-tushare-history.enc -d "$RUNNER_TEMP" || continue
+            python scripts/private_history_store.py decrypt "$RUNNER_TEMP/private-tushare-history.enc" "$RUNNER_TEMP/pdf-history.sqlite" || continue
+            count=$(python -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute("SELECT COUNT(*) FROM daily").fetchone()[0])' "$RUNNER_TEMP/pdf-history.sqlite")
+            if [ "$count" = "$expected" ]; then found=1; echo "Authenticated full history $count sessions"; break; fi
+          done < "$RUNNER_TEMP/pdf-sorted.tsv"
+          test "$found" = 1
+      - name: Compute five markets from real verified history and dated metadata
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          python -u - <<'PY'
+          import sys,os,sqlite3,json,datetime as dt,pathlib,base64,hashlib
+          from zoneinfo import ZoneInfo
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          sys.path.insert(0,"scripts")
+          from pdf_market_metrics import compute,decode
+          from tushare_data_center import query
+          key=os.environ["WORKBENCH_DATA_KEY"]
+          d=json.load(open("tushare-backfill-status.json"))
+          end=d["requestedEnd"]; start=d["historicalStart"]
+          dates=sorted(set(query(os.environ["TUSHARE_TOKEN"],"trade_cal",exchange="SSE",start_date=start,end_date=end,is_open="1").cal_date.astype(str)))
+          meta=decode("private-pdf-metadata.enc.json",key)
+          db=sqlite3.connect(os.path.join(os.environ["RUNNER_TEMP"],"pdf-history.sqlite"))
+          S,B,audit=compute(db,meta,dates)
+          db.close()
+          now=dt.datetime.now(ZoneInfo("Asia/Shanghai")).isoformat()
+          audit["generatedAt"]=now
+          audit["state"]="verified_pdf_model" if audit["fullPDFVerified"] else "partial_pdf_model"
+          pathlib.Path("tushare-pdf-market-status.json").write_text(json.dumps(audit,ensure_ascii=False,indent=2))
+          # Do not publish incomplete curves as verified. Safe audit is always written.
+          if audit["fullPDFVerified"]:
+              payload=dict(source="Tushare Pro / PDF five-market model",basis="post_adjusted",mode="display",synthetic=False,asOf=audit["asOf"],historyStart=dates[0][:4]+"-"+dates[0][4:6]+"-"+dates[0][6:],generatedAt=now,sentiment=S,bias=B,current_valuation={},valuation={},audit=audit,warnings=["指数成分使用PDF代理规则模拟；成分股价格为自建篮子，非官方指数点位。"])
+              raw=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+              salt=os.urandom(16);iv=os.urandom(12)
+              derived=hashlib.pbkdf2_hmac("sha256",key.encode(),salt,600000,32)
+              cipher=AESGCM(derived).encrypt(iv,raw,None)
+              assert AESGCM(derived).decrypt(iv,cipher,None)==raw
+              b=lambda x:base64.b64encode(x).decode()
+              pathlib.Path("private-pdf-market.enc.json").write_text(json.dumps(dict(version=1,iterations=600000,salt=b(salt),iv=b(iv),ciphertext=b(cipher))))
+          print("PDF_MARKET_AUDIT",json.dumps(audit,ensure_ascii=False),flush=True)
+          PY
+      - name: Publish audit and only fully validated encrypted output
+        if: steps.ready.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tushare-pdf-market-status.json
+          if test -s private-pdf-market.enc.json; then git add private-pdf-market.enc.json; fi
+          if ! git diff --cached --quiet; then
+            git commit -m "ci: record PDF five-market calculation audit"
+            for i in 1 2 3 4; do
+              if git pull --rebase origin main && git push origin HEAD:main; then break; fi
+              git rebase --abort || true
+              if [ "$i" = 4 ]; then exit 1; fi
+              sleep 3
+            done
+          fi
+          python -c 'import json; d=json.load(open("tushare-pdf-market-status.json")); assert d["fullPDFVerified"], "PDF full coverage not verified; see audit"'
+      - name: Cleanup plaintext database
+        if: always()
+        run: rm -f "$RUNNER_TEMP/pdf-history.sqlite" "$RUNNER_TEMP/history.zip" "$RUNNER_TEMP/private-tushare-history.enc"

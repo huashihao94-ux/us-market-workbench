@@ -1,7 +1,7 @@
 /* Shared private snapshot loader. No token, no plaintext persistence. */
 (function(){
  "use strict";
- const KEY="workbench-view-session-v1", URL="private-workbench.enc.json";
+ const KEY="workbench-view-session-v1", URL="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-workbench.enc.json";
  let current=null,loadedEnvelope=null;
  const bytes=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
  function password(){try{return sessionStorage.getItem(KEY)||""}catch{return ""}}

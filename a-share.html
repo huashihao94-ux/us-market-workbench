@@ -171,7 +171,7 @@ document.addEventListener("market:refresh",async event=>{
  if(selected)refreshCurrentStock();
 });
 reloadAData();
-function showPaid(d){paidSnapshot=d;const count=Object.keys(d.current_valuation||{}).length;$("paidStatus").textContent="Tushare最新行情交易日："+d.asOf+" · 计算历史起点："+d.historyStart+" · 覆盖 "+count+"只 · "+(d.generatedAt?"计算时间 "+d.generatedAt:"计算时间未记录");render()}
+function showPaid(d){paidSnapshot=d;const count=Object.keys(d.current_valuation||{}).length;const audit=d.audit||{};const historyStatus=audit.history_complete_since_2017===true?"2017年起已逐交易日校验完整":audit.history_complete_since_2017===false?"历史仍在补齐":"历史完整性未核验";$("paidStatus").textContent="Tushare最新行情交易日："+d.asOf+" · 计算历史起点："+d.historyStart+" · 历史状态："+historyStatus+" · 覆盖 "+count+"只 · "+(d.generatedAt?"计算时间 "+d.generatedAt:"计算时间未记录");render()}
 window.addEventListener("tushare:data",e=>showPaid(e.detail));window.addEventListener("tushare:clear",()=>{paidSnapshot=null;render()});
 async function loadPaid(){let pw=$("paidPassword").value;try{$("paidStatus").textContent="正在读取云端已计算数据…";await window.TusharePrivate.load(pw||undefined);$("paidPassword").value=""}catch(e){$("paidStatus").textContent="未能更新："+e.message+(paidSnapshot?"；保留 "+paidSnapshot.asOf+" 的数据。":"；没有Tushare快照，不伪造新读数。")}}
 $("paidRefresh").onclick=loadPaid;document.addEventListener("market:refresh",()=>{if(window.TusharePrivate?.hasPassword())loadPaid()});

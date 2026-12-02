@@ -1,0 +1,118 @@
+name: Tushare direct individual valuation
+on:
+  workflow_dispatch:
+    inputs:
+      codes:
+        description: 'Comma-separated TS codes (up to 20)'
+        required: true
+        default: '600036.SH,600519.SH'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tushare-individual-valuation.yml'
+  schedule:
+    - cron: '10 10 * * 1-5'
+permissions:
+  contents: write
+concurrency:
+  group: tushare-direct-individual-valuation
+  cancel-in-progress: false
+jobs:
+  direct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install tushare six pandas numpy cryptography
+      - name: Query full individual histories directly; validate against trading bars
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          CODES: ${{ inputs.codes || '600036.SH,600519.SH' }}
+        run: |
+          python - <<'PY'
+          import sys,os,re,json,datetime as dt,base64,hashlib,pathlib
+          import pandas as pd
+          import numpy as np
+          from zoneinfo import ZoneInfo
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          sys.path.insert(0,"scripts")
+          from tushare_data_center import query,datefmt
+          token=os.environ["TUSHARE_TOKEN"]
+          password=os.environ["WORKBENCH_DATA_KEY"]
+          assert token and len(password)>=32
+          codes=list(dict.fromkeys(x.strip().upper() for x in os.environ["CODES"].split(",") if x.strip()))
+          assert 1<=len(codes)<=20 and all(re.fullmatch(r"\d{6}\.(SH|SZ|BJ)",c) for c in codes)
+          now=dt.datetime.now(ZoneInfo("Asia/Shanghai"))
+          end=(now.date() if now.hour>=18 else now.date()-dt.timedelta(days=1)).strftime("%Y%m%d")
+          start="20170101"
+          cal=query(token,"trade_cal",exchange="SSE",start_date=start,end_date=end,is_open="1")
+          sessions=set(cal.cal_date.astype(str))
+          assert sessions
+          latest=max(sessions)
+          valuation={}; overview={}; audit={}
+          metrics={"pe":"pe_ttm","pb":"pb","yieldPct":"dv_ttm"}
+          for code in codes:
+              basic=query(token,"stock_basic",ts_code=code,fields="ts_code,name,industry,list_date")
+              assert len(basic)==1, "Stock metadata missing "+code
+              info=basic.iloc[0]
+              a=query(token,"daily_basic",ts_code=code,start_date=start,end_date=latest,fields="ts_code,trade_date,close,pe_ttm,pb,dv_ttm,total_mv")
+              bars=query(token,"daily",ts_code=code,start_date=start,end_date=latest,fields="ts_code,trade_date,close")
+              assert 0<len(a)<6000 and 0<len(bars)<6000 and not a.trade_date.duplicated().any() and not bars.trade_date.duplicated().any()
+              assert set(a.ts_code)=={code} and set(bars.ts_code)=={code}
+              dates=set(a.trade_date.astype(str))
+              assert dates==set(bars.trade_date.astype(str)) and dates<=sessions, "Missing valuation or price dates "+code
+              assert np.allclose(a.set_index("trade_date").close.sort_index(),bars.set_index("trade_date").close.sort_index()),"Close mismatch "+code
+              assert max(dates)==latest, "No current session "+code
+              a=a.sort_values("trade_date")
+              records=json.loads(a.to_json(orient="records"))
+              rows=[dict(date=datefmt(r["trade_date"]),pe=r.get("pe_ttm"),pb=r.get("pb"),yieldPct=r.get("dv_ttm"),cap=r.get("total_mv"),close=r.get("close")) for r in records]
+              periods={}
+              for years in (3,5,10):
+                  cutoff=(pd.Timestamp(datefmt(latest))-pd.DateOffset(years=years)).strftime("%Y%m%d")
+                  subset=a[a.trade_date.astype(str)>=cutoff]
+                  first=str(subset.trade_date.iloc[0])
+                  coverage="since_listing" if str(info.list_date)>cutoff else "complete_window" if start<=cutoff and (pd.Timestamp(datefmt(first))-pd.Timestamp(datefmt(cutoff))).days<=10 else "partial"
+                  results={}
+                  for key,col in metrics.items():
+                      arr=pd.to_numeric(subset[col],errors="coerce").to_numpy()
+                      arr=arr[np.isfinite(arr)&((arr>=0) if key=="yieldPct" else (arr>0))]
+                      c=rows[-1][key]
+                      results[key]=dict(n=len(arr),rank=round(100*float(np.mean(arr<=c)),2) if len(arr)>=60 and c is not None and (c>=0 if key=="yieldPct" else c>0) else None,quantiles=[round(float(x),4) for x in np.quantile(arr,[.1,.25,.5,.75,.9])] if len(arr)>=60 else None)
+                  periods[str(years)]=dict(start=datefmt(first),end=datefmt(latest),coverage=coverage,metrics=results)
+              name=str(info["name"]); industry=str(info.industry)
+              primary="pb" if "银行" in industry else "pe"
+              valuation[code]=dict(name=name,industry=industry,primary=primary,rows=rows)
+              overview[code]=dict(name=name,industry=industry,primary=primary,date=datefmt(latest),price=rows[-1]["close"],pe=rows[-1]["pe"],pb=rows[-1]["pb"],yieldPct=rows[-1]["yieldPct"],periods=periods)
+              audit[code]=dict(sessions=len(rows),first=rows[0]["date"],last=rows[-1]["date"],matchesDailyBars=True,validPE=int(a.pe_ttm.notna().sum()),validPB=int(a.pb.notna().sum()),validYield=int(a.dv_ttm.notna().sum()))
+              print("VERIFIED_DIRECT",code,json.dumps(audit[code]),flush=True)
+          stamp=now.isoformat(timespec="seconds")
+          payload=dict(source="Tushare Pro（个股独立历史查询）",basis="post_adjusted",mode="expanding",synthetic=False,asOf=datefmt(latest),historyStart=min(x["first"] for x in audit.values()),generatedAt=stamp,sentiment={},bias={},valuation=valuation,current_valuation=overview,audit=dict(history_complete_since_2017=False,individualHistoryVerified=True,individual=audit),warnings=["仅验证指定股票；全市场历史库及情绪指标独立回补，不代表已完成。估值和股价为未复权收盘口径。"])
+          salt=os.urandom(16);iv=os.urandom(12)
+          key=hashlib.pbkdf2_hmac("sha256",password.encode(),salt,600000,32)
+          raw=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+          cipher=AESGCM(key).encrypt(iv,raw,None)
+          assert AESGCM(key).decrypt(iv,cipher,None)==raw
+          b64=lambda x:base64.b64encode(x).decode()
+          pathlib.Path("private-individual-valuation.enc.json").write_text(json.dumps(dict(version=1,iterations=600000,salt=b64(salt),iv=b64(iv),ciphertext=b64(cipher))),encoding="utf-8")
+          pathlib.Path("tushare-individual-status.json").write_text(json.dumps(dict(state="verified_individual_only",generatedAt=stamp,asOf=datefmt(latest),stocks=audit,fullMarketComplete=False),ensure_ascii=False,indent=2),encoding="utf-8")
+          PY
+      - name: Publish only encrypted individual snapshot and safe audit
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add private-individual-valuation.enc.json tushare-individual-status.json
+          git commit -m "ci: verified independent individual valuation histories"
+          for n in 1 2 3 4; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1

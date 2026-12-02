@@ -1,7 +1,7 @@
 /* Shared private snapshot loader. No token, no plaintext persistence. */
 (function(){
  "use strict";
- const KEY="workbench-view-session-v1", URL="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-workbench.enc.json";
+ const KEY="workbench-view-session-v1", URL="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-workbench.enc.json", INDIVIDUAL_URL="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-individual-valuation.enc.json";
  let current=null,loadedEnvelope=null;
  const bytes=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
  function password(){try{return sessionStorage.getItem(KEY)||""}catch{return ""}}
@@ -20,8 +20,9 @@
   let e;
   if(file){e=JSON.parse(await file.text())}
   else{
-   const res=await fetch(URL+"?v="+Date.now(),{cache:"no-store"});
-   if(!res.ok)throw Error("云端快照尚未发布（HTTP "+res.status+"）");
+   let res=await fetch(URL+"?v="+Date.now(),{cache:"no-store"});
+   if(res.status===404){res=await fetch(INDIVIDUAL_URL+"?v="+Date.now(),{cache:"no-store"});}
+   if(!res.ok)throw Error("云端全市场和独立个股快照尚未发布（HTTP "+res.status+"）");
    e=await res.json()
   }
   let d;try{d=await decrypt(e,pw)}catch{throw Error("解密失败：请核对独立查看密码")}

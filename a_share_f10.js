@@ -56,8 +56,8 @@ const priorYield=yieldOf;
 yieldOf=function(item){
  const manual=finite(item?.dividend10),automatic=finite(item?.autoDividend10);
  const cash=manual!==null?manual:automatic;
- const p=finite(item?.manualPrice)||finite(item?.price);
- return cash!==null&&p>0&&cash>=0?cash/10/p*100:null;
+ const p=displayPrice(item);
+ return cash!==null&&p>0&&cash>=0?cash/10/p*100:priorYield(item);
 };
 const priorDetail=detail;
 detail=function(){

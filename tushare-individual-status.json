@@ -1,6 +1,6 @@
 {
   "state": "verified_individual_only",
-  "generatedAt": "2026-12-02T22:48:31+08:00",
+  "generatedAt": "2026-12-02T22:54:11+08:00",
   "asOf": "2026-12-02",
   "stocks": {
     "600036.SH": {
@@ -10,7 +10,16 @@
       "matchesDailyBars": true,
       "validPE": 2407,
       "validPB": 2407,
-      "validYield": 2385
+      "validYield": 2407,
+      "dividendAudit": {
+        "originalMissing": 22,
+        "reconstructedMissing": 22,
+        "implementedEvents": 12,
+        "overlapDays": 2385,
+        "overlapWithin005pp": 2384,
+        "method": "implemented gross cash per share over trailing 12 months / unadjusted close; bonus shares normalized; Tushare vendor retained separately",
+        "source": "Tushare dividend"
+      }
     },
     "600519.SH": {
       "sessions": 2407,
@@ -19,7 +28,16 @@
       "matchesDailyBars": true,
       "validPE": 2407,
       "validPB": 2407,
-      "validYield": 2390
+      "validYield": 2407,
+      "dividendAudit": {
+        "originalMissing": 17,
+        "reconstructedMissing": 17,
+        "implementedEvents": 15,
+        "overlapDays": 2390,
+        "overlapWithin005pp": 2389,
+        "method": "implemented gross cash per share over trailing 12 months / unadjusted close; bonus shares normalized; Tushare vendor retained separately",
+        "source": "Tushare dividend"
+      }
     }
   },
   "fullMarketComplete": false

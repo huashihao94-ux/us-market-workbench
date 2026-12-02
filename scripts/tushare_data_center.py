@@ -42,8 +42,8 @@ def query(token,endpoint,**kwargs):
         except Exception as exc:
             if attempt==2:
                 cause=str(exc).replace(token,"[REDACTED]")
-                cause=re.sub(r"(?i)(token|authorization|password)\\s*[:=]\\s*[^,\\s}]+",
-                             r"\\1=[REDACTED]",cause)
+                cause=re.sub(r"(?i)(token|authorization|password)\s*[:=]\s*[^,\s}]+",
+                             r"\1=[REDACTED]",cause)
                 safe_args={k:v for k,v in kwargs.items() if k in
                            ("trade_date","start_date","end_date","list_status")}
                 raise RuntimeError(

@@ -1,0 +1,82 @@
+name: PDF required data source audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tushare-pdf-source-audit.yml'
+permissions:
+  contents: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install tushare six pandas numpy
+      - name: Test history endpoints and distinguish monthly weight dates from effective dates
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          python - <<'PY'
+          import sys,os,json,datetime as dt,pathlib
+          from zoneinfo import ZoneInfo
+          sys.path.insert(0,"scripts")
+          from tushare_data_center import query
+          token=os.environ["TUSHARE_TOKEN"]
+          report={}
+          def probe(label,fn):
+              try:
+                  report[label]=dict(ok=True,**fn())
+              except Exception as e:
+                  report[label]=dict(ok=False,error=str(e).replace(token,"[REDACTED]")[:300])
+              print(label,json.dumps(report[label],ensure_ascii=False),flush=True)
+          def weights(code,size):
+              result=[]
+              for start,end in [("20210101","20210201"),("20260601","20260701")]:
+                  d=query(token,"index_weight",index_code=code,start_date=start,end_date=end)
+                  counts={str(k):int(v) for k,v in d.groupby("trade_date").con_code.nunique().items()}
+                  result.append(dict(start=start,end=end,snapshotCounts=counts,expected=size,complete=bool(counts) and all(v==size for v in counts.values())))
+              return dict(periods=result,frequency="monthly; effective rebalances still need official notices")
+          probe("chinext100_weights",lambda:weights("399006.SZ",100))
+          probe("star50_weights",lambda:weights("000688.SH",50))
+          def industry():
+              d=query(token,"index_member_all",ts_code="600036.SH",is_new="N")
+              assert len(d)>0 and {"in_date","out_date","l1_name"}<=set(d.columns)
+              return dict(rows=len(d),hasHistoricalIntervals=True,columns=list(d.columns))
+          probe("historical_industry",industry)
+          def classified():
+              d=query(token,"index_classify",level="L1",src="SW2021")
+              return dict(rows=len(d),columns=list(d.columns))
+          probe("industry_taxonomy",classified)
+          def metadata():
+              d=query(token,"stock_basic",list_status="D",fields="ts_code,list_date,delist_date,industry")
+              return dict(rows=len(d),columns=list(d.columns))
+          probe("delisted_stock_listing_metadata",metadata)
+          def dated(ep,fields,day):
+              d=query(token,ep,trade_date=day,fields=fields)
+              return dict(rows=len(d),columns=list(d.columns))
+          probe("historical_st",lambda:dated("stock_st","ts_code,trade_date","20170103"))
+          probe("historical_turnover",lambda:dated("daily","ts_code,trade_date,amount,close","20170103"))
+          probe("historical_market_cap",lambda:dated("daily_basic","ts_code,trade_date,total_mv","20170103"))
+          probe("historical_adjustment",lambda:dated("adj_factor","ts_code,trade_date,adj_factor","20170103"))
+          pathlib.Path("tushare-pdf-source-audit.json").write_text(json.dumps(dict(generatedAt=dt.datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(),probes=report,allRequiredDataValidated=False),ensure_ascii=False,indent=2))
+          PY
+      - name: Publish safe endpoint diagnostics only
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tushare-pdf-source-audit.json
+          git commit -m "ci: audit PDF-required history endpoints"
+          for i in 1 2 3 4; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1

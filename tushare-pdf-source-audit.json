@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T22:53:33.794665+08:00",
+  "generatedAt": "2026-12-02T22:55:07.092394+08:00",
   "probes": {
     "chinext100_weights": {
       "ok": true,
@@ -50,8 +50,25 @@
       "frequency": "monthly; effective rebalances still need official notices"
     },
     "historical_industry": {
-      "ok": false,
-      "error": ""
+      "ok": true,
+      "rows": 42,
+      "currentRows": 42,
+      "formerRows": 0,
+      "datedEntries": 42,
+      "datedExits": 0,
+      "columns": [
+        "l1_code",
+        "l1_name",
+        "l2_code",
+        "l2_name",
+        "l3_code",
+        "l3_name",
+        "ts_code",
+        "name",
+        "in_date",
+        "out_date",
+        "is_new"
+      ]
     },
     "industry_taxonomy": {
       "ok": true,

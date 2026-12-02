@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
 import numpy as np
+import pandas as pd
 from tushare_data_center import board, query, require
 
 
@@ -63,8 +64,18 @@ def fetch_one_day(token, day):
              .merge(factor,on="ts_code",how="left",validate="one_to_one"))
     if frame.empty or len(frame)<1000:
         raise RuntimeError("Too few tradable A shares on "+day)
-    if frame.adj_factor.isna().any() or (frame.adj_factor<=0).any():
-        raise RuntimeError("Invalid adjustment factor on "+day)
+    frame["adj_factor"]=pd.to_numeric(frame.adj_factor,errors="coerce")
+    valid_factor=frame.adj_factor.notna() & np.isfinite(frame.adj_factor) & (frame.adj_factor>0)
+    coverage=float(valid_factor.mean())
+    if coverage<.90:
+        raise RuntimeError("Adjusted-factor coverage below 90% on "+day+
+                           "; usable="+str(int(valid_factor.sum()))+
+                           "; total="+str(len(frame)))
+    excluded=int((~valid_factor).sum())
+    if excluded:
+        print("EXCLUDED invalid/missing adjustment factors",day,excluded,
+              "of",len(frame),"; no price or factor was imputed",flush=True)
+    frame=frame.loc[valid_factor].copy()
     if frame.total_mv.isna().mean()>.02:
         raise RuntimeError("Less than 98% market cap coverage on "+day)
     frame["is_st"]=frame.ts_code.isin(set(st.ts_code))

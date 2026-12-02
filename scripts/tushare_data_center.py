@@ -192,7 +192,7 @@ def main(args):
         valuation[code]=dict(name=info.get("name",code),industry=industry,primary="pb" if "银行" in industry else "pe_ttm",rows=[dict(date=datefmt(r["trade_date"]),pe=r.get("pe_ttm"),pb=r.get("pb"),yieldPct=r.get("dv_ttm"),cap=r.get("total_mv"),close=r.get("close")) for r in rr])
     if args.start>"20170131":warnings.append("试运行历史起点较晚；情绪和乖离分位仅比较实际可用历史，不可与完整版直接比较。")
     warnings.append("无行情的股票日期不跨日计算收益；停牌日价格和历史成分/行业缺失尚未补全。")
-    payload=dict(source="Tushare Pro（个人研究）",basis="post_adjusted",mode="expanding",asOf=datefmt(last_day),historyStart=datefmt(dates[0]),synthetic=False,sentiment=sent,bias=bias,warnings=warnings,valuation=valuation,current_valuation=current_valuation,audit=dict(sessions=len(dates),latest_rows=len(latest_rows),excluded_observations=skipped))
+    payload=dict(generatedAt=dt.datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"),source="Tushare Pro（个人研究）",basis="post_adjusted",mode="expanding",asOf=datefmt(last_day),historyStart=datefmt(dates[0]),synthetic=False,sentiment=sent,bias=bias,warnings=warnings,valuation=valuation,current_valuation=current_valuation,audit=dict(sessions=len(dates),latest_rows=len(latest_rows),excluded_observations=skipped))
     if args.check_only:
         print("VALIDATED current valuation stocks",len(current_valuation));print("VALIDATED session count",len(dates),"latest universe",len(latest_rows),"sentiment lengths",{k:len(v) for k,v in sent.items()},"bias lengths",{k:len(v["rows"]) for k,v in bias.items()},"valuation samples",{k:len(v["rows"]) for k,v in valuation.items()})
     else:

@@ -14,6 +14,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 import requests
 from us_risk_monitor import monitor
+from shiller_cape import cape_data
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data.json"
@@ -331,6 +332,15 @@ def main():
                 result["indices"][key] = prior["indices"][key]
                 result["indices"][key]["source"] += "（旧缓存）"
     result["riskMonitor"] = monitor(histories, (prior or {}).get("riskMonitor"))
+    try:
+        result["riskMonitor"]["cape"] = cape_data(histories.get("sp500", []))
+        c = result["riskMonitor"]["cape"]
+        print("CAPE verified", len(c["history"]), c["asof"], c["value"], "estimate", c["estimate"], flush=True)
+    except Exception as exc:
+        result["riskMonitor"]["errors"].append("CAPE: " + str(exc)[:300])
+        old_cape = (prior or {}).get("riskMonitor", {}).get("cape")
+        if old_cape:
+            result["riskMonitor"]["cape"] = {**old_cape, "stale": True}
     if result["riskMonitor"]["errors"]:
         print("Risk monitor warnings:", result["riskMonitor"]["errors"], flush=True)
     if not result["indices"]:

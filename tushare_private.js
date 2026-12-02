@@ -1,0 +1,33 @@
+/* Shared private snapshot loader. No token, no plaintext persistence. */
+(function(){
+ "use strict";
+ const KEY="workbench-view-session-v1", URL="private-workbench.enc.json";
+ let current=null,loadedEnvelope=null;
+ const bytes=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
+ function password(){try{return sessionStorage.getItem(KEY)||""}catch{return ""}}
+ async function decrypt(envelope,pw){
+  if(envelope.version!==1||envelope.iterations!==600000)throw Error("不支持的加密文件");
+  const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+  const aes=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:bytes(envelope.salt),iterations:600000},k,{name:"AES-GCM",length:256},false,["decrypt"]);
+  const raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes(envelope.iv)},aes,bytes(envelope.ciphertext));
+  const d=JSON.parse(new TextDecoder().decode(raw));
+  if(d.synthetic!==false||!/^\d{4}-\d{2}-\d{2}$/.test(d.asOf)||!d.current_valuation||!String(d.source).includes("Tushare"))throw Error("不是有效的Tushare个人快照");
+  return d
+ }
+ function accept(d){if(current&&d.asOf<current.asOf)throw Error("拒绝加载更旧的数据");current=d;window.dispatchEvent(new CustomEvent("tushare:data",{detail:d}));return d}
+ async function load(pw= password(),file){
+  if(!pw)throw Error("首次使用需输入独立数据查看密码");
+  let e;
+  if(file){e=JSON.parse(await file.text())}
+  else{
+   const res=await fetch(URL+"?v="+Date.now(),{cache:"no-store"});
+   if(!res.ok)throw Error("云端快照尚未发布（HTTP "+res.status+"）");
+   e=await res.json()
+  }
+  let d;try{d=await decrypt(e,pw)}catch{throw Error("解密失败：请核对独立查看密码")}
+  loadedEnvelope=e;try{sessionStorage.setItem(KEY,pw)}catch{}
+  return accept(d)
+ }
+ function clear(){current=null;loadedEnvelope=null;try{sessionStorage.removeItem(KEY)}catch{}window.dispatchEvent(new CustomEvent("tushare:clear"))}
+ window.TusharePrivate={load,clear,get:()=>current,hasPassword:()=>!!password()};
+})();

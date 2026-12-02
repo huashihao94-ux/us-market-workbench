@@ -53,15 +53,21 @@ def main():
     )
     try:
         sig = inspect.signature(ts.pro_api)
-        if "timeout" in sig.parameters or "token" not in sig.parameters:
-            raise RuntimeError("Unexpected Tushare SDK pro_api signature")
+        report["sdkProApiParameters"] = list(sig.parameters)  # Public SDK metadata only.
+        report["secretInjected"] = bool(TOKEN)  # Never publish the secret itself.
         if not TOKEN:
-            raise RuntimeError("Secret missing from runner environment")
-        api = ts.pro_api(TOKEN)  # No unsupported timeout keyword.
+            raise RuntimeError("SECRET_NOT_VISIBLE_TO_WORKFLOW")
+        if "token" not in sig.parameters:
+            raise RuntimeError("SDK_SIGNATURE_NO_TOKEN_PARAMETER")
+        api = ts.pro_api(TOKEN)  # Supported positional-token call.
     except Exception as error:
         report["state"] = "init_failed"
         report["initErrorType"] = type(error).__name__
         report["initErrorCategory"] = categorize(error)
+        report["initDiagnosticCode"] = (
+            "missing_workflow_secret" if not TOKEN else
+            "sdk_parameter_mismatch" if "token" not in report.get("sdkProApiParameters", []) else
+            "sdk_init_exception")
         report["initStep"] = "pro_api(token)"
         OUTPUT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         print("Preflight initialization failed:", type(error).__name__, categorize(error))

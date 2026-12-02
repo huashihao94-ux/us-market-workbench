@@ -187,7 +187,7 @@ def main(args):
             listed=int(list_date) if isinstance(list_date,str) and re.fullmatch(r"[0-9]{8}",list_date) else None
             if listed is not None and listed>cutoff:
                 coverage="since_listing"
-            elif int(args.start)<=cutoff and len(actual) and int(actual[0])<=cutoff+10:
+            elif int(args.start)<=cutoff and len(actual) and (pd.Timestamp(datefmt(str(actual[0])))-pd.Timestamp(datefmt(str(cutoff)))).days<=10:
                 coverage="complete_window"
             else:
                 coverage="partial"

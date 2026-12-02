@@ -10,6 +10,8 @@ on:
         description: '个股估值代码，逗号分隔，如600036.SH,600519.SH'
         default: '600036.SH,600519.SH'
         required: true
+  schedule:
+    - cron: '30 10 * * 1-5' # 18:30 Beijing time, weekdays
   push:
     branches: [main]
     paths: ['.github/workflows/tushare-data-center.yml']
@@ -20,12 +22,15 @@ concurrency:
   cancel-in-progress: false
 jobs:
   compute:
+    if: github.event_name != 'schedule' || vars.WORKBENCH_ENCRYPTED_SYNC == 'YES'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          persist-credentials: ${{ vars.WORKBENCH_ENCRYPTED_SYNC == 'YES' }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -34,22 +39,23 @@ jobs:
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-          START: ${{ inputs.start || '20260101' }}
+          START: ${{ inputs.start || (github.event_name == 'schedule' && '20170101') || '20260101' }}
           CODES: ${{ inputs.codes || '600036.SH,600519.SH' }}
           EVENT: ${{ github.event_name }}
+          SYNC: ${{ vars.WORKBENCH_ENCRYPTED_SYNC }}
         shell: bash
         run: |
           set -eu
           python -m py_compile scripts/tushare_data_center.py
-          if [ "$EVENT" != "workflow_dispatch" ] || [ -z "$WORKBENCH_DATA_KEY" ]; then
+          if [ "$EVENT" = "push" ] || [ -z "$WORKBENCH_DATA_KEY" ]; then
             python scripts/tushare_data_center.py --start "$START" --codes "$CODES" --cache "$RUNNER_TEMP/tushare.sqlite" --check-only
             printf '## Data check only\nNo licensed data was published. To export a private encrypted snapshot, configure WORKBENCH_DATA_KEY and manually run the workflow.\n' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           python - <<'PY'
           import os
-          if len(os.environ["WORKBENCH_DATA_KEY"])<24:
-              raise SystemExit("Set a unique random data-view password of at least 24 characters; do not use the Tushare token.")
+          if len(os.environ["WORKBENCH_DATA_KEY"])<32:
+              raise SystemExit("Set a unique random data-view password of at least 32 characters; do not use the Tushare token.")
           PY
           python scripts/tushare_data_center.py --start "$START" --codes "$CODES" --cache "$RUNNER_TEMP/tushare.sqlite" --out "$RUNNER_TEMP/personal-snapshot.json"
           python - <<'PY'
@@ -67,13 +73,27 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write("## Encrypted snapshot created\nDownload the encrypted artifact and unlock it in the A-share data center. No raw licensed data is committed.\n")
           PY
       - name: Upload encrypted snapshot only
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
         uses: actions/upload-artifact@v4
         with:
           name: private-workbench-encrypted
           path: ${{ runner.temp }}/private-workbench.enc.json
           if-no-files-found: ignore
           retention-days: 3
+      - name: Sync encrypted snapshot (explicit opt-in only)
+        if: vars.WORKBENCH_ENCRYPTED_SYNC == 'YES' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        shell: bash
+        run: |
+          set -eu
+          test -s "$RUNNER_TEMP/private-workbench.enc.json"
+          cp "$RUNNER_TEMP/private-workbench.enc.json" private-workbench.enc.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add private-workbench.enc.json
+          git commit -m "Sync encrypted personal research snapshot"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          printf '\nEncrypted sync enabled by repository owner; only ciphertext published.\n' >> "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary private market data
         if: always()
         shell: bash

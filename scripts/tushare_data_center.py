@@ -104,7 +104,13 @@ def main(args):
                 bars=bars[bars.ts_code.map(board).notna()]
                 a=bars.merge(basic,on="ts_code",how="left",validate="one_to_one").merge(fac,on="ts_code",how="left",validate="one_to_one")
                 a["is_st"]=a.ts_code.isin(set(st.ts_code))
-                if a.adj_factor.isna().any() or (a.adj_factor<=0).any():raise RuntimeError("Missing or invalid adjustment factor "+d)
+                a["adj_factor"]=pd.to_numeric(a.adj_factor,errors="coerce")
+                valid_factor=a.adj_factor.notna() & np.isfinite(a.adj_factor) & (a.adj_factor>0)
+                if valid_factor.mean()<.90:raise RuntimeError("Adjusted factor coverage below 90% on "+d)
+                if (~valid_factor).any():
+                    print("EXCLUDED invalid adjustment factors",d,int((~valid_factor).sum()),
+                          "of",len(a),flush=True)
+                a=a.loc[valid_factor].copy()
                 if a.total_mv.isna().mean()>.02:raise RuntimeError("Market cap coverage below 98% "+d)
                 a["adj_close"]=a.close*a.adj_factor
                 a["mcap"]=a.total_mv*10000

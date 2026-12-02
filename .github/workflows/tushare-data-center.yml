@@ -1,0 +1,80 @@
+name: Tushare personal data center
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: '历史起点 YYYYMMDD（首次试运行建议20260101，完整版20170101）'
+        default: '20260101'
+        required: true
+      codes:
+        description: '个股估值代码，逗号分隔，如600036.SH,600519.SH'
+        default: '600036.SH,600519.SH'
+        required: true
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tushare-data-center.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tushare-personal-data
+  cancel-in-progress: false
+jobs:
+  compute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install tushare six pandas numpy cryptography
+      - name: Calculate personal research snapshot
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          START: ${{ inputs.start || '20260101' }}
+          CODES: ${{ inputs.codes || '600036.SH,600519.SH' }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -eu
+          python -m py_compile scripts/tushare_data_center.py
+          if [ "$EVENT" != "workflow_dispatch" ] || [ -z "$WORKBENCH_DATA_KEY" ]; then
+            python scripts/tushare_data_center.py --start "$START" --codes "$CODES" --cache "$RUNNER_TEMP/tushare.sqlite" --check-only
+            printf '## Data check only\nNo licensed data was published. To export a private encrypted snapshot, configure WORKBENCH_DATA_KEY and manually run the workflow.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python - <<'PY'
+          import os
+          if len(os.environ["WORKBENCH_DATA_KEY"])<24:
+              raise SystemExit("Set a unique random data-view password of at least 24 characters; do not use the Tushare token.")
+          PY
+          python scripts/tushare_data_center.py --start "$START" --codes "$CODES" --cache "$RUNNER_TEMP/tushare.sqlite" --out "$RUNNER_TEMP/personal-snapshot.json"
+          python - <<'PY'
+          import os, json, base64, hashlib
+          from pathlib import Path
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          base=Path(os.environ["RUNNER_TEMP"])
+          raw=base/"personal-snapshot.json"
+          salt=os.urandom(16);iv=os.urandom(12)
+          key=hashlib.pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),salt,600000,32)
+          ciphertext=AESGCM(key).encrypt(iv,raw.read_bytes(),None)
+          b64=lambda x:base64.b64encode(x).decode("ascii")
+          (base/"private-workbench.enc.json").write_text(json.dumps(dict(version=1,iterations=600000,salt=b64(salt),iv=b64(iv),ciphertext=b64(ciphertext))),encoding="utf-8")
+          raw.unlink()
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write("## Encrypted snapshot created\nDownload the encrypted artifact and unlock it in the A-share data center. No raw licensed data is committed.\n")
+          PY
+      - name: Upload encrypted snapshot only
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-workbench-encrypted
+          path: ${{ runner.temp }}/private-workbench.enc.json
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Remove temporary private market data
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/tushare.sqlite" "$RUNNER_TEMP/tushare.sqlite-journal" "$RUNNER_TEMP/personal-snapshot.json" "$RUNNER_TEMP/personal-snapshot.tmp"

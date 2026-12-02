@@ -79,12 +79,15 @@ jobs:
               events=div[div.div_proc.eq("实施") & div.ex_date.notna()].copy()
               events["cash_div_tax"]=pd.to_numeric(events.cash_div_tax,errors="coerce")
               events["stk_div"]=pd.to_numeric(events.stk_div,errors="coerce").fillna(0)
-              events=events[events.ex_date.astype(str)<=latest]
-              assert len(events)>0 and events.cash_div_tax.notna().all(), "Incomplete implemented cash events "+code
+              # Only events capable of entering the first 2017 trailing window
+              # are relevant; ancient missing values must not block newer data.
+              events=events[events.ex_date.astype(str).between("20160101",latest)].copy()
+              print("DIVIDEND_DIAGNOSTIC",code,"all_rows",len(div),"implemented_in_window",len(events),"missing_cash",int(events.cash_div_tax.isna().sum()),"statuses",div.div_proc.value_counts().to_dict(),flush=True)
+              assert len(events)>0 and events.cash_div_tax.notna().all(), "Incomplete implemented cash events in required window "+code
               events=events.drop_duplicates(subset=["end_date","ex_date","cash_div_tax","stk_div"])
               assert not events.duplicated(["end_date","ex_date"]).any(), "Ambiguous implemented distributions "+code
               assert (events.cash_div_tax>=0).all() and (events.stk_div>=0).all()
-              assert min(events.ex_date.astype(str))<"20160101" or str(info.list_date)>="20160101", "Missing pre-window dividend history "+code
+              assert min(events.ex_date.astype(str))<"20170101" or str(info.list_date)>="20160101", "Missing pre-window dividend history "+code
               # Convert past per-share cash to the share basis at each observation
               # for any intervening bonus/transfer shares. Do not use price factors.
               dates_pd=pd.to_datetime(a.trade_date.astype(str),format="%Y%m%d")

@@ -17,7 +17,7 @@ on:
   schedule:
     - cron: '30 2,10 * * 1-5' # Beijing 10:30 and 18:30; bounded incremental batches
 permissions:
-  actions: read
+  actions: write
   contents: write
 concurrency:
   group: tushare-personal-data
@@ -28,7 +28,7 @@ jobs:
     if: vars.WORKBENCH_ENCRYPTED_SYNC != 'NO'
     runs-on: ubuntu-latest
     permissions:
-      actions: read
+      actions: write
       contents: write
     timeout-minutes: 100
     steps:
@@ -163,6 +163,7 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write("## Encrypted snapshot created\nDownload the encrypted artifact and unlock it in the A-share data center. No raw licensed data is committed.\n")
           PY
       - name: Seal historical SQLite for incremental resume
+        id: archive
         if: always()
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
@@ -180,13 +181,39 @@ jobs:
             echo "::notice::Collector stopped before the first valid trading day; skip empty history backup. Read the FIRST error in Calculate personal research snapshot."
           fi
       - name: Upload encrypted historical database
+        id: upload
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: private-tushare-history
           path: ${{ runner.temp }}/private-tushare-history.enc
           if-no-files-found: ignore
-          retention-days: 70
+          retention-days: 7
+      - name: Prune redundant encrypted archives after new verified upload
+        if: steps.upload.outcome == 'success' && steps.archive.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Keep three newest encrypted backups; do not delete if no new archive.
+          if [ ! -s "$RUNNER_TEMP/private-tushare-history.enc" ]; then
+            echo "::notice::No new archive. Retaining previous backups."
+            exit 0
+          fi
+          mapfile -t old_ids < <(
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+              --jq '[.artifacts[] | select(.name=="private-tushare-history" and .expired==false)] | sort_by(.created_at) | reverse | .[3:] | .[].id' 2>/dev/null || true
+          )
+          for artifact_id in "${old_ids[@]}"; do
+            if [[ "$artifact_id" =~ ^[0-9]+$ ]]; then
+              if gh api -X DELETE "/repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" >/dev/null 2>&1; then
+                echo "Pruned older encrypted backup $artifact_id"
+              else
+                echo "::warning::Could not prune backup $artifact_id"
+              fi
+            fi
+          done
       - name: Publish safe historical-backfill progress metadata
         if: always()
         env:

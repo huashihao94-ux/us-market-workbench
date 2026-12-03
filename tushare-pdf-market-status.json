@@ -20,7 +20,7 @@
     "verifiedSuspensionMarketCap": 1
   },
   "industrySupplementLookup": {
-    "queriedStocks": 1144
+    "officialSourceFailure": "SSLError"
   },
   "industryMissingObservations": 68480,
   "industryMissingStockCount": 1144,
@@ -37,6 +37,6 @@
     995,
     994
   ],
-  "generatedAt": "2026-12-03T12:06:58.433090+08:00",
+  "generatedAt": "2026-12-03T12:17:34.388703+08:00",
   "state": "partial_pdf_model"
 }

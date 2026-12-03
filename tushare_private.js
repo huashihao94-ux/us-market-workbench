@@ -24,7 +24,7 @@
   if(d.synthetic!==false||!/^\d{4}-\d{2}-\d{2}$/.test(d.asOf)||!d.current_valuation||!String(d.source).includes("Tushare"))throw Error("不是有效的Tushare个人快照");
   return d
  }
- function accept(d){if(current&&d.asOf<current.asOf)throw Error("拒绝加载更旧的数据");current=d;window.dispatchEvent(new CustomEvent("tushare:data",{detail:d}));return d}
+ function accept(d){if(current&&d.asOf<current.asOf&&Object.keys(current.sentiment||{}).length)throw Error("拒绝加载更旧的数据");current=d;window.dispatchEvent(new CustomEvent("tushare:data",{detail:d}));return d}
  async function load(pw= password(),file,{marketFirst=false}={}){
   if(!pw)throw Error("首次使用需输入独立数据查看密码");
   const id=++requestId;
@@ -101,17 +101,6 @@
   }
   loadedEnvelope=e;try{sessionStorage.setItem(KEY,pw)}catch{}
   return accept(d)
- }
- async function loadValuation(pw,market,id){
-  const files=await Promise.allSettled([URL,INDIVIDUAL_URL].map(async url=>decrypt(await snapshot(url),pw)));
-  if(id!==requestId)return;
-  const [base,individual]=files.map(result=>result.status==="fulfilled"&&(result.value.asOf===market.asOf||result.value.audit?.individualHistoryVerified===true)?result.value:null);
-  const verified=individual?.audit?.individualHistoryVerified===true?individual:null;
-  if(base||verified)accept({...market,
-   current_valuation:{...base?.current_valuation,...verified?.current_valuation},
-   valuation:{...base?.valuation,...verified?.valuation},
-   audit:{...base?.audit,...market.audit}
-  });
  }
  function clear(){requestId++;current=null;loadedEnvelope=null;try{sessionStorage.removeItem(KEY)}catch{}window.dispatchEvent(new CustomEvent("tushare:clear"))}
  window.TusharePrivate={load,clear,get:()=>current,hasPassword:()=>!!password()};

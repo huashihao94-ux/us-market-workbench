@@ -140,8 +140,8 @@ def compute(db,meta,expected):
         else:
             dt=pd.to_datetime(v,errors="coerce") if not isinstance(v,(float,int)) else pd.to_datetime(v,unit="D",origin="1899-12-30",errors="coerce")
         return None if pd.isna(dt) else dt.strftime("%Y%m%d")
+    token=os.environ.get("TUSHARE_TOKEN","")
     try:
-        token=os.environ.get("TUSHARE_TOKEN","")
         mappings={}
         for version in ("SW2014","SW2021"):
             l1=query(token,"index_classify",level="L1",src=version)
@@ -214,7 +214,7 @@ def compute(db,meta,expected):
         official_events={}
         industry_lookup["officialSourceFailure"]=type(exc).__name__
         print("OFFICIAL_SW_SOURCE_FAILED",type(exc).__name__,str(exc)[:220],flush=True)
-    def industry(c,day):
+    def archived_industry(c,day):
         found={n for a,b,n in intervals[c] if a<=day<b}
         if len(found)==1:return next(iter(found))
         if found or not official_events:return None
@@ -241,6 +241,40 @@ def compute(db,meta,expected):
         if any(a<end and b>starts[i] and n!=label for a,b,n in intervals[c]):return None
         industry_lookup["officialFilledObservations"]+=1
         return label
+    targeted={}
+    def industry(c,day):
+        found={n for a,b,n in intervals[c] if a<=day<b}
+        if found:
+            return next(iter(found)) if len(found)==1 else None
+        label=archived_industry(c,day)
+        if label or not token:
+            return label
+        if c not in targeted:
+            targeted[c]=set()
+            industry_lookup["targetedStocks"]+=1
+            try:
+                candidates=set()
+                for current in ("Y","N"):
+                    data=query(token,"index_member_all",ts_code=c,is_new=current)
+                    for row in data.to_dict("records"):
+                        start=date8(row.get("in_date"))
+                        raw_end=row.get("out_date")
+                        end="99999999" if current=="Y" and (pd.isna(raw_end) or not raw_end) else date8(raw_end)
+                        name=row.get("l1_name")
+                        if row.get("ts_code")==c and start and end and start<end and name in taxonomy:
+                            candidates.add((start,end,name))
+                targeted[c]=candidates
+            except Exception:
+                industry_lookup["targetedFailures"]+=1
+        found={n for a,b,n in targeted[c] if a<=day<b}
+        if len(found)==1:
+            industry_lookup["targetedFilledObservations"]+=1
+            return next(iter(found))
+        if len(found)>1:
+            industry_lookup["targetedConflicts"]+=1
+        return None
+
+    industry_sessions=collections.defaultdict(list)
     raw=collections.defaultdict(list);prices=collections.defaultdict(list);ref=collections.defaultdict(lambda:1000.)
     wins={};counts=collections.Counter();prev={};previous_members={};units={};broken={};coverage=[]
     resolver=VerifiedBasketPrices(os.environ.get("TUSHARE_TOKEN",""))
@@ -314,7 +348,12 @@ def compute(db,meta,expected):
             if a[1]>0:ref[k]*=1+a[0]/a[1];prices[k].append((day,ref[k],a[2]))
         for k in list(prices):
             if k not in SIZES and k not in weighted and k not in broken and prices[k]:broken[k]={"date":datefmt(day),"reason":"no eligible basket observations"}
-        if eligible:coverage.append((day,known,eligible))
+        if eligible:
+            coverage.append((day,known,eligible))
+            for label in taxonomy:
+                key="industry:"+label
+                if key in weighted:
+                    industry_sessions[label].append((day,weighted[key][2]))
         marks.update({c:r for c,r in cur.items() if valid(r.get("adj_close"))})
         prev=cur;prev_day=day
     latest=datefmt(days[-1]); S={k:sentiment(raw[k]) for k in NAMES if raw[k]}
@@ -336,7 +375,22 @@ def compute(db,meta,expected):
     audit["industryGapLargestCounts"]=[n for c,n in industry_gaps.most_common(10)]
     # The missing codes are kept in runner memory, not published as vendor data.
     print("INDUSTRY_GAP_COUNTS",len(industry_gaps),sum(industry_gaps.values()),flush=True)
-    audit["fullPDFVerified"]=not missing and not low and not broken and audit["industryCoverage"]==1 and len(industries)==31
+    daily=sorted(coverage,key=lambda x:(x[1]/x[2],x[0]))
+    audit["industryDateCoverage"]={
+        "daysBelow995":sum(n*1000<995*d for _,n,d in daily),
+        "worstDates":[{"date":datefmt(day),"known":n,"eligible":d} for day,n,d in daily[:10]],
+    }
+    audit["industryLocalSeries"]={
+        label:{"sessionsWithMembers":len(samples),
+               "sessionsWithoutMembers":len(coverage)-len(samples),
+               "firstDate":datefmt(samples[0][0]) if samples else None,
+               "minimumKnownMembers":min((n for _,n in samples),default=0)}
+        for label in sorted(taxonomy) for samples in [industry_sessions[label]]
+    }
+    # Missing labels cannot be used to construct actual per-industry denominators.
+    audit["industryLocalCoverageIdentifiable"]=not industry_gaps
+    audit["industryOverallThresholdMet"]=audit["industryCoverage"]>=0.995
+    audit["fullPDFVerified"]=False
     return S,B,audit
 def self_check():
     self_test()

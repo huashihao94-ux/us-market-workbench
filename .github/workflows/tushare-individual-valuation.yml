@@ -5,7 +5,7 @@ on:
       codes:
         description: 'Comma-separated TS codes (up to 20)'
         required: true
-        default: '600036.SH,600519.SH,601939.SH,603799.SH'
+        default: '600036.SH,600519.SH,601939.SH,603799.SH,601398.SH,601288.SH,601988.SH,601328.SH,601088.SH,601225.SH,600188.SH,601857.SH,600028.SH,600900.SH,600011.SH,601006.SH,601919.SH,600938.SH,600019.SH,600585.SH'
   push:
     branches: [main]
     paths:
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   direct:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,7 +34,7 @@ jobs:
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-          CODES: ${{ inputs.codes || '600036.SH,600519.SH,601939.SH,603799.SH' }}
+          CODES: ${{ inputs.codes || '600036.SH,600519.SH,601939.SH,603799.SH,601398.SH,601288.SH,601988.SH,601328.SH,601088.SH,601225.SH,600188.SH,601857.SH,600028.SH,600900.SH,600011.SH,601006.SH,601919.SH,600938.SH,600019.SH,600585.SH' }}
         run: |
           python - <<'PY'
           import sys,os,re,json,datetime as dt,base64,hashlib,pathlib
@@ -56,111 +56,131 @@ jobs:
           sessions=set(cal.cal_date.astype(str))
           assert sessions
           latest=max(sessions)
-          valuation={}; overview={}; audit={}
+          valuation={}; overview={}; audit={}; failures={}
           metrics={"pe":"pe_ttm","pb":"pb","yieldPct":"dv_ttm"}
           for code in codes:
-              basic=query(token,"stock_basic",ts_code=code,fields="ts_code,name,industry,list_date")
-              assert len(basic)==1, "Stock metadata missing "+code
-              info=basic.iloc[0]
-              a=query(token,"daily_basic",ts_code=code,start_date=start,end_date=latest,fields="ts_code,trade_date,close,pe_ttm,ps_ttm,pb,dv_ttm,total_mv")
-              bars=query(token,"daily",ts_code=code,start_date=start,end_date=latest,fields="ts_code,trade_date,close")
-              assert 0<len(a)<6000 and 0<len(bars)<6000 and not a.trade_date.duplicated().any() and not bars.trade_date.duplicated().any()
-              assert set(a.ts_code)=={code} and set(bars.ts_code)=={code}
-              dates=set(a.trade_date.astype(str))
-              assert dates==set(bars.trade_date.astype(str)) and dates<=sessions, "Missing valuation or price dates "+code
-              assert np.allclose(a.set_index("trade_date").close.sort_index(),bars.set_index("trade_date").close.sort_index()),"Close mismatch "+code
-              assert max(dates)==latest, "No current session "+code
-              a=a.sort_values("trade_date").copy()
-              # Tushare's dv_ttm additionally filters reporting-period dates.
-              # Keep original vendor values and reconstruct a separate, consistent
-              # trailing cash-distribution yield from implemented ex-date events.
-              div=query(token,"dividend",ts_code=code,fields="ts_code,end_date,div_proc,ann_date,imp_ann_date,ex_date,cash_div_tax,stk_div")
-              assert len(div)<2000 and len(div)>0, "Dividend history absent or truncated "+code
-              events=div[div.div_proc.eq("实施") & div.ex_date.notna()].copy()
-              events["cash_div_tax"]=pd.to_numeric(events.cash_div_tax,errors="coerce")
-              events["stk_div"]=pd.to_numeric(events.stk_div,errors="coerce").fillna(0)
-              # Only events capable of entering the first 2017 trailing window
-              # are relevant; ancient missing values must not block newer data.
-              events=events[events.ex_date.astype(str).between("20160101",latest)].copy()
-              print("DIVIDEND_DIAGNOSTIC",code,"all_rows",len(div),"implemented_in_window",len(events),"missing_cash",int(events.cash_div_tax.isna().sum()),"statuses",div.div_proc.value_counts().to_dict(),flush=True)
-              assert len(events)>0 and events.cash_div_tax.notna().all(), "Incomplete implemented cash events in required window "+code
-              events=events.drop_duplicates(subset=["end_date","ex_date","cash_div_tax","stk_div"])
-              assert not events.duplicated(["end_date","ex_date"]).any(), "Ambiguous implemented distributions "+code
-              assert (events.cash_div_tax>=0).all() and (events.stk_div>=0).all()
-              assert min(events.ex_date.astype(str))<"20170101" or str(info.list_date)>="20160101", "Missing pre-window dividend history "+code
-              # Convert past per-share cash to the share basis at each observation
-              # for any intervening bonus/transfer shares. Do not use price factors.
-              dates_pd=pd.to_datetime(a.trade_date.astype(str),format="%Y%m%d")
-              event_dates=pd.to_datetime(events.ex_date.astype(str),format="%Y%m%d")
-              order=np.argsort(event_dates.to_numpy())
-              event_list=[(event_dates.iloc[i],float(events.iloc[i].cash_div_tax),float(events.iloc[i].stk_div)) for i in order]
-              computed=[]
-              for day,price in zip(dates_pd,a.close):
-                  cutoff=day-pd.DateOffset(years=1)
-                  cash=0.
-                  for k,(ex,amount,split) in enumerate(event_list):
-                      if cutoff<ex<=day:
-                          factor=np.prod([1+sp for ed,_,sp in event_list[k:] if ex<=ed<=day])
-                          cash+=amount/factor
-                  computed.append(100*cash/float(price))
-              a["vendor_dv_ttm"]=a.dv_ttm
-              a["computed_dv_ttm"]=computed
-              missing=a.vendor_dv_ttm.isna()
-              # Use one consistent definition for every day, not a mixed series.
-              a["dv_ttm"]=a.computed_dv_ttm
-              overlap=~missing
-              delta=(a.loc[overlap,"vendor_dv_ttm"]-a.loc[overlap,"computed_dv_ttm"]).abs()
-              div_audit=dict(originalMissing=int(missing.sum()),reconstructedMissing=int(a.loc[missing,"dv_ttm"].notna().sum()),implementedEvents=len(events),overlapDays=int(overlap.sum()),overlapWithin005pp=int((delta<=.05).sum()),method="implemented gross cash per share over trailing 12 months / unadjusted close; bonus shares normalized; Tushare vendor retained separately",source="Tushare dividend")
-              a["pcf"]=None
               try:
-                  reports=query(token,"cashflow",ts_code=code,report_type="1",fields="ts_code,f_ann_date,end_date,n_cashflow_act")
-                  filings={}
-                  for row in reports.itertuples():
-                      announced,period=str(row.f_ann_date),str(row.end_date)
-                      if row.ts_code==code and re.fullmatch(r"[0-9]{8}",announced) and re.fullmatch(r"[0-9]{4}(0331|0630|0930|1231)",period) and period<=announced and pd.notna(row.n_cashflow_act) and np.isfinite(row.n_cashflow_act):
-                          filings.setdefault((announced,period),set()).add(float(row.n_cashflow_act))
-                  events=iter(sorted(filings.items()))
-                  event=next(events,None)
-                  disclosed={}
-                  for idx,row in a.iterrows():
-                      while event and event[0][0]<str(row.trade_date):
-                          (_,period),values=event
-                          disclosed[period]=next(iter(values)) if len(values)==1 else None
-                          event=next(events,None)
-                      if not disclosed:
-                          continue
-                      period=max(disclosed)
-                      amount=disclosed[period]
-                      if not period.endswith("1231"):
-                          year=int(period[:4])-1
-                          annual=disclosed.get(f"{year}1231")
-                          prior=disclosed.get(f"{year}"+period[4:])
-                          amount=amount+annual-prior if None not in (amount,annual,prior) else None
-                      if amount and pd.notna(row.total_mv) and row.total_mv>0:
-                          a.at[idx,"pcf"]=float(row.total_mv)*10000/amount
+                  basic=query(token,"stock_basic",ts_code=code,fields="ts_code,name,industry,list_date")
+                  assert len(basic)==1, "Stock metadata missing "+code
+                  info=basic.iloc[0]
+                  a=query(token,"daily_basic",ts_code=code,start_date=start,end_date=latest,fields="ts_code,trade_date,close,pe_ttm,ps_ttm,pb,dv_ttm,total_mv")
+                  bars=query(token,"daily",ts_code=code,start_date=start,end_date=latest,fields="ts_code,trade_date,close")
+                  assert 0<len(a)<6000 and 0<len(bars)<6000 and not a.trade_date.duplicated().any() and not bars.trade_date.duplicated().any()
+                  assert set(a.ts_code)=={code} and set(bars.ts_code)=={code}
+                  dates=set(a.trade_date.astype(str))
+                  assert dates==set(bars.trade_date.astype(str)) and dates<=sessions, "Missing valuation or price dates "+code
+                  assert np.allclose(a.set_index("trade_date").close.sort_index(),bars.set_index("trade_date").close.sort_index()),"Close mismatch "+code
+                  assert max(dates)==latest, "No current session "+code
+                  a=a.sort_values("trade_date").copy()
+                  # Tushare's dv_ttm additionally filters reporting-period dates.
+                  # Keep original vendor values and reconstruct a separate, consistent
+                  # trailing cash-distribution yield from implemented ex-date events.
+                  try:
+                      div=query(token,"dividend",ts_code=code,fields="ts_code,end_date,div_proc,ann_date,imp_ann_date,ex_date,cash_div_tax,stk_div")
+                      assert len(div)<2000 and len(div)>0, "Dividend history absent or truncated "+code
+                      events=div[div.div_proc.eq("实施") & div.ex_date.notna()].copy()
+                      events["cash_div_tax"]=pd.to_numeric(events.cash_div_tax,errors="coerce")
+                      events["stk_div"]=pd.to_numeric(events.stk_div,errors="coerce").fillna(0)
+                      # Only events capable of entering the first 2017 trailing window
+                      # are relevant; ancient missing values must not block newer data.
+                      events=events[events.ex_date.astype(str).between("20160101",latest)].copy()
+                      print("DIVIDEND_DIAGNOSTIC",code,"all_rows",len(div),"implemented_in_window",len(events),"missing_cash",int(events.cash_div_tax.isna().sum()),"statuses",div.div_proc.value_counts().to_dict(),flush=True)
+                      assert len(events)>0 and events.cash_div_tax.notna().all(), "Incomplete implemented cash events in required window "+code
+                      events=events.drop_duplicates(subset=["end_date","ex_date","cash_div_tax","stk_div"])
+                      assert not events.duplicated(["end_date","ex_date"]).any(), "Ambiguous implemented distributions "+code
+                      assert (events.cash_div_tax>=0).all() and (events.stk_div>=0).all()
+                      assert min(events.ex_date.astype(str))<"20170101" or str(info.list_date)>="20160101", "Missing pre-window dividend history "+code
+                      # Convert past per-share cash to the share basis at each observation
+                      # for any intervening bonus/transfer shares. Do not use price factors.
+                      dates_pd=pd.to_datetime(a.trade_date.astype(str),format="%Y%m%d")
+                      event_dates=pd.to_datetime(events.ex_date.astype(str),format="%Y%m%d")
+                      order=np.argsort(event_dates.to_numpy())
+                      event_list=[(event_dates.iloc[i],float(events.iloc[i].cash_div_tax),float(events.iloc[i].stk_div)) for i in order]
+                      computed=[]
+                      for day,price in zip(dates_pd,a.close):
+                          cutoff=day-pd.DateOffset(years=1)
+                          cash=0.
+                          for k,(ex,amount,split) in enumerate(event_list):
+                              if cutoff<ex<=day:
+                                  factor=np.prod([1+sp for ed,_,sp in event_list[k:] if ex<=ed<=day])
+                                  cash+=amount/factor
+                          computed.append(100*cash/float(price))
+                      a["vendor_dv_ttm"]=a.dv_ttm
+                      a["computed_dv_ttm"]=computed
+                      missing=a.vendor_dv_ttm.isna()
+                      # Use one consistent definition for every day, not a mixed series.
+                      a["dv_ttm"]=a.computed_dv_ttm
+                      overlap=~missing
+                      delta=(a.loc[overlap,"vendor_dv_ttm"]-a.loc[overlap,"computed_dv_ttm"]).abs()
+                      div_audit=dict(originalMissing=int(missing.sum()),reconstructedMissing=int(a.loc[missing,"dv_ttm"].notna().sum()),implementedEvents=len(events),overlapDays=int(overlap.sum()),overlapWithin005pp=int((delta<=.05).sum()),method="implemented gross cash per share over trailing 12 months / unadjusted close; bonus shares normalized; Tushare vendor retained separately",source="Tushare dividend")
+                  except Exception as exc:
+                      div_audit=dict(source="Tushare daily_basic",method="vendor_dv_ttm",reconstructionFailure=type(exc).__name__)
+                      if "vendor_dv_ttm" in a:
+                          a["dv_ttm"]=a["vendor_dv_ttm"]
+                  a["pcf"]=None
+                  try:
+                      reports=query(token,"cashflow",ts_code=code,report_type="1",fields="ts_code,f_ann_date,end_date,n_cashflow_act")
+                      filings={}
+                      for row in reports.itertuples():
+                          announced,period=str(row.f_ann_date),str(row.end_date)
+                          if row.ts_code==code and re.fullmatch(r"[0-9]{8}",announced) and re.fullmatch(r"[0-9]{4}(0331|0630|0930|1231)",period) and period<=announced and pd.notna(row.n_cashflow_act) and np.isfinite(row.n_cashflow_act):
+                              filings.setdefault((announced,period),set()).add(float(row.n_cashflow_act))
+                      events=iter(sorted(filings.items()))
+                      event=next(events,None)
+                      disclosed={}
+                      for idx,row in a.iterrows():
+                          while event and event[0][0]<str(row.trade_date):
+                              (_,period),values=event
+                              disclosed[period]=next(iter(values)) if len(values)==1 else None
+                              event=next(events,None)
+                          if not disclosed:
+                              continue
+                          period=max(disclosed)
+                          amount=disclosed[period]
+                          if not period.endswith("1231"):
+                              year=int(period[:4])-1
+                              annual=disclosed.get(f"{year}1231")
+                              prior=disclosed.get(f"{year}"+period[4:])
+                              amount=amount+annual-prior if None not in (amount,annual,prior) else None
+                          if amount and pd.notna(row.total_mv) and row.total_mv>0:
+                              a.at[idx,"pcf"]=float(row.total_mv)*10000/amount
+                  except Exception as exc:
+                      print("CASHFLOW_UNAVAILABLE",code,type(exc).__name__,flush=True)
+                  records=json.loads(a.to_json(orient="records"))
+                  rows=[dict(date=datefmt(r["trade_date"]),pe=r.get("pe_ttm"),ps=r.get("ps_ttm"),pcf=r.get("pcf"),pb=r.get("pb"),yieldPct=r.get("dv_ttm"),vendorYieldPct=r.get("vendor_dv_ttm"),cap=r.get("total_mv"),close=r.get("close")) for r in records]
+                  periods={}
+                  for years in (1,3,5,10):
+                      cutoff=(pd.Timestamp(datefmt(latest))-pd.DateOffset(years=years)).strftime("%Y%m%d")
+                      subset=a[a.trade_date.astype(str)>=cutoff]
+                      first=str(subset.trade_date.iloc[0])
+                      coverage="since_listing" if str(info.list_date)>cutoff else "complete_window" if start<=cutoff and (pd.Timestamp(datefmt(first))-pd.Timestamp(datefmt(cutoff))).days<=10 else "partial"
+                      results={}
+                      for key,col in metrics.items():
+                          arr=pd.to_numeric(subset[col],errors="coerce").to_numpy()
+                          arr=arr[np.isfinite(arr)&((arr>=0) if key=="yieldPct" else (arr>0))]
+                          c=rows[-1][key]
+                          results[key]=dict(n=len(arr),rank=round(100*float(np.mean(arr<=c)),2) if len(arr)>=60 and c is not None and (c>=0 if key=="yieldPct" else c>0) else None,quantiles=[round(float(x),4) for x in np.quantile(arr,[.1,.25,.5,.75,.9])] if len(arr)>=60 else None)
+                      periods[str(years)]=dict(start=datefmt(first),end=datefmt(latest),coverage=coverage,metrics=results)
+                  name=str(info["name"]); industry=str(info.industry)
+                  primary="pb" if "银行" in industry else "pe"
+                  valuation[code]=dict(name=name,industry=industry,primary=primary,rows=rows,yieldMethod=div_audit["method"])
+                  overview[code]=dict(name=name,industry=industry,primary=primary,date=datefmt(latest),price=rows[-1]["close"],pe=rows[-1]["pe"],pb=rows[-1]["pb"],yieldPct=rows[-1]["yieldPct"],periods=periods)
+                  audit[code]=dict(sessions=len(rows),first=rows[0]["date"],last=rows[-1]["date"],matchesDailyBars=True,validPE=int(a.pe_ttm.notna().sum()),validPS=int(a.ps_ttm.notna().sum()),validPCF=int(a.pcf.notna().sum()),validPB=int(a.pb.notna().sum()),validYield=int(a.dv_ttm.notna().sum()),dividendAudit=div_audit)
+                  print("VERIFIED_DIRECT",code,json.dumps(audit[code]),flush=True)
               except Exception as exc:
-                  print("CASHFLOW_UNAVAILABLE",code,type(exc).__name__,flush=True)
-              records=json.loads(a.to_json(orient="records"))
-              rows=[dict(date=datefmt(r["trade_date"]),pe=r.get("pe_ttm"),ps=r.get("ps_ttm"),pcf=r.get("pcf"),pb=r.get("pb"),yieldPct=r.get("dv_ttm"),vendorYieldPct=r.get("vendor_dv_ttm"),cap=r.get("total_mv"),close=r.get("close")) for r in records]
-              periods={}
-              for years in (1,3,5,10):
-                  cutoff=(pd.Timestamp(datefmt(latest))-pd.DateOffset(years=years)).strftime("%Y%m%d")
-                  subset=a[a.trade_date.astype(str)>=cutoff]
-                  first=str(subset.trade_date.iloc[0])
-                  coverage="since_listing" if str(info.list_date)>cutoff else "complete_window" if start<=cutoff and (pd.Timestamp(datefmt(first))-pd.Timestamp(datefmt(cutoff))).days<=10 else "partial"
-                  results={}
-                  for key,col in metrics.items():
-                      arr=pd.to_numeric(subset[col],errors="coerce").to_numpy()
-                      arr=arr[np.isfinite(arr)&((arr>=0) if key=="yieldPct" else (arr>0))]
-                      c=rows[-1][key]
-                      results[key]=dict(n=len(arr),rank=round(100*float(np.mean(arr<=c)),2) if len(arr)>=60 and c is not None and (c>=0 if key=="yieldPct" else c>0) else None,quantiles=[round(float(x),4) for x in np.quantile(arr,[.1,.25,.5,.75,.9])] if len(arr)>=60 else None)
-                  periods[str(years)]=dict(start=datefmt(first),end=datefmt(latest),coverage=coverage,metrics=results)
-              name=str(info["name"]); industry=str(info.industry)
-              primary="pb" if "银行" in industry else "pe"
-              valuation[code]=dict(name=name,industry=industry,primary=primary,rows=rows,yieldMethod="近12个月已实施税前现金派息／不复权股价（按送转股调整）；另保留Tushare原值")
-              overview[code]=dict(name=name,industry=industry,primary=primary,date=datefmt(latest),price=rows[-1]["close"],pe=rows[-1]["pe"],pb=rows[-1]["pb"],yieldPct=rows[-1]["yieldPct"],periods=periods)
-              audit[code]=dict(sessions=len(rows),first=rows[0]["date"],last=rows[-1]["date"],matchesDailyBars=True,validPE=int(a.pe_ttm.notna().sum()),validPS=int(a.ps_ttm.notna().sum()),validPCF=int(a.pcf.notna().sum()),validPB=int(a.pb.notna().sum()),validYield=int(a.dv_ttm.notna().sum()),dividendAudit=div_audit)
-              print("VERIFIED_DIRECT",code,json.dumps(audit[code]),flush=True)
+                  failures[code]=type(exc).__name__
+                  print("INDIVIDUAL_HISTORY_FAILED",code,type(exc).__name__,flush=True)
+          assert valuation, "No new individual histories verified"
+          existing=pathlib.Path("private-individual-valuation.enc.json")
+          if existing.exists():
+              envelope=json.loads(existing.read_text(encoding="utf-8"))
+              b=base64.b64decode
+              old_key=hashlib.pbkdf2_hmac("sha256",password.encode(),b(envelope["salt"]),envelope["iterations"],32)
+              previous=json.loads(AESGCM(old_key).decrypt(b(envelope["iv"]),b(envelope["ciphertext"]),None))
+              if previous.get("audit",{}).get("individualHistoryVerified") is True:
+                  valuation={**previous["valuation"],**valuation}
+                  overview={**previous["current_valuation"],**overview}
+                  audit={**previous["audit"]["individual"],**audit}
           stamp=now.isoformat(timespec="seconds")
           payload=dict(source="Tushare Pro（个股独立历史查询）",basis="post_adjusted",mode="expanding",synthetic=False,asOf=datefmt(latest),historyStart=min(x["first"] for x in audit.values()),generatedAt=stamp,sentiment={},bias={},valuation=valuation,current_valuation=overview,audit=dict(history_complete_since_2017=False,individualHistoryVerified=True,individual=audit),warnings=["仅验证指定股票；全市场历史库及情绪指标独立回补，不代表已完成。估值和股价为未复权收盘口径。股息率为实施除息日滚动12个月现金派息重算，区别于Tushare报告期过滤口径。"])
           salt=os.urandom(16);iv=os.urandom(12)
@@ -170,7 +190,7 @@ jobs:
           assert AESGCM(key).decrypt(iv,cipher,None)==raw
           b64=lambda x:base64.b64encode(x).decode()
           pathlib.Path("private-individual-valuation.enc.json").write_text(json.dumps(dict(version=1,iterations=600000,salt=b64(salt),iv=b64(iv),ciphertext=b64(cipher))),encoding="utf-8")
-          pathlib.Path("tushare-individual-status.json").write_text(json.dumps(dict(state="verified_individual_only",generatedAt=stamp,asOf=datefmt(latest),stocks=audit,fullMarketComplete=False),ensure_ascii=False,indent=2),encoding="utf-8")
+          pathlib.Path("tushare-individual-status.json").write_text(json.dumps(dict(state="verified_individual_only",generatedAt=stamp,asOf=datefmt(latest),stocks=audit,requestedCodes=codes,failures=failures,fullMarketComplete=False),ensure_ascii=False,indent=2),encoding="utf-8")
           PY
       - name: Publish only encrypted individual snapshot and safe audit
         run: |

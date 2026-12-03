@@ -1,0 +1,120 @@
+{
+  "source": "Tushare Pro",
+  "mode": "observation",
+  "fullV2Verified": false,
+  "generatedAt": "2026-12-03T15:27:57.360627+08:00",
+  "months": [
+    {
+      "signal": "2026-08-31",
+      "execution": "2026-09-01",
+      "audit": {
+        "listed": 5551,
+        "marketCapMissing": 0,
+        "pool": 2719,
+        "candidates": 1403,
+        "missingInputs": {
+          "pe": 1076,
+          "pb": 51,
+          "ps": 2,
+          "dividend": 1134,
+          "volatility": 280,
+          "industry": 0
+        }
+      },
+      "gaps": [
+        "观察版：使用供应商滚动股息率与倒数估值。严格口径的实施分红、财报版本及盈利剔除尚未复核。",
+        "质量增长、六个月残差动量和动态 IC 权重尚未复现。观察版采用三项等分加行业内规模。",
+        "缺失低波或行业时使用中性分，低波依据现有认证历史库。北交所低波覆盖受限。",
+        "仓位估算使用连续、月度换仓的观察名单，按复权收盘、停牌估值不变及单边 0.10% 费用计算。逐笔订单、涨跌停与退市核销未完成复核，正式 V2 仓位留空。"
+      ],
+      "officialTarget": null,
+      "observationTarget": null,
+      "annualizedVolatility": null,
+      "accountDays": 0
+    },
+    {
+      "signal": "2026-09-30",
+      "execution": "2026-10-08",
+      "audit": {
+        "listed": 5572,
+        "marketCapMissing": 0,
+        "pool": 2730,
+        "candidates": 1410,
+        "missingInputs": {
+          "pe": 1078,
+          "pb": 53,
+          "ps": 6,
+          "dividend": 1138,
+          "volatility": 293,
+          "industry": 0
+        }
+      },
+      "gaps": [
+        "观察版：使用供应商滚动股息率与倒数估值。严格口径的实施分红、财报版本及盈利剔除尚未复核。",
+        "质量增长、六个月残差动量和动态 IC 权重尚未复现。观察版采用三项等分加行业内规模。",
+        "缺失低波或行业时使用中性分，低波依据现有认证历史库。北交所低波覆盖受限。",
+        "仓位估算使用连续、月度换仓的观察名单，按复权收盘、停牌估值不变及单边 0.10% 费用计算。逐笔订单、涨跌停与退市核销未完成复核，正式 V2 仓位留空。"
+      ],
+      "officialTarget": null,
+      "observationTarget": null,
+      "annualizedVolatility": null,
+      "accountDays": 21
+    },
+    {
+      "signal": "2026-10-30",
+      "execution": "2026-11-02",
+      "audit": {
+        "listed": 5577,
+        "marketCapMissing": 0,
+        "pool": 2732,
+        "candidates": 1334,
+        "missingInputs": {
+          "pe": 1132,
+          "pb": 53,
+          "ps": 1,
+          "dividend": 1155,
+          "volatility": 300,
+          "industry": 0
+        }
+      },
+      "gaps": [
+        "观察版：使用供应商滚动股息率与倒数估值。严格口径的实施分红、财报版本及盈利剔除尚未复核。",
+        "质量增长、六个月残差动量和动态 IC 权重尚未复现。观察版采用三项等分加行业内规模。",
+        "缺失低波或行业时使用中性分，低波依据现有认证历史库。北交所低波覆盖受限。",
+        "仓位估算使用连续、月度换仓的观察名单，按复权收盘、停牌估值不变及单边 0.10% 费用计算。逐笔订单、涨跌停与退市核销未完成复核，正式 V2 仓位留空。"
+      ],
+      "officialTarget": null,
+      "observationTarget": null,
+      "annualizedVolatility": null,
+      "accountDays": 38
+    },
+    {
+      "signal": "2026-11-30",
+      "execution": "2026-12-01",
+      "audit": {
+        "listed": 5581,
+        "marketCapMissing": 0,
+        "pool": 2734,
+        "candidates": 1326,
+        "missingInputs": {
+          "pe": 1149,
+          "pb": 53,
+          "ps": 0,
+          "dividend": 1159,
+          "volatility": 297,
+          "industry": 0
+        }
+      },
+      "gaps": [
+        "观察版：使用供应商滚动股息率与倒数估值。严格口径的实施分红、财报版本及盈利剔除尚未复核。",
+        "质量增长、六个月残差动量和动态 IC 权重尚未复现。观察版采用三项等分加行业内规模。",
+        "缺失低波或行业时使用中性分，低波依据现有认证历史库。北交所低波覆盖受限。",
+        "仓位估算使用连续、月度换仓的观察名单，按复权收盘、停牌估值不变及单边 0.10% 费用计算。逐笔订单、涨跌停与退市核销未完成复核，正式 V2 仓位留空。"
+      ],
+      "officialTarget": null,
+      "observationTarget": null,
+      "annualizedVolatility": null,
+      "accountDays": 59
+    }
+  ]
+}

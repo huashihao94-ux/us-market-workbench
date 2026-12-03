@@ -6,19 +6,9 @@
     "chinext100": 12,
     "star50": 24
   },
-  "missingMarkets": [
-    "star50"
-  ],
+  "missingMarkets": [],
   "lowConstituentCoverage": [],
-  "brokenBaskets": {
-    "star50": {
-      "date": "2023-06-12",
-      "reason": "missing prior close or cap at rebalance",
-      "codes": [
-        "688536.SH"
-      ]
-    }
-  },
+  "brokenBaskets": {},
   "industryCoverage": 0.9927559626847452,
   "industryLatestCoverage": 1.0,
   "industrySeries": 31,
@@ -26,8 +16,24 @@
   "industryBelowEMA20": 15,
   "fullPDFVerified": false,
   "basketPriceRepair": {
-    "verifiedSuspensionMarks": 83
+    "verifiedSuspensionMarks": 147,
+    "verifiedSuspensionMarketCap": 1
   },
-  "generatedAt": "2026-12-03T09:25:17.428036+08:00",
+  "industryMissingObservations": 68480,
+  "industryMissingStockCount": 1144,
+  "industryAmbiguousObservations": 0,
+  "industryGapLargestCounts": [
+    1848,
+    1382,
+    1234,
+    1232,
+    1222,
+    1207,
+    1161,
+    995,
+    995,
+    994
+  ],
+  "generatedAt": "2026-12-03T10:30:15.605146+08:00",
   "state": "partial_pdf_model"
 }

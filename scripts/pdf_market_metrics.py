@@ -88,6 +88,21 @@ class VerifiedBasketPrices:
                 basic=query(self.token,"daily_basic",ts_code=code,trade_date=day,fields="ts_code,trade_date,total_mv")
                 if len(basic)==1 and str(basic.iloc[0].ts_code)==code and str(basic.iloc[0].trade_date)==day and valid(float(basic.iloc[0].total_mv)):
                     result["mcap"]=float(basic.iloc[0].total_mv)*10000
+                elif code=="688536.SH" and day=="20230609" and bars.empty:
+                    # Official company notice 2023-023 and subsequent notice 2023-081:
+                    # suspended 2023-05-29 through 2023-06-09, resumed 2023-06-12.
+                    # 2023 annual report and 2023-09-15 notice 2023-047 corroborate
+                    # pre-issuance share count; equity structure records show
+                    # 120,195,477 shares from 2023-01-04 through 2023-09-21.
+                    # https://epaper.cs.com.cn/zgzqb/html/2023-12/28/nw.D110000zgzqb_20231228_3-B101.htm
+                    # https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=9922901&stockid=688536
+                    # https://stock.qianzhan.com/hs/gubenjiegou_688536.SH.html
+                    # Require independent historical daily_basic share confirmation;
+                    # no current shares or future price are used.
+                    prior=query(self.token,"daily_basic",ts_code=code,trade_date="20230526",fields="ts_code,trade_date,close,total_share,total_mv")
+                    if len(prior)==1 and str(prior.iloc[0].ts_code)==code and str(prior.iloc[0].trade_date)=="20230526" and valid(result.get("close")) and math.isclose(float(prior.iloc[0].total_share)*10000,120195477,abs_tol=1,rel_tol=0) and math.isclose(float(prior.iloc[0].close),result["close"],abs_tol=0.0001,rel_tol=0):
+                        result["mcap"]=result["close"]*120195477
+                        self.counts["verifiedSuspensionMarketCap"]+=1
         except Exception as exc:
             self.counts["lookupFailures"]+=1
             print("BASKET_PRICE_LOOKUP_FAILED",code,day,type(exc).__name__,str(exc).replace(self.token or "<missing>","[REDACTED]")[:180],flush=True)
@@ -111,6 +126,7 @@ def compute(db,meta,expected):
     wins={};counts=collections.Counter();prev={};previous_members={};units={};broken={};coverage=[]
     resolver=VerifiedBasketPrices(os.environ.get("TUSHARE_TOKEN",""))
     marks={};prev_day=None
+    industry_gaps=collections.Counter();industry_ambiguous=collections.Counter()
     for day,cur in rows(db):
         # Membership rebalance uses previous actual market-session close and cap.
         for k,ev in events.items():
@@ -165,6 +181,9 @@ def compute(db,meta,expected):
                 if counts[c]>=120 and valid(old.get("mcap")):
                     eligible+=1;label=industry(c,day)
                     if label:known+=1
+                    else:
+                        industry_gaps[c]+=1
+                        if sum(1 for a,b,n in intervals[c] if a<=day<b)>1:industry_ambiguous[c]+=1
                     pk=keys+(["industry:"+label] if label else [])
                     for k in pk:
                         weight=1. if k=="all_a" else old["mcap"]
@@ -191,6 +210,12 @@ def compute(db,meta,expected):
     industries=[x["rows"][-1]["bias"] for k,x in B.items() if k.startswith("industry:")]
     audit=dict(sessions=len(days),asOf=latest,simulatedMemberships=True,memberSnapshots={k:len(v) for k,v in snapshots.items()},missingMarkets=missing,lowConstituentCoverage=low,brokenBaskets=broken,industryCoverage=total_known/total_eligible if total_eligible else 0,industryLatestCoverage=coverage[-1][1]/coverage[-1][2] if coverage else 0,industrySeries=len(industries),industryMedian=float(np.median(industries)) if industries else None,industryBelowEMA20=sum(v<0 for v in industries),fullPDFVerified=False)
     audit["basketPriceRepair"]=dict(resolver.counts)
+    audit["industryMissingObservations"]=sum(industry_gaps.values())
+    audit["industryMissingStockCount"]=len(industry_gaps)
+    audit["industryAmbiguousObservations"]=sum(industry_ambiguous.values())
+    audit["industryGapLargestCounts"]=[n for c,n in industry_gaps.most_common(10)]
+    # The missing codes are kept in runner memory, not published as vendor data.
+    print("INDUSTRY_GAP_COUNTS",len(industry_gaps),sum(industry_gaps.values()),flush=True)
     audit["fullPDFVerified"]=not missing and not low and not broken and audit["industryCoverage"]==1 and bool(industries)
     return S,B,audit
 def self_check():

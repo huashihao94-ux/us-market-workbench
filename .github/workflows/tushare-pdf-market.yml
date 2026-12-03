@@ -96,13 +96,28 @@ jobs:
           # partial snapshot. A failed full-model check remains a failed job.
           S={k:v for k,v in S.items() if v and v[-1]["date"]==audit["asOf"] and k not in audit["lowConstituentCoverage"]}
           B={k:v for k,v in B.items() if v.get("rows") and v["rows"][-1]["date"]==audit["asOf"]}
+          industry_ok=(
+              audit["industryOverallThresholdMet"] and audit["industryLatestCoverage"]==1
+              and audit["industrySeries"]==31 and audit["industryDateCoverage"]["daysBelow995"]==0
+              and all(item["sessionsWithMembers"] for item in audit["industryLocalSeries"].values())
+          )
+          audit["moduleAcceptance"]={
+              "marketAggregates":[k for k in ("all_a","chinext","star") if k in S and k in B],
+              "industryBias":industry_ok,
+              "officialIndexMembershipHistory":False,
+          }
+          pathlib.Path("tushare-pdf-market-status.json").write_text(json.dumps(audit,ensure_ascii=False,indent=2))
+          if not industry_ok:
+              B={k:v for k,v in B.items() if not k.startswith("industry:")}
           warnings=["指数成分使用PDF代理规则模拟；成分股价格为自建篮子，非官方指数点位。"]
+          if not industry_ok:
+              warnings.append("行业乖离率暂缓发布，请查阅覆盖率审计。")
           if audit["industryCoverage"]<1:
               warnings.append("历史行业归属覆盖率 %.2f%%，缺失归属未倒填，行业序列为已覆盖样本结果。"%(100*audit["industryCoverage"]))
           if not audit["fullPDFVerified"]:
               warnings.append("部分发布：仅展示已计算且日期一致的序列，缺项不以旧数据或虚拟值替代。")
           if S and B:
-              payload=dict(source="Tushare Pro / PDF five-market model",basis="post_adjusted",mode="display",synthetic=False,asOf=audit["asOf"],historyStart=dates[0][:4]+"-"+dates[0][4:6]+"-"+dates[0][6:],generatedAt=now,sentiment=S,bias=B,current_valuation={},valuation={},audit=audit,warnings=warnings)
+              payload=dict(source="Tushare Pro / PDF five-market model",basis="post_adjusted",mode="display",synthetic=False,simulatedMemberships=True,asOf=audit["asOf"],historyStart=dates[0][:4]+"-"+dates[0][4:6]+"-"+dates[0][6:],generatedAt=now,sentiment=S,bias=B,current_valuation={},valuation={},audit=audit,warnings=warnings)
               raw=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
               salt=os.urandom(16);iv=os.urandom(12)
               derived=hashlib.pbkdf2_hmac("sha256",key.encode(),salt,600000,32)
@@ -112,7 +127,7 @@ jobs:
               pathlib.Path("private-pdf-market.enc.json").write_text(json.dumps(dict(version=1,iterations=600000,salt=b(salt),iv=b(iv),ciphertext=b(cipher))))
           print("PDF_MARKET_AUDIT",json.dumps(audit,ensure_ascii=False),flush=True)
           PY
-      - name: Publish audit and only fully validated encrypted output
+      - name: Publish audit and eligible encrypted modules
         if: steps.ready.outputs.ready == 'true'
         run: |
           set -euo pipefail
@@ -129,7 +144,6 @@ jobs:
               sleep 3
             done
           fi
-          python -c 'import json; d=json.load(open("tushare-pdf-market-status.json")); assert d["fullPDFVerified"], "PDF full coverage not verified; see audit"'
       - name: Cleanup plaintext database
         if: always()
         run: rm -f "$RUNNER_TEMP/pdf-history.sqlite" "$RUNNER_TEMP/history.zip" "$RUNNER_TEMP/private-tushare-history.enc"

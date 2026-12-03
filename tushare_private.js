@@ -9,6 +9,12 @@
   if(!response.ok)throw Error("HTTP "+response.status);
   return response.json();
  }
+ const MARKET_CACHE="workbench-encrypted-market-v1";
+ const marketCacheUrl=()=>new URL(MARKET,location.href);
+ function marketCycle(){
+  const shifted=new Date(Date.now()+(8-18)*3600000);
+  return shifted.toISOString().slice(0,10);
+ }
  async function marketSnapshot(){
   try{return await snapshot(new URL(MARKET,location.href));}
   catch{return snapshot(new URL(MARKET,BASE_SNAPSHOT_URL));}
@@ -28,7 +34,7 @@
   return d
  }
  function accept(d){if(current&&d.asOf<current.asOf&&Object.keys(current.sentiment||{}).length)throw Error("拒绝加载更旧的数据");current=d;window.dispatchEvent(new CustomEvent("tushare:data",{detail:d}));return d}
- async function load(pw= password(),file,{marketFirst=false}={}){
+ async function load(pw= password(),file,{marketFirst=false,channel="both"}={}){
   if(!pw)throw Error("首次使用需输入独立数据查看密码");
   const id=++requestId;
   if(marketFirst&&!file){
@@ -46,7 +52,7 @@
      accept(individual);
     }
    }
-   const individualLoad=(async()=>{
+   const individualLoad=channel==="market"?null:(async()=>{
     let envelope;
     try{envelope=await snapshot(new URL(individualName,location.href));}
     catch{envelope=await snapshot(INDIVIDUAL_URL);}
@@ -55,17 +61,40 @@
     individual=result;
     show();
    })();
-   const marketLoad=(async()=>{
-    const result=await decrypt(await marketSnapshot(),pw);
+   const marketLoad=channel==="individual"?null:(async()=>{
+    const cycle=marketCycle();
+    let cache,cached;
+    try{
+     cache=await caches.open(MARKET_CACHE);
+     cached=await cache.match(marketCacheUrl());
+    }catch{}
+    const local=async()=>decrypt(await cached.clone().json(),pw);
+    let result,download;
+    if(cached?.headers.get("X-Workbench-Cycle")===cycle){
+     try{result=await local();}catch{}
+    }
+    if(!result){
+     try{
+      download=await marketSnapshot();
+      result=await decrypt(download,pw);
+     }catch(error){
+      if(!cached)throw error;
+      download=null;
+      result=await local();
+     }
+    }
     if(!["verified_pdf_model","partial_pdf_model"].includes(result.audit?.state)||!Object.keys(result.sentiment||{}).length||!Object.keys(result.bias||{}).length)throw Error("市场快照尚未就绪");
     market=result;
     show();
+    if(cache&&download){
+     try{await cache.put(marketCacheUrl(),new Response(JSON.stringify(download),{headers:{"X-Workbench-Cycle":cycle}}));}catch{}
+    }
    })();
    await Promise.allSettled([individualLoad,marketLoad]);
    if(id!==requestId)return current;
    if(!market&&!individual)throw Error("两个快照都未能读取或解密，请检查网络和独立查看密码");
-   if(!market)throw Error("个股估值已加载，市场快照暂不可用");
-   if(!individual)throw Error("市场数据已加载，个股估值快照暂不可用");
+   if(!market&&channel!=="individual")throw Error("个股估值已加载，市场快照暂不可用");
+   if(!individual&&channel!=="market")throw Error("市场数据已加载，个股估值快照暂不可用");
    return current;
   }
   let e;
@@ -105,6 +134,6 @@
   loadedEnvelope=e;try{sessionStorage.setItem(KEY,pw)}catch{}
   return accept(d)
  }
- function clear(){requestId++;current=null;loadedEnvelope=null;try{sessionStorage.removeItem(KEY)}catch{}window.dispatchEvent(new CustomEvent("tushare:clear"))}
+ function clear(){requestId++;try{caches.delete(MARKET_CACHE).catch(()=>{})}catch{}current=null;loadedEnvelope=null;try{sessionStorage.removeItem(KEY)}catch{}window.dispatchEvent(new CustomEvent("tushare:clear"))}
  window.TusharePrivate={load,clear,get:()=>current,hasPassword:()=>!!password()};
 })();

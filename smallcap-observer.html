@@ -35,7 +35,8 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
  </table></div>
 </section>
 <section class="panel">
- <h2>数据覆盖与缺口</h2>
+ <h2>数据覆盖与 V2 差异</h2>
+ <p id="comparison">正式名单和仓位尚待输入数据验收。</p>
  <p id="coverage">尚未读取运行审计。</p>
  <ul id="gaps"></ul>
 </section>
@@ -69,7 +70,11 @@ function renderAudit(m){
  const a=m.audit;
  const names={pe:"市盈率",pb:"市净率",ps:"市销率",dividend:"股息率",volatility:"低波动",industry:"行业"};
  const counts=Object.entries(a.missingInputs).map(([key,count])=>(names[key]||key)+" "+count+" 只");
- byId("coverage").textContent="历史上市 "+a.listed+" 只 · 小盘池 "+a.pool+" 只 · 观察候选 "+a.candidates+" 只。总市值缺失 "+a.marketCapMissing+" 只。小盘池字段缺失："+counts.join("、")+"。";
+ byId("coverage").textContent="历史上市 "+a.listed+" 只 · 小盘池 "+a.pool+" 只 · 观察候选 "+a.candidates+" 只（"+percent(a.candidates/a.pool)+"）。未进入观察候选 "+(a.pool-a.candidates)+" 只；各字段缺失可以重叠。总市值缺失 "+a.marketCapMissing+" 只。小盘池字段缺失："+counts.join("、")+"。";
+ const delta=m.v2Comparison;
+ byId("comparison").textContent=delta
+  ?"同月名单重合 "+delta.overlap+"/20 · V2 减观察版仓位 "+(delta.exposureDifferencePoints??"待核算")+" 个百分点。"
+  :"本期观察仓位 "+percent(m.observationTarget)+" · V2 正式仓位待核定。名单重合与仓位百分点差待同月 V2 跑出后计算。";
  byId("gaps").replaceChildren(...m.gaps.map(gap=>node("li",gap)));
 }
 function render(){

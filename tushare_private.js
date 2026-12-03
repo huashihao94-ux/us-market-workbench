@@ -2,7 +2,17 @@
 (function(){
  "use strict";
  const KEY="workbench-view-session-v1", URL="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-workbench.enc.json", INDIVIDUAL_URL="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-individual-valuation.enc.json";
- let current=null,loadedEnvelope=null;
+ let current=null,loadedEnvelope=null,requestId=0;
+ const MARKET="private-pdf-market.enc.json";
+ async function snapshot(url){
+  const response=await fetch(url,{signal:AbortSignal.timeout(22000)});
+  if(!response.ok)throw Error("HTTP "+response.status);
+  return response.json();
+ }
+ async function marketSnapshot(){
+  try{return await snapshot(new URL(MARKET,location.href));}
+  catch{return snapshot(new URL(MARKET,URL));}
+ }
  const bytes=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
  function password(){try{return sessionStorage.getItem(KEY)||""}catch{return ""}}
  async function decrypt(envelope,pw){
@@ -15,8 +25,23 @@
   return d
  }
  function accept(d){if(current&&d.asOf<current.asOf)throw Error("拒绝加载更旧的数据");current=d;window.dispatchEvent(new CustomEvent("tushare:data",{detail:d}));return d}
- async function load(pw= password(),file){
+ async function load(pw= password(),file,{marketFirst=false}={}){
   if(!pw)throw Error("首次使用需输入独立数据查看密码");
+  const id=++requestId;
+  if(marketFirst&&!file){
+   let envelope;
+   try{envelope=await marketSnapshot();}
+   catch{throw Error("市场快照下载失败或超时，请点刷新数据重试");}
+   let market;
+   try{market=await decrypt(envelope,pw);}
+   catch{throw Error("市场快照解密失败，请核对独立查看密码");}
+   if(!["verified_pdf_model","partial_pdf_model"].includes(market.audit?.state)||!Object.keys(market.sentiment||{}).length||!Object.keys(market.bias||{}).length)throw Error("市场快照尚未就绪");
+   if(id!==requestId)return current;
+   try{sessionStorage.setItem(KEY,pw)}catch{}
+   accept(market);
+   loadValuation(pw,market,id);
+   return market;
+  }
   let e;
   if(file){e=JSON.parse(await file.text())}
   else{
@@ -54,6 +79,17 @@
   loadedEnvelope=e;try{sessionStorage.setItem(KEY,pw)}catch{}
   return accept(d)
  }
- function clear(){current=null;loadedEnvelope=null;try{sessionStorage.removeItem(KEY)}catch{}window.dispatchEvent(new CustomEvent("tushare:clear"))}
+ async function loadValuation(pw,market,id){
+  const files=await Promise.allSettled([URL,INDIVIDUAL_URL].map(async url=>decrypt(await snapshot(url),pw)));
+  if(id!==requestId)return;
+  const [base,individual]=files.map(result=>result.status==="fulfilled"&&result.value.asOf===market.asOf?result.value:null);
+  const verified=individual?.audit?.individualHistoryVerified===true?individual:null;
+  if(base||verified)accept({...market,
+   current_valuation:{...base?.current_valuation,...verified?.current_valuation},
+   valuation:{...base?.valuation,...verified?.valuation},
+   audit:{...base?.audit,...market.audit}
+  });
+ }
+ function clear(){requestId++;current=null;loadedEnvelope=null;try{sessionStorage.removeItem(KEY)}catch{}window.dispatchEvent(new CustomEvent("tushare:clear"))}
  window.TusharePrivate={load,clear,get:()=>current,hasPassword:()=>!!password()};
 })();

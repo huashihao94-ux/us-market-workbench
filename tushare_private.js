@@ -28,6 +28,18 @@
   let d;try{d=await decrypt(e,pw)}catch{throw Error("解密失败：请核对独立查看密码")}
   if(!file){
    try{
+    const response=await fetch(INDIVIDUAL_URL+"?v="+Date.now(),{cache:"no-store"});
+    if(response.ok){
+     const individual=await decrypt(await response.json(),pw);
+     if(individual.asOf===d.asOf&&individual.audit?.individualHistoryVerified===true){
+      d={...d,current_valuation:{...d.current_valuation,...individual.current_valuation},
+         valuation:{...d.valuation,...individual.valuation},
+         audit:{...d.audit,individualDividend:individual.audit.individual},
+         warnings:[...new Set([...(d.warnings||[]),"独立核验个股的股息率使用近12个月已实施现金派息重算；其他个股仍为Tushare原始口径。"])]};
+     }
+    }
+   }catch(_){ /* Preserve authenticated full-market snapshot. */ }
+   try{
     const marketUrl="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-pdf-market.enc.json";
     const response=await fetch(marketUrl+"?v="+Date.now(),{cache:"no-store"});
     if(response.ok){

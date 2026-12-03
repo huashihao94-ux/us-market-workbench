@@ -247,7 +247,7 @@ def compute(db,meta,expected):
         if found:
             return next(iter(found)) if len(found)==1 else None
         label=archived_industry(c,day)
-        if label or not token:
+        if label or not token or os.environ.get("WORKBENCH_SKIP_INDUSTRY_RETRY")=="1":
             return label
         if c not in targeted:
             targeted[c]=set()

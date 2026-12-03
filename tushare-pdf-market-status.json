@@ -9,7 +9,7 @@
   "missingMarkets": [],
   "lowConstituentCoverage": [],
   "brokenBaskets": {},
-  "industryCoverage": 0.9927559626847452,
+  "industryCoverage": 0.9961336220228889,
   "industryLatestCoverage": 1.0,
   "industrySeries": 31,
   "industryMedian": 0.042131528852240946,
@@ -20,23 +20,28 @@
     "verifiedSuspensionMarketCap": 1
   },
   "industrySupplementLookup": {
-    "officialSourceFailure": "SSLError"
+    "officialArchiveVerified": true,
+    "officialArchiveSHA256": "7cf486a6e6de70b2d014f5b17c4dff8afeb0eebb6731dcbacb3de8b2700b70a7",
+    "officialRows": 11803,
+    "officialStocks": 5161,
+    "officialSourceCutoff": "20220929",
+    "officialFilledObservations": 31930
   },
-  "industryMissingObservations": 68480,
-  "industryMissingStockCount": 1144,
+  "industryMissingObservations": 36550,
+  "industryMissingStockCount": 606,
   "industryAmbiguousObservations": 0,
   "industryGapLargestCounts": [
     1848,
     1382,
-    1234,
-    1232,
-    1222,
-    1207,
-    1161,
-    995,
-    995,
-    994
+    994,
+    993,
+    993,
+    993,
+    993,
+    993,
+    992,
+    990
   ],
-  "generatedAt": "2026-12-03T12:59:31.914269+08:00",
+  "generatedAt": "2026-12-03T13:09:51.490673+08:00",
   "state": "partial_pdf_model"
 }

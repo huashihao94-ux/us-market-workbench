@@ -2,7 +2,7 @@
   "source": "Tushare Pro",
   "mode": "observation",
   "fullV2Verified": false,
-  "generatedAt": "2026-12-03T15:27:57.360627+08:00",
+  "generatedAt": "2026-12-03T15:29:49.422134+08:00",
   "months": [
     {
       "signal": "2026-08-31",
@@ -28,9 +28,9 @@
         "仓位估算使用连续、月度换仓的观察名单，按复权收盘、停牌估值不变及单边 0.10% 费用计算。逐笔订单、涨跌停与退市核销未完成复核，正式 V2 仓位留空。"
       ],
       "officialTarget": null,
-      "observationTarget": null,
-      "annualizedVolatility": null,
-      "accountDays": 0
+      "observationTarget": 0.6,
+      "annualizedVolatility": 0.2424865564662604,
+      "accountDays": 65
     },
     {
       "signal": "2026-09-30",
@@ -56,9 +56,9 @@
         "仓位估算使用连续、月度换仓的观察名单，按复权收盘、停牌估值不变及单边 0.10% 费用计算。逐笔订单、涨跌停与退市核销未完成复核，正式 V2 仓位留空。"
       ],
       "officialTarget": null,
-      "observationTarget": null,
-      "annualizedVolatility": null,
-      "accountDays": 21
+      "observationTarget": 0.7,
+      "annualizedVolatility": 0.2102736996703137,
+      "accountDays": 86
     },
     {
       "signal": "2026-10-30",
@@ -84,9 +84,9 @@
         "仓位估算使用连续、月度换仓的观察名单，按复权收盘、停牌估值不变及单边 0.10% 费用计算。逐笔订单、涨跌停与退市核销未完成复核，正式 V2 仓位留空。"
       ],
       "officialTarget": null,
-      "observationTarget": null,
-      "annualizedVolatility": null,
-      "accountDays": 38
+      "observationTarget": 0.8,
+      "annualizedVolatility": 0.18260314382285675,
+      "accountDays": 103
     },
     {
       "signal": "2026-11-30",
@@ -112,9 +112,9 @@
         "仓位估算使用连续、月度换仓的观察名单，按复权收盘、停牌估值不变及单边 0.10% 费用计算。逐笔订单、涨跌停与退市核销未完成复核，正式 V2 仓位留空。"
       ],
       "officialTarget": null,
-      "observationTarget": null,
-      "annualizedVolatility": null,
-      "accountDays": 59
+      "observationTarget": 0.7,
+      "annualizedVolatility": 0.20797772192017808,
+      "accountDays": 124
     }
   ]
 }

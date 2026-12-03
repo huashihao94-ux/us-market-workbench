@@ -44,9 +44,9 @@
     const response=await fetch(marketUrl+"?v="+Date.now(),{cache:"no-store"});
     if(response.ok){
      const pdf=await decrypt(await response.json(),pw);
-     if(pdf.asOf===d.asOf&&pdf.audit?.fullPDFVerified===true){
+     if(pdf.asOf===d.asOf&&["verified_pdf_model","partial_pdf_model"].includes(pdf.audit?.state)&&Object.keys(pdf.sentiment||{}).length&&Object.keys(pdf.bias||{}).length){
       d={...d,sentiment:pdf.sentiment,bias:pdf.bias,mode:pdf.mode,
-         audit:{...d.audit,pdfMarket:pdf.audit},warnings:[...new Set([...(d.warnings||[]),...(pdf.warnings||[])])]};
+         audit:{...d.audit,pdfMarket:pdf.audit},warnings:[...new Set([...(pdf.warnings||[]),...(d.warnings||[]).filter(w=>!w.includes("前三个全市场口径")&&!w.includes("行业时点分类未通过"))])]};
      }
     }
    }catch(_){ /* Keep authenticated individual or market snapshot if independent PDF data is not available. */ }

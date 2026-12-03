@@ -1,0 +1,70 @@
+name: A-share monthly small-cap observation
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 11 5 * *'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/smallcap_observer.py'
+      - '.github/workflows/smallcap-observer.yml'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: smallcap-observer
+  cancel-in-progress: false
+jobs:
+  observation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install tushare six pandas numpy cryptography
+      - name: Restore authenticated complete history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          expected=$(python -c 'import json; print(json.load(open("tushare-backfill-status.json"))["totalTradeDays"])')
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name=="private-tushare-history" and .expired==false and .workflow_run.head_branch=="main") | [.size_in_bytes,.id] | @tsv' > "$RUNNER_TEMP/pdf-candidates.tsv"
+          sort -k1,1nr "$RUNNER_TEMP/pdf-candidates.tsv" > "$RUNNER_TEMP/pdf-sorted.tsv"
+          found=0
+          while read -r size id; do
+            [ -n "$id" ] || continue
+            rm -f "$RUNNER_TEMP/history.zip" "$RUNNER_TEMP/private-tushare-history.enc" "$RUNNER_TEMP/pdf-history.sqlite"
+            curl -fsSL --retry 2 --max-time 300 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "$RUNNER_TEMP/history.zip" || continue
+            unzip -oj "$RUNNER_TEMP/history.zip" private-tushare-history.enc -d "$RUNNER_TEMP" || continue
+            python scripts/private_history_store.py decrypt "$RUNNER_TEMP/private-tushare-history.enc" "$RUNNER_TEMP/pdf-history.sqlite" || continue
+            count=$(python -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute("SELECT COUNT(*) FROM daily").fetchone()[0])' "$RUNNER_TEMP/pdf-history.sqlite")
+            if [ "$count" = "$expected" ]; then found=1; echo "Authenticated full history $count sessions"; break; fi
+          done < "$RUNNER_TEMP/pdf-sorted.tsv"
+          test "$found" = 1
+      - name: Generate encrypted monthly observation and coverage audit
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: python -u scripts/smallcap_observer.py "$RUNNER_TEMP/pdf-history.sqlite"
+      - name: Publish encrypted observation and aggregate counts
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add private-smallcap-observer.enc.json smallcap-observer-status.json
+          git commit -m 'ci: publish A-share monthly small-cap observation'
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1
+      - name: Remove temporary history
+        if: always()
+        run: rm -f "$RUNNER_TEMP/pdf-history.sqlite" "$RUNNER_TEMP/history.zip" "$RUNNER_TEMP/private-tushare-history.enc"

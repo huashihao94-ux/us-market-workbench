@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       codes:
-        description: 'Comma-separated TS codes (up to 20)'
+        description: 'Comma-separated TS codes (up to 26)'
         required: true
-        default: '600036.SH,600519.SH,601939.SH,603799.SH,601398.SH,601288.SH,601988.SH,601328.SH,601088.SH,601225.SH,600188.SH,601857.SH,600028.SH,600900.SH,600011.SH,601006.SH,601919.SH,600938.SH,600019.SH,600585.SH'
+        default: '600036.SH,600519.SH,601939.SH,603799.SH,601398.SH,601288.SH,601988.SH,601328.SH,601088.SH,601225.SH,600188.SH,601857.SH,600028.SH,600900.SH,600011.SH,601006.SH,601919.SH,600938.SH,600019.SH,600585.SH,600887.SH,000651.SZ,000333.SZ,000858.SZ,603288.SH,600690.SH'
   push:
     branches: [main]
     paths:
@@ -34,7 +34,7 @@ jobs:
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-          CODES: ${{ inputs.codes || '600036.SH,600519.SH,601939.SH,603799.SH,601398.SH,601288.SH,601988.SH,601328.SH,601088.SH,601225.SH,600188.SH,601857.SH,600028.SH,600900.SH,600011.SH,601006.SH,601919.SH,600938.SH,600019.SH,600585.SH' }}
+          CODES: ${{ inputs.codes || '600036.SH,600519.SH,601939.SH,603799.SH,601398.SH,601288.SH,601988.SH,601328.SH,601088.SH,601225.SH,600188.SH,601857.SH,600028.SH,600900.SH,600011.SH,601006.SH,601919.SH,600938.SH,600019.SH,600585.SH,600887.SH,000651.SZ,000333.SZ,000858.SZ,603288.SH,600690.SH' }}
         run: |
           python - <<'PY'
           import sys,os,re,json,datetime as dt,base64,hashlib,pathlib
@@ -48,7 +48,7 @@ jobs:
           password=os.environ["WORKBENCH_DATA_KEY"]
           assert token and len(password)>=32
           codes=list(dict.fromkeys(x.strip().upper() for x in os.environ["CODES"].split(",") if x.strip()))
-          assert 1<=len(codes)<=20 and all(re.fullmatch(r"\d{6}\.(SH|SZ|BJ)",c) for c in codes)
+          assert 1<=len(codes)<=26 and all(re.fullmatch(r"\d{6}\.(SH|SZ|BJ)",c) for c in codes)
           now=dt.datetime.now(ZoneInfo("Asia/Shanghai"))
           end=(now.date() if now.hour>=18 else now.date()-dt.timedelta(days=1)).strftime("%Y%m%d")
           start="20170101"

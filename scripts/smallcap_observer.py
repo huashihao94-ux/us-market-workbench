@@ -96,10 +96,10 @@ def run(dbfile):
     now = datetime.now(ZoneInfo("Asia/Shanghai")).date()
     today = now.strftime("%Y%m%d")
     start_of_month = today[:6] + "01"
-    cal = query(token,"trade_cal",exchange="SSE",start_date=days[-165],end_date=today,is_open="1")
+    cal = query(token,"trade_cal",exchange="SSE",start_date=days[-220],end_date=today,is_open="1")
     sessions = sorted(cal.cal_date.astype(str).unique())
     cutoff = {day[:6]:day for day in sessions if day<start_of_month}
-    signals = [day for day in list(cutoff.values())[-4:] if day in days]
+    signals = [day for day in list(cutoff.values())[-7:] if day in days]
     if not signals:
         raise RuntimeError("Authenticated cache contains no independently confirmed recent month-end")
     profiles = {}
@@ -213,7 +213,7 @@ def run(dbfile):
             if target is not None:
                 for stock in m["stocks"]:
                     stock["targetWeight"]=target/20
-    publish(months,key)
+    publish(months[-4:],key)
     print("OBSERVATION_MONTHS",[(m["signal"],len(m["stocks"]),m["observationTarget"]) for m in months],flush=True)
 
 

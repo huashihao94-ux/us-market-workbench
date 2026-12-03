@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T23:31:52+08:00",
+  "generatedAt": "2026-12-03T12:44:32+08:00",
   "source": "Tushare Pro",
   "historicalStart": "20170101",
   "requestedEnd": "20261202",
@@ -16,6 +16,6 @@
   "safeMetadataOnly": true,
   "batchOutcome": "success",
   "noPaidPricesPublished": true,
-  "archiveId": "15624244131",
-  "runId": "46905876737"
+  "archiveId": "15686174094",
+  "runId": "47037357495"
 }

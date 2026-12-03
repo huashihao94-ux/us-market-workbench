@@ -92,9 +92,17 @@ jobs:
           audit["generatedAt"]=now
           audit["state"]="verified_pdf_model" if audit["fullPDFVerified"] else "partial_pdf_model"
           pathlib.Path("tushare-pdf-market-status.json").write_text(json.dumps(audit,ensure_ascii=False,indent=2))
-          # Do not publish incomplete curves as verified. Safe audit is always written.
-          if audit["fullPDFVerified"]:
-              payload=dict(source="Tushare Pro / PDF five-market model",basis="post_adjusted",mode="display",synthetic=False,asOf=audit["asOf"],historyStart=dates[0][:4]+"-"+dates[0][4:6]+"-"+dates[0][6:],generatedAt=now,sentiment=S,bias=B,current_valuation={},valuation={},audit=audit,warnings=["指数成分使用PDF代理规则模拟；成分股价格为自建篮子，非官方指数点位。"])
+          # Publish independently validated latest-date series as a clearly labelled
+          # partial snapshot. A failed full-model check remains a failed job.
+          S={k:v for k,v in S.items() if v and v[-1]["date"]==audit["asOf"] and k not in audit["lowConstituentCoverage"]}
+          B={k:v for k,v in B.items() if v.get("rows") and v["rows"][-1]["date"]==audit["asOf"]}
+          warnings=["指数成分使用PDF代理规则模拟；成分股价格为自建篮子，非官方指数点位。"]
+          if audit["industryCoverage"]<1:
+              warnings.append("历史行业归属覆盖率 %.2f%%，缺失归属未倒填，行业序列为已覆盖样本结果。"%(100*audit["industryCoverage"]))
+          if not audit["fullPDFVerified"]:
+              warnings.append("部分发布：仅展示已计算且日期一致的序列，缺项不以旧数据或虚拟值替代。")
+          if S and B:
+              payload=dict(source="Tushare Pro / PDF five-market model",basis="post_adjusted",mode="display",synthetic=False,asOf=audit["asOf"],historyStart=dates[0][:4]+"-"+dates[0][4:6]+"-"+dates[0][6:],generatedAt=now,sentiment=S,bias=B,current_valuation={},valuation={},audit=audit,warnings=warnings)
               raw=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
               salt=os.urandom(16);iv=os.urandom(12)
               derived=hashlib.pbkdf2_hmac("sha256",key.encode(),salt,600000,32)

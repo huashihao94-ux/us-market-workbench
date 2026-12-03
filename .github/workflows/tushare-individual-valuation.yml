@@ -5,7 +5,7 @@ on:
       codes:
         description: 'Comma-separated TS codes (up to 20)'
         required: true
-        default: '600036.SH,600519.SH,601939.SH'
+        default: '600036.SH,600519.SH,601939.SH,603799.SH'
   push:
     branches: [main]
     paths:
@@ -34,7 +34,7 @@ jobs:
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-          CODES: ${{ inputs.codes || '600036.SH,600519.SH,601939.SH' }}
+          CODES: ${{ inputs.codes || '600036.SH,600519.SH,601939.SH,603799.SH' }}
         run: |
           python - <<'PY'
           import sys,os,re,json,datetime as dt,base64,hashlib,pathlib

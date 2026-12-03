@@ -119,30 +119,89 @@ def compute(db,meta,expected):
         for r in group:
             c=r.get("ts_code");start=r.get("in_date");end=r.get("out_date")
             if c and start and r.get("l1_name"):intervals[c].add((str(start),str(end or "99999999"),str(r["l1_name"])))
-    # For uncovered stocks, try the independent per-security endpoint filter
-    # once (both current and former). Never extend an interval backwards,
-    # guess ambiguous classifications or substitute today's industry.
-    industry_token=os.environ.get("TUSHARE_TOKEN","")
-    industry_checked=set();industry_lookup=collections.Counter()
+    # The 2026-12-03 per-stock retry returned no additional intervals for
+    # 1,144 uncovered securities. Use the compiler's own historical event file.
+    # Only supplement missing dates, never override unambiguous Tushare labels.
+    import io,re,bisect
+    import requests
+    industry_lookup=collections.Counter()
     taxonomy={r["l1_name"] for group in meta["industryIntervals"].values() for r in group if r.get("l1_name")}
+    official_events={}
+    source_url="https://www.swsresearch.com/swindex/pdf/SwClass2021/StockClassifyUse_stock.xls"
+    def code6(v):
+        t=str(v).strip()
+        if re.fullmatch(r"[0-9]{1,6}(?:\\.0)?",t):return t.split(".")[0].zfill(6)
+        return None
+    def date8(v):
+        if pd.isna(v):return None
+        t=str(v).strip().removesuffix(".0")
+        if re.fullmatch(r"[0-9]{8}",t):
+            dt=pd.to_datetime(t,format="%Y%m%d",errors="coerce")
+        else:
+            dt=pd.to_datetime(v,errors="coerce") if not isinstance(v,(float,int)) else pd.NaT
+        return None if pd.isna(dt) else dt.strftime("%Y%m%d")
+    try:
+        token=os.environ.get("TUSHARE_TOKEN","")
+        mappings={}
+        for version in ("SW2014","SW2021"):
+            l1=query(token,"index_classify",level="L1",src=version)
+            l3=query(token,"index_classify",level="L3",src=version)
+            prefix={code6(r.industry_code)[:2]:r.industry_name for r in l1.itertuples() if code6(r.industry_code)}
+            mappings[version]={code6(r.industry_code):prefix.get(code6(r.industry_code)[:2]) for r in l3.itertuples() if code6(r.industry_code)}
+        response=requests.get(source_url,headers={"User-Agent":"Mozilla/5.0"},timeout=(15,90))
+        response.raise_for_status()
+        workbook=pd.read_excel(io.BytesIO(response.content),dtype=object)
+        workbook.columns=[str(c).strip() for c in workbook.columns]
+        required={"股票代码","计入日期","行业代码"}
+        if not required.issubset(workbook.columns) or len(workbook)<5000:raise ValueError("Unexpected official industry file schema or incomplete file")
+        raw_events=collections.defaultdict(lambda:collections.defaultdict(set))
+        updates=[]
+        for row in workbook.to_dict("records"):
+            c=code6(row["股票代码"]);d=date8(row["计入日期"]);ic=code6(row["行业代码"])
+            if not c or not d:continue
+            raw_events[c][d].add(ic)
+            upd=date8(row.get("更新日期"))
+            if upd:updates.append(upd)
+            updates.append(d)
+        cutoff=min(expected[-1],max(updates))
+        for c,ev in raw_events.items():
+            starts=sorted(ev)
+            official_events[c]=(starts,ev)
+        industry_lookup["officialRows"]=len(workbook)
+        industry_lookup["officialStocks"]=len(official_events)
+        industry_lookup["officialSourceCutoff"]=cutoff
+        print("OFFICIAL_SW_SOURCE",len(workbook),len(official_events),cutoff,flush=True)
+    except Exception as exc:
+        official_events={}
+        industry_lookup["officialSourceFailure"]=type(exc).__name__
+        print("OFFICIAL_SW_SOURCE_FAILED",type(exc).__name__,flush=True)
     def industry(c,day):
         found={n for a,b,n in intervals[c] if a<=day<b}
-        if len(found)==0 and industry_token and c not in industry_checked:
-            industry_checked.add(c)
-            for flag in ("Y","N"):
-                try:
-                    frame=query(industry_token,"index_member_all",ts_code=c,is_new=flag)
-                    if len(frame)>=2000:raise ValueError("potential truncation")
-                    for r in json.loads(frame.to_json(orient="records")):
-                        if r.get("ts_code")!=c or not r.get("in_date") or r.get("l1_name") not in taxonomy:continue
-                        a=str(r["in_date"]);b=str(r.get("out_date") or "99999999")
-                        if len(a)!=8 or not a.isdigit() or len(b)!=8 or not b.isdigit() or a>=b:continue
-                        oldlen=len(intervals[c]);intervals[c].add((a,b,r["l1_name"]))
-                        if len(intervals[c])>oldlen:industry_lookup["addedIntervals"]+=1
-                except Exception:
-                    industry_lookup["lookupFailures"]+=1
-            found={n for a,b,n in intervals[c] if a<=day<b}
-        return next(iter(found)) if len(found)==1 else None
+        if len(found)==1:return next(iter(found))
+        if found or not official_events:return None
+        item=official_events.get(c.split(".")[0])
+        if not item or day>cutoff:return None
+        starts,ev=item;i=bisect.bisect_right(starts,day)-1
+        if i<0:return None
+        codes=ev[starts[i]]
+        if len(codes)!=1:return None
+        ic=next(iter(codes))
+        if ic is None:return None
+        old=mappings["SW2014"].get(ic);new=mappings["SW2021"].get(ic)
+        # Before the 2021 taxonomy release, only bridge exact codes with the
+        # same first-level label in both versions. Do not guess split sectors.
+        # After release, require a valid 2021 code and a dated 2021-era event.
+        if day<"20210730":
+            label=new if new and old==new else None
+        else:
+            label=new if starts[i]>="20210730" or (new and old==new) else None
+        if label not in taxonomy:return None
+        # Reject cases where any overlapping verified Tushare segment conflicts
+        # with the proposed event interval.
+        end=starts[i+1] if i+1<len(starts) else "99999999"
+        if any(a<end and b>starts[i] and n!=label for a,b,n in intervals[c]):return None
+        industry_lookup["officialFilledObservations"]+=1
+        return label
     raw=collections.defaultdict(list);prices=collections.defaultdict(list);ref=collections.defaultdict(lambda:1000.)
     wins={};counts=collections.Counter();prev={};previous_members={};units={};broken={};coverage=[]
     resolver=VerifiedBasketPrices(os.environ.get("TUSHARE_TOKEN",""))
@@ -231,14 +290,14 @@ def compute(db,meta,expected):
     industries=[x["rows"][-1]["bias"] for k,x in B.items() if k.startswith("industry:")]
     audit=dict(sessions=len(days),asOf=latest,simulatedMemberships=True,memberSnapshots={k:len(v) for k,v in snapshots.items()},missingMarkets=missing,lowConstituentCoverage=low,brokenBaskets=broken,industryCoverage=total_known/total_eligible if total_eligible else 0,industryLatestCoverage=coverage[-1][1]/coverage[-1][2] if coverage else 0,industrySeries=len(industries),industryMedian=float(np.median(industries)) if industries else None,industryBelowEMA20=sum(v<0 for v in industries),fullPDFVerified=False)
     audit["basketPriceRepair"]=dict(resolver.counts)
-    audit["industrySupplementLookup"]=dict(industry_lookup,queriedStocks=len(industry_checked))
+    audit["industrySupplementLookup"]=dict(industry_lookup)
     audit["industryMissingObservations"]=sum(industry_gaps.values())
     audit["industryMissingStockCount"]=len(industry_gaps)
     audit["industryAmbiguousObservations"]=sum(industry_ambiguous.values())
     audit["industryGapLargestCounts"]=[n for c,n in industry_gaps.most_common(10)]
     # The missing codes are kept in runner memory, not published as vendor data.
     print("INDUSTRY_GAP_COUNTS",len(industry_gaps),sum(industry_gaps.values()),flush=True)
-    audit["fullPDFVerified"]=not missing and not low and not broken and audit["industryCoverage"]==1 and bool(industries)
+    audit["fullPDFVerified"]=not missing and not low and not broken and audit["industryCoverage"]==1 and len(industries)==31
     return S,B,audit
 def self_check():
     self_test()

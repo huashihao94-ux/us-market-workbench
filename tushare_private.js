@@ -20,7 +20,10 @@
   const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
   const aes=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:bytes(envelope.salt),iterations:600000},k,{name:"AES-GCM",length:256},false,["decrypt"]);
   const raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes(envelope.iv)},aes,bytes(envelope.ciphertext));
-  const d=JSON.parse(new TextDecoder().decode(raw));
+  const payload=envelope.compression==="gzip"
+   ?await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
+   :raw;
+  const d=JSON.parse(new TextDecoder().decode(payload));
   if(d.synthetic!==false||!/^\d{4}-\d{2}-\d{2}$/.test(d.asOf)||!d.current_valuation||!String(d.source).includes("Tushare"))throw Error("不是有效的Tushare个人快照");
   return d
  }

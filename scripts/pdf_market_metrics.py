@@ -119,8 +119,29 @@ def compute(db,meta,expected):
         for r in group:
             c=r.get("ts_code");start=r.get("in_date");end=r.get("out_date")
             if c and start and r.get("l1_name"):intervals[c].add((str(start),str(end or "99999999"),str(r["l1_name"])))
+    # For uncovered stocks, try the independent per-security endpoint filter
+    # once (both current and former). Never extend an interval backwards,
+    # guess ambiguous classifications or substitute today's industry.
+    industry_token=os.environ.get("TUSHARE_TOKEN","")
+    industry_checked=set();industry_lookup=collections.Counter()
+    taxonomy={r["l1_name"] for group in meta["industryIntervals"].values() for r in group if r.get("l1_name")}
     def industry(c,day):
         found={n for a,b,n in intervals[c] if a<=day<b}
+        if len(found)==0 and industry_token and c not in industry_checked:
+            industry_checked.add(c)
+            for flag in ("Y","N"):
+                try:
+                    frame=query(industry_token,"index_member_all",ts_code=c,is_new=flag)
+                    if len(frame)>=2000:raise ValueError("potential truncation")
+                    for r in json.loads(frame.to_json(orient="records")):
+                        if r.get("ts_code")!=c or not r.get("in_date") or r.get("l1_name") not in taxonomy:continue
+                        a=str(r["in_date"]);b=str(r.get("out_date") or "99999999")
+                        if len(a)!=8 or not a.isdigit() or len(b)!=8 or not b.isdigit() or a>=b:continue
+                        oldlen=len(intervals[c]);intervals[c].add((a,b,r["l1_name"]))
+                        if len(intervals[c])>oldlen:industry_lookup["addedIntervals"]+=1
+                except Exception:
+                    industry_lookup["lookupFailures"]+=1
+            found={n for a,b,n in intervals[c] if a<=day<b}
         return next(iter(found)) if len(found)==1 else None
     raw=collections.defaultdict(list);prices=collections.defaultdict(list);ref=collections.defaultdict(lambda:1000.)
     wins={};counts=collections.Counter();prev={};previous_members={};units={};broken={};coverage=[]
@@ -210,6 +231,7 @@ def compute(db,meta,expected):
     industries=[x["rows"][-1]["bias"] for k,x in B.items() if k.startswith("industry:")]
     audit=dict(sessions=len(days),asOf=latest,simulatedMemberships=True,memberSnapshots={k:len(v) for k,v in snapshots.items()},missingMarkets=missing,lowConstituentCoverage=low,brokenBaskets=broken,industryCoverage=total_known/total_eligible if total_eligible else 0,industryLatestCoverage=coverage[-1][1]/coverage[-1][2] if coverage else 0,industrySeries=len(industries),industryMedian=float(np.median(industries)) if industries else None,industryBelowEMA20=sum(v<0 for v in industries),fullPDFVerified=False)
     audit["basketPriceRepair"]=dict(resolver.counts)
+    audit["industrySupplementLookup"]=dict(industry_lookup,queriedStocks=len(industry_checked))
     audit["industryMissingObservations"]=sum(industry_gaps.values())
     audit["industryMissingStockCount"]=len(industry_gaps)
     audit["industryAmbiguousObservations"]=sum(industry_ambiguous.values())

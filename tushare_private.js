@@ -29,18 +29,41 @@
   if(!pw)throw Error("首次使用需输入独立数据查看密码");
   const id=++requestId;
   if(marketFirst&&!file){
-   let envelope;
-   try{envelope=await marketSnapshot();}
-   catch{throw Error("市场快照下载失败或超时，请点刷新数据重试");}
-   let market;
-   try{market=await decrypt(envelope,pw);}
-   catch{throw Error("市场快照解密失败，请核对独立查看密码");}
-   if(!["verified_pdf_model","partial_pdf_model"].includes(market.audit?.state)||!Object.keys(market.sentiment||{}).length||!Object.keys(market.bias||{}).length)throw Error("市场快照尚未就绪");
+   const individualName="private-individual-valuation.enc.json";
+   let market,individual;
+   function show(){
+    if(id!==requestId)return;
+    try{sessionStorage.setItem(KEY,pw)}catch{}
+    if(market){
+     const valuation=individual||current;
+     accept({...market,valuation:valuation?.valuation||{},current_valuation:valuation?.current_valuation||{}});
+    }else if(current&&Object.keys(current.sentiment||{}).length){
+     accept({...current,valuation:individual.valuation,current_valuation:individual.current_valuation});
+    }else{
+     accept(individual);
+    }
+   }
+   const individualLoad=(async()=>{
+    let envelope;
+    try{envelope=await snapshot(new URL(individualName,location.href));}
+    catch{envelope=await snapshot(INDIVIDUAL_URL);}
+    const result=await decrypt(envelope,pw);
+    if(result.audit?.individualHistoryVerified!==true)throw Error("个股快照未通过校验");
+    individual=result;
+    show();
+   })();
+   const marketLoad=(async()=>{
+    const result=await decrypt(await marketSnapshot(),pw);
+    if(!["verified_pdf_model","partial_pdf_model"].includes(result.audit?.state)||!Object.keys(result.sentiment||{}).length||!Object.keys(result.bias||{}).length)throw Error("市场快照尚未就绪");
+    market=result;
+    show();
+   })();
+   await Promise.allSettled([individualLoad,marketLoad]);
    if(id!==requestId)return current;
-   try{sessionStorage.setItem(KEY,pw)}catch{}
-   accept(market);
-   loadValuation(pw,market,id);
-   return market;
+   if(!market&&!individual)throw Error("两个快照都未能读取或解密，请检查网络和独立查看密码");
+   if(!market)throw Error("个股估值已加载，市场快照暂不可用");
+   if(!individual)throw Error("市场数据已加载，个股估值快照暂不可用");
+   return current;
   }
   let e;
   if(file){e=JSON.parse(await file.text())}

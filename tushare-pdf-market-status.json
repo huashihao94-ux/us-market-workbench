@@ -7,20 +7,16 @@
     "star50": 24
   },
   "missingMarkets": [
-    "chinext100",
     "star50"
   ],
   "lowConstituentCoverage": [],
   "brokenBaskets": {
     "star50": {
-      "date": "2021-01-06",
-      "reason": "missing held constituent price",
-      "count": 1
-    },
-    "chinext100": {
-      "date": "2021-07-19",
-      "reason": "missing held constituent price",
-      "count": 2
+      "date": "2023-06-12",
+      "reason": "missing prior close or cap at rebalance",
+      "codes": [
+        "688536.SH"
+      ]
     }
   },
   "industryCoverage": 0.9927559626847452,
@@ -29,6 +25,9 @@
   "industryMedian": 0.042131528852240946,
   "industryBelowEMA20": 15,
   "fullPDFVerified": false,
-  "generatedAt": "2026-12-02T23:41:26.611108+08:00",
+  "basketPriceRepair": {
+    "verifiedSuspensionMarks": 83
+  },
+  "generatedAt": "2026-12-03T09:25:17.428036+08:00",
   "state": "partial_pdf_model"
 }

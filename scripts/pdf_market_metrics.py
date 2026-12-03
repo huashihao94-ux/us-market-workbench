@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pdf_members import simulate_memberships,self_test
-from tushare_data_center import board,datefmt
+from tushare_data_center import board,datefmt,query
 
 NAMES={"all_a":"全A（沪深）","chinext":"创业板整体","star":"科创板整体","chinext100":"创业板指成分（模拟、自建）","star50":"科创50成分（模拟、自建）"}
 SIZES={"chinext100":100,"star50":50}
@@ -54,6 +54,46 @@ def simulate(db,days,meta):
     p["date"]=pd.to_datetime(p.date,format="%Y%m%d");p["listed"]=pd.to_datetime(p.listed,format="%Y%m%d",errors="coerce")
     p["cap"]=pd.to_numeric(p.cap,errors="coerce");p["amount"]=pd.to_numeric(p.amount,errors="coerce")*1000
     return {k:simulate_memberships(p,k,pd.to_datetime(days,format="%Y%m%d")) for k in SIZES}
+class VerifiedBasketPrices:
+    """Repair only needed constituent marks, not market-wide return observations.
+    Missing quotes require actual historical bars or documented full-day suspension.
+    Never carry a mark over a changed/unknown adjustment factor.
+    """
+    def __init__(self,token):
+        self.token=token
+        self.cache={}
+        self.counts=collections.Counter()
+    def get(self,code,day,last):
+        key=(code,day)
+        if key in self.cache:return self.cache[key]
+        result=None
+        try:
+            if not self.token:raise ValueError("No authorized token")
+            bars=query(self.token,"daily",ts_code=code,trade_date=day,fields="ts_code,trade_date,close")
+            fac=query(self.token,"adj_factor",ts_code=code,trade_date=day,fields="ts_code,trade_date,adj_factor")
+            factors=fac[(fac.ts_code==code)&(fac.trade_date.astype(str)==day)]
+            if len(factors)!=1 or not valid(float(factors.iloc[0].adj_factor)):raise ValueError("Missing exact adjustment factor")
+            factor=float(factors.iloc[0].adj_factor)
+            if len(bars)==1 and str(bars.iloc[0].ts_code)==code and str(bars.iloc[0].trade_date)==day and valid(float(bars.iloc[0].close)):
+                result=dict(adj_close=float(bars.iloc[0].close)*factor,adj_factor=factor,close=float(bars.iloc[0].close))
+                self.counts["recoveredActualBars"]+=1
+            elif bars.empty and last and valid(last.get("adj_close")) and valid(last.get("adj_factor")) and math.isclose(last["adj_factor"],factor,rel_tol=1e-10):
+                sus=query(self.token,"suspend_d",ts_code=code,trade_date=day,fields="ts_code,trade_date,suspend_type,suspend_timing")
+                sus=sus[(sus.ts_code==code)&(sus.trade_date.astype(str)==day)]
+                full=sus[sus.suspend_type.eq("S") & (sus.suspend_timing.isna()|sus.suspend_timing.astype(str).str.strip().eq(""))]
+                if len(full) and not sus.suspend_type.eq("R").any():
+                    result=dict(adj_close=last["adj_close"],adj_factor=factor,close=last.get("close"))
+                    self.counts["verifiedSuspensionMarks"]+=1
+            if result:
+                basic=query(self.token,"daily_basic",ts_code=code,trade_date=day,fields="ts_code,trade_date,total_mv")
+                if len(basic)==1 and str(basic.iloc[0].ts_code)==code and str(basic.iloc[0].trade_date)==day and valid(float(basic.iloc[0].total_mv)):
+                    result["mcap"]=float(basic.iloc[0].total_mv)*10000
+        except Exception as exc:
+            self.counts["lookupFailures"]+=1
+            print("BASKET_PRICE_LOOKUP_FAILED",code,day,type(exc).__name__,str(exc).replace(self.token or "<missing>","[REDACTED]")[:180],flush=True)
+        self.cache[key]=result
+        return result
+
 def compute(db,meta,expected):
     days=[x[0] for x in db.execute("SELECT d FROM daily ORDER BY d")]
     if days!=expected:raise ValueError("SQLite sessions do not match independently retrieved calendar")
@@ -69,23 +109,38 @@ def compute(db,meta,expected):
         return next(iter(found)) if len(found)==1 else None
     raw=collections.defaultdict(list);prices=collections.defaultdict(list);ref=collections.defaultdict(lambda:1000.)
     wins={};counts=collections.Counter();prev={};previous_members={};units={};broken={};coverage=[]
+    resolver=VerifiedBasketPrices(os.environ.get("TUSHARE_TOKEN",""))
+    marks={};prev_day=None
     for day,cur in rows(db):
         # Membership rebalance uses previous actual market-session close and cap.
         for k,ev in events.items():
             if day not in ev:continue
             codes=ev[day];previous_members[k]=set(codes)
             if k in broken:continue
-            if any(c not in prev or not valid(prev[c].get("mcap")) or not valid(prev[c].get("adj_close")) for c in codes):
-                broken[k]={"date":datefmt(day),"reason":"missing prior close or cap at rebalance"};continue
-            total=sum(prev[c]["mcap"] for c in codes)
-            units[k]={c:ref[k]*prev[c]["mcap"]/total/prev[c]["adj_close"] for c in codes}
+            opening={}
+            for c in codes:
+                r=prev.get(c)
+                if not r or not valid(r.get("mcap")) or not valid(r.get("adj_close")):
+                    r=resolver.get(c,prev_day,marks.get(c)) if prev_day else None
+                if r and valid(r.get("mcap")) and valid(r.get("adj_close")):opening[c]=r
+            if len(opening)!=len(codes):
+                broken[k]={"date":datefmt(day),"reason":"missing prior close or cap at rebalance","codes":sorted(set(codes)-set(opening))};continue
+            total=sum(r["mcap"] for r in opening.values())
+            units[k]={c:ref[k]*r["mcap"]/total/r["adj_close"] for c,r in opening.items()}
         # Fixed units between rebalance nodes. No reweighting for missing quotes.
         for k,u in units.items():
             if k in broken:continue
-            missing=[c for c in u if c not in cur or not valid(cur[c].get("adj_close"))]
+            held={}
+            for c in u:
+                r=cur.get(c)
+                if not r or not valid(r.get("adj_close")):
+                    r=resolver.get(c,day,marks.get(c))
+                if r and valid(r.get("adj_close")):held[c]=r
+            missing=sorted(set(u)-set(held))
             if missing:
-                broken[k]={"date":datefmt(day),"reason":"missing held constituent price","count":len(missing)};continue
-            ref[k]=sum(q*cur[c]["adj_close"] for c,q in u.items())
+                broken[k]={"date":datefmt(day),"reason":"unresolved held constituent price after direct daily/suspension lookup","count":len(missing),"codes":missing};continue
+            ref[k]=sum(q*held[c]["adj_close"] for c,q in u.items())
+            marks.update(held)
             prices[k].append((day,ref[k],len(u)))
         ag=collections.defaultdict(lambda:[0,0,0,0,0.])
         weighted=collections.defaultdict(lambda:[0.,0.,0])
@@ -122,7 +177,8 @@ def compute(db,meta,expected):
         for k in list(prices):
             if k not in SIZES and k not in weighted and k not in broken and prices[k]:broken[k]={"date":datefmt(day),"reason":"no eligible basket observations"}
         if eligible:coverage.append((day,known,eligible))
-        prev=cur
+        marks.update({c:r for c,r in cur.items() if valid(r.get("adj_close"))})
+        prev=cur;prev_day=day
     latest=datefmt(days[-1]); S={k:sentiment(raw[k]) for k in NAMES if raw[k]}
     B={}
     for k,seq in prices.items():
@@ -134,6 +190,7 @@ def compute(db,meta,expected):
     total_known=sum(x[1] for x in coverage);total_eligible=sum(x[2] for x in coverage)
     industries=[x["rows"][-1]["bias"] for k,x in B.items() if k.startswith("industry:")]
     audit=dict(sessions=len(days),asOf=latest,simulatedMemberships=True,memberSnapshots={k:len(v) for k,v in snapshots.items()},missingMarkets=missing,lowConstituentCoverage=low,brokenBaskets=broken,industryCoverage=total_known/total_eligible if total_eligible else 0,industryLatestCoverage=coverage[-1][1]/coverage[-1][2] if coverage else 0,industrySeries=len(industries),industryMedian=float(np.median(industries)) if industries else None,industryBelowEMA20=sum(v<0 for v in industries),fullPDFVerified=False)
+    audit["basketPriceRepair"]=dict(resolver.counts)
     audit["fullPDFVerified"]=not missing and not low and not broken and audit["industryCoverage"]==1 and bool(industries)
     return S,B,audit
 def self_check():

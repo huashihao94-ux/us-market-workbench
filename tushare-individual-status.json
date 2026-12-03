@@ -1,6 +1,6 @@
 {
   "state": "verified_individual_only",
-  "generatedAt": "2026-12-02T22:54:11+08:00",
+  "generatedAt": "2026-12-03T14:36:10+08:00",
   "asOf": "2026-12-02",
   "stocks": {
     "600036.SH": {
@@ -9,6 +9,8 @@
       "last": "2026-12-02",
       "matchesDailyBars": true,
       "validPE": 2407,
+      "validPS": 2407,
+      "validPCF": 2407,
       "validPB": 2407,
       "validYield": 2407,
       "dividendAudit": {
@@ -27,6 +29,8 @@
       "last": "2026-12-02",
       "matchesDailyBars": true,
       "validPE": 2407,
+      "validPS": 2407,
+      "validPCF": 2407,
       "validPB": 2407,
       "validYield": 2407,
       "dividendAudit": {
@@ -35,6 +39,26 @@
         "implementedEvents": 15,
         "overlapDays": 2390,
         "overlapWithin005pp": 2389,
+        "method": "implemented gross cash per share over trailing 12 months / unadjusted close; bonus shares normalized; Tushare vendor retained separately",
+        "source": "Tushare dividend"
+      }
+    },
+    "601939.SH": {
+      "sessions": 2407,
+      "first": "2017-01-03",
+      "last": "2026-12-02",
+      "matchesDailyBars": true,
+      "validPE": 2407,
+      "validPS": 2407,
+      "validPCF": 2407,
+      "validPB": 2407,
+      "validYield": 2407,
+      "dividendAudit": {
+        "originalMissing": 26,
+        "reconstructedMissing": 26,
+        "implementedEvents": 13,
+        "overlapDays": 2381,
+        "overlapWithin005pp": 2071,
         "method": "implemented gross cash per share over trailing 12 months / unadjusted close; bonus shares normalized; Tushare vendor retained separately",
         "source": "Tushare dividend"
       }

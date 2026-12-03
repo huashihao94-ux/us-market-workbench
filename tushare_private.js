@@ -1,7 +1,7 @@
 /* Shared private snapshot loader. No token, no plaintext persistence. */
 (function(){
  "use strict";
- const KEY="workbench-view-session-v1", URL="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-workbench.enc.json", INDIVIDUAL_URL="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-individual-valuation.enc.json";
+ const KEY="workbench-view-session-v1", BASE_SNAPSHOT_URL="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-workbench.enc.json", INDIVIDUAL_URL="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/private-individual-valuation.enc.json";
  let current=null,loadedEnvelope=null,requestId=0;
  const MARKET="private-pdf-market.enc.json";
  async function snapshot(url){
@@ -11,7 +11,7 @@
  }
  async function marketSnapshot(){
   try{return await snapshot(new URL(MARKET,location.href));}
-  catch{return snapshot(new URL(MARKET,URL));}
+  catch{return snapshot(new URL(MARKET,BASE_SNAPSHOT_URL));}
  }
  const bytes=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
  function password(){try{return sessionStorage.getItem(KEY)||""}catch{return ""}}
@@ -68,7 +68,7 @@
   let e;
   if(file){e=JSON.parse(await file.text())}
   else{
-   let res=await fetch(URL+"?v="+Date.now(),{cache:"no-store"});
+   let res=await fetch(BASE_SNAPSHOT_URL+"?v="+Date.now(),{cache:"no-store"});
    if(res.status===404){res=await fetch(INDIVIDUAL_URL+"?v="+Date.now(),{cache:"no-store"});}
    if(!res.ok)throw Error("云端全市场和独立个股快照尚未发布（HTTP "+res.status+"）");
    e=await res.json()

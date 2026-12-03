@@ -74,7 +74,7 @@ jobs:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
           python -u - <<'PY'
-          import sys,os,sqlite3,json,datetime as dt,pathlib,base64,hashlib
+          import sys,os,sqlite3,json,datetime as dt,pathlib,base64,hashlib,gzip
           from zoneinfo import ZoneInfo
           from cryptography.hazmat.primitives.ciphers.aead import AESGCM
           sys.path.insert(0,"scripts")
@@ -124,10 +124,12 @@ jobs:
               raw=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
               salt=os.urandom(16);iv=os.urandom(12)
               derived=hashlib.pbkdf2_hmac("sha256",key.encode(),salt,600000,32)
-              cipher=AESGCM(derived).encrypt(iv,raw,None)
-              assert AESGCM(derived).decrypt(iv,cipher,None)==raw
+              compressed=gzip.compress(raw,mtime=0)
+              cipher=AESGCM(derived).encrypt(iv,compressed,None)
+              assert gzip.decompress(AESGCM(derived).decrypt(iv,cipher,None))==raw
+              print("MARKET_SNAPSHOT_BYTES",len(raw),len(compressed),flush=True)
               b=lambda x:base64.b64encode(x).decode()
-              pathlib.Path("private-pdf-market.enc.json").write_text(json.dumps(dict(version=1,iterations=600000,salt=b(salt),iv=b(iv),ciphertext=b(cipher))))
+              pathlib.Path("private-pdf-market.enc.json").write_text(json.dumps(dict(version=1,compression="gzip",iterations=600000,salt=b(salt),iv=b(iv),ciphertext=b(cipher))))
           print("PDF_MARKET_AUDIT",json.dumps(audit,ensure_ascii=False),flush=True)
           PY
       - name: Publish audit and eligible encrypted modules

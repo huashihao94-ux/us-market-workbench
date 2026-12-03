@@ -1,13 +1,6 @@
 name: A-share monthly small-cap observation
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '20 11 5 * *'
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/smallcap_observer.py'
-      - '.github/workflows/smallcap-observer.yml'
 permissions:
   actions: read
   contents: write

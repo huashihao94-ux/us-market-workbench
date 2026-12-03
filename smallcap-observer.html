@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A股月度小市值观察池</title>
+<style>
+:root{color-scheme:dark;--bg:#101824;--panel:#182434;--border:#35465d;--ink:#edf4fb;--muted:#a9bdd1;--accent:#84e2ca}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:28px 18px 64px}a{color:var(--accent)}h1{font-size:clamp(25px,5vw,37px);margin:16px 0 4px}h2{font-size:19px;margin:0 0 12px}p{margin:8px 0;color:var(--muted)}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;margin-top:14px}
+.controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px solid var(--border);border-radius:8px;padding:8px 12px}button{background:var(--accent);color:#09251c;cursor:pointer;font-weight:650}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin-top:12px}.tile{background:#111c2c;border:1px solid var(--border);padding:10px;border-radius:8px}.tile span{display:block;color:var(--muted);font-size:13px}.tile b{font-size:22px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:650px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--border)}th{color:var(--muted);font-size:13px}li{margin:6px 0}small{color:var(--muted)}
+</style>
+</head>
+<body><main>
+<a href="a-share-sentiment.html">返回 A 股数据中心</a>
+<h1>A 股月度小市值观察池</h1>
+<p>基于真实历史行情的观察版。正式 PDF V2 名单和仓位需完成数据口径复核。</p>
+<section class="panel">
+ <div class="controls"><label for="password">私人快照</label><input id="password" type="password" autocomplete="off" placeholder="沿用工作台查看密码"><button id="unlock" type="button">解锁并刷新</button></div>
+ <p id="state" role="status">等待解锁。</p>
+</section>
+<section class="panel" id="monthPanel" hidden>
+ <div class="controls"><label for="month">月末信号</label><select id="month"></select><small id="execution"></small></div>
+ <div class="tiles" id="metrics"></div>
+</section>
+<section class="panel" id="listPanel" hidden>
+ <h2>20 只观察名单</h2>
+ <p>按红利、复合价值、低波动和行业内规模排名。点开个股理由可查看四项分位。</p>
+ <div class="scroll"><table>
+ <thead><tr><th>排名</th><th>股票</th><th>行业</th><th>综合分</th><th>入选理由</th><th>观察权重</th></tr></thead><tbody id="stocks"></tbody>
+ </table></div>
+</section>
+<section class="panel">
+ <h2>数据覆盖与缺口</h2>
+ <p id="coverage">尚未读取运行审计。</p>
+ <ul id="gaps"></ul>
+</section>
+</main>
+<script>
+"use strict";
+const byId=id=>document.getElementById(id);
+const sessionKey="workbench-view-session-v1";
+let months=[];
+const fetchJson=async path=>{
+ const response=await fetch(path,{cache:"no-cache",signal:AbortSignal.timeout(15000)});
+ if(!response.ok)throw Error("快照暂不可用（"+response.status+"）");
+ return response.json();
+};
+const percent=value=>Number.isFinite(value)?new Intl.NumberFormat("zh-CN",{style:"percent",maximumFractionDigits:1}).format(value):"未核定";
+const node=(tag,label)=>{const e=document.createElement(tag);if(label!==undefined)e.textContent=label;return e;};
+const bytes=value=>Uint8Array.from(atob(value),ch=>ch.charCodeAt(0));
+async function decrypt(e,password){
+ if(e.version!==1||e.iterations!==600000)throw Error("快照格式不支持");
+ const material=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveKey"]);
+ const key=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:bytes(e.salt),iterations:600000},material,{name:"AES-GCM",length:256},false,["decrypt"]);
+ let raw;
+ try{raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes(e.iv)},key,bytes(e.ciphertext));}
+ catch{throw Error("解密失败，请核对工作台查看密码。");}
+ const data=JSON.parse(new TextDecoder().decode(raw));
+ if(data.mode!=="observation"||!Array.isArray(data.months)||!data.months.length)throw Error("快照缺少观察记录。");
+ return data;
+}
+function renderAudit(m){
+ if(!m)return;
+ const a=m.audit;
+ const names={pe:"市盈率",pb:"市净率",ps:"市销率",dividend:"股息率",volatility:"低波动",industry:"行业"};
+ const counts=Object.entries(a.missingInputs).map(([key,count])=>(names[key]||key)+" "+count+" 只");
+ byId("coverage").textContent="历史上市 "+a.listed+" 只 · 小盘池 "+a.pool+" 只 · 观察候选 "+a.candidates+" 只。总市值缺失 "+a.marketCapMissing+" 只。小盘池字段缺失："+counts.join("、")+"。";
+ byId("gaps").replaceChildren(...m.gaps.map(gap=>node("li",gap)));
+}
+function render(){
+ const m=months.find(item=>item.signal===byId("month").value);
+ if(!m)return;
+ byId("execution").textContent="下一交易日 "+(m.execution||"待交易日历确认");
+ byId("metrics").replaceChildren(...[
+  ["观察版估算仓位",percent(m.observationTarget)],
+  ["正式 V2 目标仓位",percent(m.officialTarget)],
+  ["观察满仓账户年化波动",percent(m.annualizedVolatility)],
+  ["账户已积累交易日",String(m.accountDays)]
+ ].map(([label,value])=>{const tile=node("div");tile.className="tile";tile.append(node("span",label),node("b",value));return tile;}));
+ byId("stocks").replaceChildren(...m.stocks.map(stock=>{
+  const row=node("tr"), details=node("details");
+  details.append(node("summary",stock.reasons.join(" · ")),node("small",Object.entries(stock.factors).map(([key,value])=>key+" "+percent(value)).join(" · ")));
+  const reason=node("td");reason.append(details);
+  row.append(...[stock.rank,stock.name+" "+stock.code,stock.industry||"缺失",percent(stock.score)].map(value=>node("td",value)),reason,node("td",percent(stock.targetWeight)));
+  return row;
+ }));
+ renderAudit(m);
+}
+async function unlock(){
+ let stored="";
+ try{stored=sessionStorage.getItem(sessionKey)||""}catch{}
+ const password=byId("password").value||stored;
+ if(!password){byId("state").textContent="请输入现有工作台查看密码。";return;}
+ byId("unlock").disabled=true;
+ byId("state").textContent="正在读取加密观察名单…";
+ try{
+  const d=await decrypt(await fetchJson("private-smallcap-observer.enc.json"),password);
+  months=[...d.months].reverse();
+  byId("month").replaceChildren(...months.map(m=>{const option=node("option",m.signal);option.value=m.signal;return option;}));
+  byId("monthPanel").hidden=byId("listPanel").hidden=false;
+  try{sessionStorage.setItem(sessionKey,password)}catch{}
+  byId("password").value="";
+  byId("state").textContent="已解锁。最新信号日 "+months[0].signal+"。";
+  render();
+ }catch(error){byId("state").textContent=error.message;}
+ finally{byId("unlock").disabled=false;}
+}
+byId("unlock").onclick=unlock;
+byId("month").onchange=render;
+byId("password").onkeydown=e=>{if(e.key==="Enter")unlock();};
+fetchJson("smallcap-observer-status.json").then(status=>{
+ if(!months.length)renderAudit(status.months.at(-1));
+}).catch(()=>{if(!months.length)byId("coverage").textContent="运行审计尚未发布或暂时无法读取。";});
+try{if(sessionStorage.getItem(sessionKey))unlock()}catch{}
+</script>
+</body></html>

@@ -5,7 +5,7 @@ on:
       codes:
         description: 'Comma-separated TS codes (up to 20)'
         required: true
-        default: '600036.SH,600519.SH'
+        default: '600036.SH,600519.SH,601939.SH'
   push:
     branches: [main]
     paths:
@@ -34,7 +34,7 @@ jobs:
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-          CODES: ${{ inputs.codes || '600036.SH,600519.SH' }}
+          CODES: ${{ inputs.codes || '600036.SH,600519.SH,601939.SH' }}
         run: |
           python - <<'PY'
           import sys,os,re,json,datetime as dt,base64,hashlib,pathlib
@@ -62,7 +62,7 @@ jobs:
               basic=query(token,"stock_basic",ts_code=code,fields="ts_code,name,industry,list_date")
               assert len(basic)==1, "Stock metadata missing "+code
               info=basic.iloc[0]
-              a=query(token,"daily_basic",ts_code=code,start_date=start,end_date=latest,fields="ts_code,trade_date,close,pe_ttm,pb,dv_ttm,total_mv")
+              a=query(token,"daily_basic",ts_code=code,start_date=start,end_date=latest,fields="ts_code,trade_date,close,pe_ttm,ps_ttm,pb,dv_ttm,total_mv")
               bars=query(token,"daily",ts_code=code,start_date=start,end_date=latest,fields="ts_code,trade_date,close")
               assert 0<len(a)<6000 and 0<len(bars)<6000 and not a.trade_date.duplicated().any() and not bars.trade_date.duplicated().any()
               assert set(a.ts_code)=={code} and set(bars.ts_code)=={code}
@@ -111,10 +111,39 @@ jobs:
               overlap=~missing
               delta=(a.loc[overlap,"vendor_dv_ttm"]-a.loc[overlap,"computed_dv_ttm"]).abs()
               div_audit=dict(originalMissing=int(missing.sum()),reconstructedMissing=int(a.loc[missing,"dv_ttm"].notna().sum()),implementedEvents=len(events),overlapDays=int(overlap.sum()),overlapWithin005pp=int((delta<=.05).sum()),method="implemented gross cash per share over trailing 12 months / unadjusted close; bonus shares normalized; Tushare vendor retained separately",source="Tushare dividend")
+              a["pcf"]=None
+              try:
+                  reports=query(token,"cashflow",ts_code=code,report_type="1",fields="ts_code,f_ann_date,end_date,n_cashflow_act")
+                  filings={}
+                  for row in reports.itertuples():
+                      announced,period=str(row.f_ann_date),str(row.end_date)
+                      if row.ts_code==code and re.fullmatch(r"[0-9]{8}",announced) and re.fullmatch(r"[0-9]{4}(0331|0630|0930|1231)",period) and period<=announced and pd.notna(row.n_cashflow_act) and np.isfinite(row.n_cashflow_act):
+                          filings.setdefault((announced,period),set()).add(float(row.n_cashflow_act))
+                  events=iter(sorted(filings.items()))
+                  event=next(events,None)
+                  disclosed={}
+                  for idx,row in a.iterrows():
+                      while event and event[0][0]<str(row.trade_date):
+                          (_,period),values=event
+                          disclosed[period]=next(iter(values)) if len(values)==1 else None
+                          event=next(events,None)
+                      if not disclosed:
+                          continue
+                      period=max(disclosed)
+                      amount=disclosed[period]
+                      if not period.endswith("1231"):
+                          year=int(period[:4])-1
+                          annual=disclosed.get(f"{year}1231")
+                          prior=disclosed.get(f"{year}"+period[4:])
+                          amount=amount+annual-prior if None not in (amount,annual,prior) else None
+                      if amount and pd.notna(row.total_mv) and row.total_mv>0:
+                          a.at[idx,"pcf"]=float(row.total_mv)*10000/amount
+              except Exception as exc:
+                  print("CASHFLOW_UNAVAILABLE",code,type(exc).__name__,flush=True)
               records=json.loads(a.to_json(orient="records"))
-              rows=[dict(date=datefmt(r["trade_date"]),pe=r.get("pe_ttm"),pb=r.get("pb"),yieldPct=r.get("dv_ttm"),vendorYieldPct=r.get("vendor_dv_ttm"),cap=r.get("total_mv"),close=r.get("close")) for r in records]
+              rows=[dict(date=datefmt(r["trade_date"]),pe=r.get("pe_ttm"),ps=r.get("ps_ttm"),pcf=r.get("pcf"),pb=r.get("pb"),yieldPct=r.get("dv_ttm"),vendorYieldPct=r.get("vendor_dv_ttm"),cap=r.get("total_mv"),close=r.get("close")) for r in records]
               periods={}
-              for years in (3,5,10):
+              for years in (1,3,5,10):
                   cutoff=(pd.Timestamp(datefmt(latest))-pd.DateOffset(years=years)).strftime("%Y%m%d")
                   subset=a[a.trade_date.astype(str)>=cutoff]
                   first=str(subset.trade_date.iloc[0])
@@ -130,7 +159,7 @@ jobs:
               primary="pb" if "银行" in industry else "pe"
               valuation[code]=dict(name=name,industry=industry,primary=primary,rows=rows,yieldMethod="近12个月已实施税前现金派息／不复权股价（按送转股调整）；另保留Tushare原值")
               overview[code]=dict(name=name,industry=industry,primary=primary,date=datefmt(latest),price=rows[-1]["close"],pe=rows[-1]["pe"],pb=rows[-1]["pb"],yieldPct=rows[-1]["yieldPct"],periods=periods)
-              audit[code]=dict(sessions=len(rows),first=rows[0]["date"],last=rows[-1]["date"],matchesDailyBars=True,validPE=int(a.pe_ttm.notna().sum()),validPB=int(a.pb.notna().sum()),validYield=int(a.dv_ttm.notna().sum()),dividendAudit=div_audit)
+              audit[code]=dict(sessions=len(rows),first=rows[0]["date"],last=rows[-1]["date"],matchesDailyBars=True,validPE=int(a.pe_ttm.notna().sum()),validPS=int(a.ps_ttm.notna().sum()),validPCF=int(a.pcf.notna().sum()),validPB=int(a.pb.notna().sum()),validYield=int(a.dv_ttm.notna().sum()),dividendAudit=div_audit)
               print("VERIFIED_DIRECT",code,json.dumps(audit[code]),flush=True)
           stamp=now.isoformat(timespec="seconds")
           payload=dict(source="Tushare Pro（个股独立历史查询）",basis="post_adjusted",mode="expanding",synthetic=False,asOf=datefmt(latest),historyStart=min(x["first"] for x in audit.values()),generatedAt=stamp,sentiment={},bias={},valuation=valuation,current_valuation=overview,audit=dict(history_complete_since_2017=False,individualHistoryVerified=True,individual=audit),warnings=["仅验证指定股票；全市场历史库及情绪指标独立回补，不代表已完成。估值和股价为未复权收盘口径。股息率为实施除息日滚动12个月现金派息重算，区别于Tushare报告期过滤口径。"])

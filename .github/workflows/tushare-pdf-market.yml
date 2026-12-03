@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install tushare six pandas numpy cryptography
+      - run: python -m pip install tushare six pandas numpy cryptography xlrd requests
       - name: Verify PDF selection and calculation logic
         run: |
           python -m py_compile scripts/pdf_members.py scripts/pdf_market_metrics.py

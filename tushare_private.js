@@ -82,7 +82,7 @@
  async function loadValuation(pw,market,id){
   const files=await Promise.allSettled([URL,INDIVIDUAL_URL].map(async url=>decrypt(await snapshot(url),pw)));
   if(id!==requestId)return;
-  const [base,individual]=files.map(result=>result.status==="fulfilled"&&result.value.asOf===market.asOf?result.value:null);
+  const [base,individual]=files.map(result=>result.status==="fulfilled"&&(result.value.asOf===market.asOf||result.value.audit?.individualHistoryVerified===true)?result.value:null);
   const verified=individual?.audit?.individualHistoryVerified===true?individual:null;
   if(base||verified)accept({...market,
    current_valuation:{...base?.current_valuation,...verified?.current_valuation},

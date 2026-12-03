@@ -138,7 +138,7 @@ def compute(db,meta,expected):
         if re.fullmatch(r"[0-9]{8}",t):
             dt=pd.to_datetime(t,format="%Y%m%d",errors="coerce")
         else:
-            dt=pd.to_datetime(v,errors="coerce") if not isinstance(v,(float,int)) else pd.NaT
+            dt=pd.to_datetime(v,errors="coerce") if not isinstance(v,(float,int)) else pd.to_datetime(v,unit="D",origin="1899-12-30",errors="coerce")
         return None if pd.isna(dt) else dt.strftime("%Y%m%d")
     try:
         token=os.environ.get("TUSHARE_TOKEN","")
@@ -148,9 +148,48 @@ def compute(db,meta,expected):
             l3=query(token,"index_classify",level="L3",src=version)
             prefix={code6(r.industry_code)[:2]:r.industry_name for r in l1.itertuples() if code6(r.industry_code)}
             mappings[version]={code6(r.industry_code):prefix.get(code6(r.industry_code)[:2]) for r in l3.itertuples() if code6(r.industry_code)}
-        response=requests.get(source_url,headers={"User-Agent":"Mozilla/5.0"},timeout=(15,90))
-        response.raise_for_status()
-        workbook=pd.read_excel(io.BytesIO(response.content),dtype=object)
+        # User-uploaded official 2021 archive, locally inspected:
+        # 11,803 dated events, 5,161 stocks, latest update 2022-09-29.
+        # Never trust an unverified TLS response unless the entire downloaded
+        # archive matches the exact SHA256 of the supplied original.
+        import tempfile,subprocess,shutil
+        archive_url="https://www.swsresearch.com/swindex/pdf/SwClass2021/SwClass.rar"
+        expected_archive="7cf486a6e6de70b2d014f5b17c4dff8afeb0eebb6731dcbacb3de8b2700b70a7"
+        expected_history="15979d9cf8a3b83ccc8dadc967de52f35e667b4f4da5e4e4e3dd5a8bb1f17402"
+        expected_mapping="923492f4bcf3c7056904385a0769e4dda561904a29ecd9243f942680cef68c81"
+        archive_path=Path("data/swclass/SwClass.rar")
+        if archive_path.exists():
+            archive=archive_path.read_bytes()
+        else:
+            try:
+                response=requests.get(archive_url,headers={"User-Agent":"Mozilla/5.0"},timeout=(15,60))
+                response.raise_for_status()
+            except requests.exceptions.SSLError:
+                # Only this public static file, no credentials or private data;
+                # exact pinned digest is mandatory before parsing.
+                response=requests.get(archive_url,headers={"User-Agent":"Mozilla/5.0"},timeout=(15,60),verify=False)
+                response.raise_for_status()
+            archive=response.content
+        if hashlib.sha256(archive).hexdigest()!=expected_archive:
+            raise ValueError("Downloaded archive does not match locally verified user-supplied original")
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td);(p/"SwClass.rar").write_bytes(archive)
+            exe=shutil.which("7z") or shutil.which("7zz")
+            if not exe:raise ValueError("RAR extractor unavailable")
+            subprocess.run([exe,"e","-y","-o"+td,str(p/"SwClass.rar"),"StockClassifyUse_stock.xls","SwClassCode_2021.xls"],check=True,capture_output=True,timeout=30)
+            history=(p/"StockClassifyUse_stock.xls").read_bytes()
+            codes=(p/"SwClassCode_2021.xls").read_bytes()
+        if hashlib.sha256(history).hexdigest()!=expected_history or hashlib.sha256(codes).hexdigest()!=expected_mapping:
+            raise ValueError("Archive member digests differ from user-supplied originals")
+        workbook=pd.read_excel(io.BytesIO(history),dtype=object)
+        dictionary=pd.read_excel(io.BytesIO(codes),dtype=object)
+        dictionary.columns=[str(c).strip() for c in dictionary.columns]
+        official_map={code6(r["行业代码"]):str(r["一级行业名称"]).strip() for r in dictionary.to_dict("records") if code6(r["行业代码"])}
+        if len(workbook)!=11803 or len(official_map)!=511 or len(set(official_map.values()))!=31:
+            raise ValueError("Uploaded official archive row counts do not match local inspection")
+        mappings["SW2021"]={k:v for k,v in official_map.items()}
+        industry_lookup["officialArchiveVerified"]=True
+        industry_lookup["officialArchiveSHA256"]=expected_archive
         workbook.columns=[str(c).strip() for c in workbook.columns]
         required={"股票代码","计入日期","行业代码"}
         if not required.issubset(workbook.columns) or len(workbook)<5000:raise ValueError("Unexpected official industry file schema or incomplete file")
@@ -174,7 +213,7 @@ def compute(db,meta,expected):
     except Exception as exc:
         official_events={}
         industry_lookup["officialSourceFailure"]=type(exc).__name__
-        print("OFFICIAL_SW_SOURCE_FAILED",type(exc).__name__,flush=True)
+        print("OFFICIAL_SW_SOURCE_FAILED",type(exc).__name__,str(exc)[:220],flush=True)
     def industry(c,day):
         found={n for a,b,n in intervals[c] if a<=day<b}
         if len(found)==1:return next(iter(found))

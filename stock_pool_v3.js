@@ -809,10 +809,7 @@ async function refreshOne(ticker){
    cacheDate=latest.updatedAt||cacheDate;
    cacheCount=Math.max(cacheCount,Object.keys(latest.stocks||{}).length);
    render();
-   if(newest.price>0&&newest.financialMeta&&newest.ttmEPS!=null&&newest.revenue!=null){
-    $("dataStatus").textContent=ticker+" 已读取最新已发布缓存（北京时间 "+chinaTime(cacheDate)+"）；行情不是盘中实时价。";
-    return;
-   }
+
   }
  }catch{}
  await loadOnDemand(ticker,true);
@@ -860,7 +857,7 @@ async function loadOnDemand(ticker,force=false){
   }
   if(force||!old.financialMeta){
    tasks.push((async()=>{
-     const cik=sym.cik||old.financialMeta?.cik;
+     const cik=sym.cik||old.financialMeta?.cik||({DXCM:1093557,ZEPP:1720446})[ticker];
      if(!cik){errors.push("SEC缺少CIK映射");return;}
      const path="https://data.sec.gov/api/xbrl/companyfacts/CIK"+String(cik).padStart(10,"0")+".json";
      for(const url of ["https://proxy.cors.dev/"+path,path]){
@@ -877,7 +874,7 @@ async function loadOnDemand(ticker,force=false){
   const combined=mergeRecords(old,fresh);
   if(got){stocks.set(ticker,combined);}
   else if(!exists)stocks.set(ticker,{...old,name:sym.name||ticker,priceError:errors.join("；")});
-  if(errors.length)stocks.get(ticker).fetchWarning=errors.join("；");
+  if(errors.length&&stocks.has(ticker))stocks.get(ticker).fetchWarning=errors.join("；");
   enforce();$("dataStatus").textContent=ticker+" 查询结束 · "+(got?"已取得部分/全部新数据":"公开接口暂不可用")+
    "。自动缓存股票总数："+cacheCount+"。";
   render();if(picked?.ticker===ticker)showSelection();

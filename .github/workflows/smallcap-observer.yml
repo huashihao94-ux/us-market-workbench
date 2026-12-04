@@ -1,9 +1,6 @@
 name: A-share monthly small-cap observation
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [".github/workflows/smallcap-observer.yml"]
 permissions:
   actions: read
   contents: write
@@ -47,14 +44,14 @@ jobs:
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-        run: python -u scripts/smallcap_observer.py "$RUNNER_TEMP/pdf-history.sqlite" --year-to-date
+        run: python -u scripts/smallcap_observer.py "$RUNNER_TEMP/pdf-history.sqlite"
       - name: Publish encrypted observation and aggregate counts
         run: |
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add smallcap-observer-ytd.json
-          git commit -m 'ci: publish one-time A-share observation YTD backtest'
+          git add private-smallcap-observer.enc.json smallcap-observer-status.json
+          git commit -m 'ci: publish A-share monthly small-cap observation'
           for attempt in 1 2 3; do
             if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
             git rebase --abort || true

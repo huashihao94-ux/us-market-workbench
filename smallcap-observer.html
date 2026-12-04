@@ -26,13 +26,19 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <section class="panel" id="monthPanel" hidden>
  <div class="controls"><label for="month">月末信号</label><select id="month"></select><small id="execution"></small></div>
  <div class="tiles" id="metrics"></div>
+ <p id="allocationNote">解锁后可查看每只股票的观察权重。</p>
 </section>
 <section class="panel" id="listPanel" hidden>
  <h2>20 只观察名单</h2>
  <p>按红利、复合价值、低波动和行业内规模排名。点开个股理由可查看四项分位。</p>
  <div class="scroll"><table>
- <thead><tr><th>排名</th><th>股票</th><th>行业</th><th>综合分</th><th>入选理由</th><th>观察权重</th></tr></thead><tbody id="stocks"></tbody>
+ <thead><tr><th>排名</th><th>股票</th><th>观察权重<br>占总资产</th><th>行业</th><th>综合分</th><th>入选理由</th></tr></thead><tbody id="stocks"></tbody>
  </table></div>
+</section>
+<section class="panel">
+ <h2>什么时候看 · 买入价怎么定</h2>
+ <p>每月末生成名单和仓位。平时看名单无需每天刷新。PDF 只在换仓和追踪未成交订单时按交易日处理，月中沿用原名单与目标仓位。本模块自动更新暂已暂停，刷新只读取已发布一期。</p>
+ <p>PDF 按信号日后的下一交易日收盘价模拟成交，没有为单只股票设定建议买入价。停牌、收盘涨停或当日复权涨幅超过 10% 时，按规则延后尝试买入。</p>
 </section>
 <section class="panel">
  <h2>数据覆盖与 V2 差异</h2>
@@ -46,6 +52,15 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 const byId=id=>document.getElementById(id);
 const sessionKey="workbench-view-session-v1";
 let months=[];
+let unlocked=false;
+function setMonths(records){
+ const previous=byId("month").value;
+ months=[...records].reverse();
+ byId("month").replaceChildren(...months.map(m=>{const option=node("option",m.signal);option.value=m.signal;return option;}));
+ if(months.some(month=>month.signal===previous))byId("month").value=previous;
+ byId("monthPanel").hidden=false;
+ render();
+}
 const fetchJson=async path=>{
  const response=await fetch(path,{cache:"no-cache",signal:AbortSignal.timeout(15000)});
  if(!response.ok)throw Error("快照暂不可用（"+response.status+"）");
@@ -82,16 +97,19 @@ function render(){
  if(!m)return;
  byId("execution").textContent="下一交易日 "+(m.execution||"待交易日历确认");
  byId("metrics").replaceChildren(...[
-  ["观察版估算仓位",percent(m.observationTarget)],
+  ["观察版股票总仓位",percent(m.observationTarget)],
+  ["观察版单股目标权重",percent(Number.isFinite(m.observationTarget)?m.observationTarget/20:null)],
   ["正式 V2 目标仓位",percent(m.officialTarget)],
   ["观察满仓账户年化波动",percent(m.annualizedVolatility)],
   ["账户已积累交易日",String(m.accountDays)]
  ].map(([label,value])=>{const tile=node("div");tile.className="tile";tile.append(node("span",label),node("b",value));return tile;}));
- byId("stocks").replaceChildren(...m.stocks.map(stock=>{
+ byId("allocationNote").textContent=unlocked?"单股目标权重按总资产计算，等于股票总仓位 ÷ 20。":"单股目标权重按总资产计算。解锁后查看股票名单和各股权重。";
+ byId("listPanel").hidden=!unlocked;
+ byId("stocks").replaceChildren(...(m.stocks||[]).map(stock=>{
   const row=node("tr"), details=node("details");
   details.append(node("summary",stock.reasons.join(" · ")),node("small",Object.entries(stock.factors).map(([key,value])=>key+" "+percent(value)).join(" · ")));
   const reason=node("td");reason.append(details);
-  row.append(...[stock.rank,stock.name+" "+stock.code,stock.industry||"缺失",percent(stock.score)].map(value=>node("td",value)),reason,node("td",percent(stock.targetWeight)));
+  row.append(...[stock.rank,stock.name+" "+stock.code,percent(stock.targetWeight),stock.industry||"缺失",percent(stock.score)].map(value=>node("td",value)),reason);
   return row;
  }));
  renderAudit(m);
@@ -105,9 +123,8 @@ async function unlock(){
  byId("state").textContent="正在读取加密观察名单…";
  try{
   const d=await decrypt(await fetchJson("private-smallcap-observer.enc.json"),password);
-  months=[...d.months].reverse();
-  byId("month").replaceChildren(...months.map(m=>{const option=node("option",m.signal);option.value=m.signal;return option;}));
-  byId("monthPanel").hidden=byId("listPanel").hidden=false;
+  unlocked=true;
+  setMonths(d.months);
   try{sessionStorage.setItem(sessionKey,password)}catch{}
   byId("password").value="";
   byId("state").textContent="已解锁。最新信号日 "+months[0].signal+"。";
@@ -119,7 +136,7 @@ byId("unlock").onclick=unlock;
 byId("month").onchange=render;
 byId("password").onkeydown=e=>{if(e.key==="Enter")unlock();};
 fetchJson("smallcap-observer-status.json").then(status=>{
- if(!months.length)renderAudit(status.months.at(-1));
+ if(!unlocked)setMonths(status.months);
 }).catch(()=>{if(!months.length)byId("coverage").textContent="运行审计尚未发布或暂时无法读取。";});
 try{if(sessionStorage.getItem(sessionKey))unlock()}catch{}
 </script>

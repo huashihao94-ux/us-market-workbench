@@ -89,17 +89,19 @@ def publish(months, key):
     ),ensure_ascii=False,indent=2),encoding="utf-8")
 
 
-def run(dbfile):
+def run(dbfile, backtest=False):
     token, key = os.environ["TUSHARE_TOKEN"], os.environ["WORKBENCH_DATA_KEY"]
     db = sqlite3.connect(dbfile)
     days = [d for d, in db.execute("SELECT d FROM daily ORDER BY d")]
     now = datetime.now(ZoneInfo("Asia/Shanghai")).date()
     today = now.strftime("%Y%m%d")
     start_of_month = today[:6] + "01"
-    cal = query(token,"trade_cal",exchange="SSE",start_date=days[-220],end_date=today,is_open="1")
+    year_start = today[:4]+"0101"
+    calendar_start = str(int(today[:4])-1)+"0701" if backtest else days[-220]
+    cal = query(token,"trade_cal",exchange="SSE",start_date=calendar_start,end_date=today,is_open="1")
     sessions = sorted(cal.cal_date.astype(str).unique())
     cutoff = {day[:6]:day for day in sessions if day<start_of_month}
-    signals = [day for day in list(cutoff.values())[-7:] if day in days]
+    signals = [day for day in (list(cutoff.values()) if backtest else list(cutoff.values())[-7:]) if day in days]
     if not signals:
         raise RuntimeError("Authenticated cache contains no independently confirmed recent month-end")
     profiles = {}
@@ -213,9 +215,70 @@ def run(dbfile):
             if target is not None:
                 for stock in m["stocks"]:
                     stock["targetWeight"]=target/20
+    if backtest:
+        report_backtest(months,adj,price_returns,year_start)
+        return
     publish(months[-4:],key)
     print("OBSERVATION_MONTHS",[(m["signal"],len(m["stocks"]),m["observationTarget"]) for m in months],flush=True)
 
 
+def report_backtest(months, adj, returns, year_start):
+    executions = {
+        m["execution"].replace("-", ""):m for m in months if m["execution"] and m["execution"].replace("-", "")>=year_start
+    }
+    days = [day for day in adj.index if day>=year_start]
+    if not days or days[0] not in executions:
+        raise ValueError("The previous December signal or first trading session is missing")
+    cash = nav = 1.
+    holdings = {}
+    pending = None
+    peak = 1.
+    peak_gain = 1.
+    high_date = None
+    low_drawdown = 0.
+    drawdown_date = None
+    entries = []
+    for day in days:
+        for code in holdings:
+            move = number(returns.at[day,code])
+            if np.isfinite(move):
+                holdings[code] *= 1+move
+        if day in executions:
+            month = executions[day]
+            target = month["observationTarget"]
+            if target is None:
+                raise ValueError("The observation account needs 60 warm-up returns before the test year")
+            pending = (target, [stock["code"] for stock in month["stocks"]])
+        if pending:
+            target, codes = pending
+            union = sorted(holdings.keys() | set(codes))
+            if all(code in adj and np.isfinite(adj.at[day,code]) for code in union):
+                value = cash+sum(holdings.values())
+                after_fees = value
+                for _ in range(5):
+                    turnover = sum(abs(after_fees*target/20*(code in codes)-holdings.get(code,0.)) for code in union)
+                    after_fees = value-.001*turnover
+                holdings = {code:after_fees*target/20 for code in codes}
+                cash = after_fees*(1-target)
+                pending = None
+        nav = cash+sum(holdings.values())
+        if nav > peak_gain:
+            peak_gain, high_date = nav, day
+        peak = max(peak,nav)
+        drawdown = nav/peak-1
+        if drawdown < low_drawdown:
+            low_drawdown,drawdown_date = drawdown,day
+        entries.append(dict(date=datefmt(day),nav=nav,drawdown=drawdown,stockWeight=sum(holdings.values())/nav))
+    result = dict(
+        source="Tushare Pro", mode="observation", fullV2Verified=False,
+        start=datefmt(days[0]), end=datefmt(days[-1]), sessions=len(days),
+        returnYtd=nav-1, peakReturn=peak_gain-1, peakDate=datefmt(high_date) if high_date else None,
+        maxDrawdown=low_drawdown, drawdownDate=datefmt(drawdown_date) if drawdown_date else None,
+        targets=[dict(signal=m["signal"],execution=m["execution"],target=m["observationTarget"]) for day,m in executions.items() if day<=days[-1]],
+        daily=entries)
+    Path("smallcap-observer-ytd.json").write_text(json.dumps(result,ensure_ascii=False,allow_nan=False,indent=2),encoding="utf-8")
+    print("YTD",json.dumps({k:v for k,v in result.items() if k!="daily"},ensure_ascii=False),flush=True)
+
+
 if __name__=="__main__":
-    run(sys.argv[1])
+    run(sys.argv[1], "--year-to-date" in sys.argv[2:])

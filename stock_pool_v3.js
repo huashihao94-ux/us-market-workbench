@@ -333,7 +333,7 @@ function renderList(){
  }).join(""):'<div class="empty">还没有这个类别的股票。上方搜索后即可加入。</div>';
  $("list").querySelectorAll("button").forEach(btn=>btn.addEventListener("click",()=>{
    selected=btn.dataset.ticker;render();const s=items.find(x=>x.ticker===selected);
-   if(s&&(!record(s)||!record(s).financialMeta))loadOnDemand(s.ticker);
+   if(s&&(!record(s)?.price||!record(s)?.financialMeta))loadOnDemand(s.ticker);
  }));
 }
 function cell(label,n,unit,source=""){
@@ -792,7 +792,7 @@ function fromSecFacts(facts,cik){
  return out;
 }
 async function jsonFetch(url){
- const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);return r.json();
+ const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error("HTTP "+r.status);return r.json();
 }
 // A GitHub Pages page cannot call SEC's CORS-disabled API reliably. On a
 // manual refresh, prefer the dated file produced by the scheduled GitHub
@@ -809,7 +809,7 @@ async function refreshOne(ticker){
    cacheDate=latest.updatedAt||cacheDate;
    cacheCount=Math.max(cacheCount,Object.keys(latest.stocks||{}).length);
    render();
-   if(newest.price>0&&newest.financialMeta){
+   if(newest.price>0&&newest.financialMeta&&newest.ttmEPS!=null&&newest.revenue!=null){
     $("dataStatus").textContent=ticker+" 已读取最新已发布缓存（北京时间 "+chinaTime(cacheDate)+"）；行情不是盘中实时价。";
     return;
    }
@@ -827,11 +827,15 @@ async function loadOnDemand(ticker,force=false){
   const sym=universe.get(ticker)||{},old=stocks.get(ticker)||{},fresh={ticker,name:sym.name||old.name||ticker};
   let got=0,errors=[];
   const tasks=[];
+  function publishPartial(fields){
+   stocks.set(ticker,mergeRecords(stocks.get(ticker),fields));
+   render();if(picked?.ticker===ticker)showSelection();
+  }
   if(force||!old.price){
    tasks.push((async()=>{
      const target=encodeURIComponent(ticker.replace(".","-"));
      for(const url of ["https://proxy.cors.dev/https://query1.finance.yahoo.com/v8/finance/chart/"+target+"?range=1y&interval=1d",
-      "https://query1.finance.yahoo.com/v8/finance/chart/"+target+"?range=1y&interval=1d"]){
+      "https://proxy.cors.dev/https://query2.finance.yahoo.com/v8/finance/chart/"+target+"?range=1y&interval=1d"]){
       try{
        const j=await jsonFetch(url),r=j.chart?.result?.[0];if(!r)continue;
        const quotes=r.indicators?.quote?.[0]?.close||[],times=r.timestamp||[];
@@ -843,9 +847,13 @@ async function loadOnDemand(ticker,force=false){
        if(pairs.length>=20)fresh.priceHistory=pairs.slice(-260).map(x=>[
         new Date(x.t*1000).toLocaleDateString("sv-SE",{timeZone:"America/New_York"}),
         Math.round(x.p*10000)/10000]);
-       const outstanding=value(r.meta?.sharesOutstanding);
-       if(outstanding>0)fresh.shares=outstanding/1e8;
-       got++;break;
+       if(old.priceDate&&fresh.priceDate<old.priceDate){
+        delete fresh.price;delete fresh.priceDate;delete fresh.priceSource;delete fresh.priceHistory;
+        continue;
+       }
+       const low=value(r.meta?.fiftyTwoWeekLow);
+       if(low>0)fresh.low52=low;
+       publishPartial({...fresh});got++;break;
       }catch(e){errors.push("股价："+String(e.message).slice(0,70));}
      }
    })());
@@ -857,7 +865,9 @@ async function loadOnDemand(ticker,force=false){
      const path="https://data.sec.gov/api/xbrl/companyfacts/CIK"+String(cik).padStart(10,"0")+".json";
      for(const url of ["https://proxy.cors.dev/"+path,path]){
       try{const j=await jsonFetch(url);
-       Object.assign(fresh,fromSecFacts(j.facts||{},cik));got++;break;
+       const facts=fromSecFacts(j.facts||{},cik);
+       if(!Object.keys(facts.financialMeta?.fields||{}).length)throw Error("未找到可用的 SEC 财报字段");
+       Object.assign(fresh,facts);publishPartial(facts);got++;break;
       }catch(e){errors.push("财报："+String(e.message).slice(0,70));}
      }
    })());

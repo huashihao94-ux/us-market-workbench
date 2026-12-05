@@ -172,9 +172,34 @@ def index_test(page):
     check_refresh(page,"us-index")
     print("INDEX",page.locator("#fresh").inner_text(),flush=True)
 
+def company_backup_test(browser):
+    page=browser.new_page(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    try:
+        page.route("**/fundamentals.json?*",lambda route:route.abort())
+        page.route("**/symbols.json?*",lambda route:route.abort())
+        for ticker,name,eps in (
+            ("TJX","The TJX Companies, Inc.","4.87美元"),
+            ("DXCM","Dexcom, Inc.","2.09美元"),
+            ("ZEPP","Zepp Health Corporation","-0.16美元"),
+        ):
+            page.goto(URL+"workbench.html?ticker="+ticker,wait_until="domcontentloaded")
+            detail=page.locator("#detail")
+            detail.locator(".company-profile").get_by_text(name,exact=True).wait_for()
+            assert detail.get_by_role("link",name="SEC 年报").count()==1,ticker
+            annual=detail.locator(".growth-table tbody tr")
+            assert annual.count()==4,ticker
+            assert eps in annual.last.inner_text(),ticker
+            assert "页面内置备份" in detail.inner_text(),ticker
+            assert page.evaluate("localStorage.getItem('us-stock-watch-categories-v1')") is None,ticker
+        print("PASS: mobile company details with stock directory and financial requests blocked",flush=True)
+    finally:
+        page.close()
+
+
 def main():
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True,args=["--no-sandbox"])
+        company_backup_test(browser)
         page=browser.new_page(viewport={"width":1400,"height":900})
         errors=[]
         page.on("pageerror",lambda ex:errors.append(str(ex)))

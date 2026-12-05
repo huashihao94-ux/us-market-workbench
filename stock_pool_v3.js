@@ -31,6 +31,7 @@ const chinaTime=iso=>iso?new Date(iso).toLocaleString("zh-CN",{timeZone:"Asia/Sh
 const amount=(x,d=2)=>Number.isFinite(x)?x.toLocaleString("zh-CN",{minimumFractionDigits:d,maximumFractionDigits:d}):"—";
 const badge=(text,color="plain")=>'<span class="badge '+color+'">'+esc(text)+'</span>';
 const stocks=new Map(), universe=new Map(), queryPromises=new Map();
+let companySnapshot;
 let cacheDate="",picked=null,currentType="giant",selected=null,items=[],searchSerial=0,cacheCount=0,hasLoaded=false;
 function read(){
  try{const j=JSON.parse(localStorage.getItem(KEY)||"[]");if(!Array.isArray(j))return [];
@@ -545,8 +546,22 @@ function statuses(s,f){
  }
  return out.join("");
 }
+function companyProfile(ticker){
+ const profile=companySnapshot.profiles[ticker]||universe.get(ticker);
+ if(!profile)return "";
+ const cik=Number(profile.cik);
+ const edgar=Number.isSafeInteger(cik)&&cik>0?
+  '<a href="https://www.sec.gov/edgar/browse/?CIK='+cik+'" target="_blank" rel="noopener">SEC 公司档案</a>':"";
+ const annual=profile.annualReport?'<a href="'+esc(profile.annualReport)+'" target="_blank" rel="noopener">SEC 年报</a>':"";
+ return '<section class="company-profile"><h3>公司资料</h3><strong>'+esc(profile.name)+'</strong>'+
+  '<p class="small muted">'+esc([ticker,profile.exchange,cik?"SEC CIK "+cik:""].filter(Boolean).join(" · "))+'</p>'+
+  (profile.business?'<p>'+esc(profile.business)+'</p>':"")+
+  ([edgar,annual].some(Boolean)?'<p>'+[edgar,annual].filter(Boolean).join(" · ")+'</p>':"")+'</section>';
+}
 function renderDetails(){
- const s=items.find(x=>x.ticker===selected);
+ const saved=items.find(x=>x.ticker===selected);
+ const profile=universe.get(selected);
+ const s=saved||(profile?{ticker:selected,name:profile.name,type:"growth",inputs:{}}:null);
  if(!s){$("detail").innerHTML='<div class="empty">点击左侧已加入的股票，查看当前估值、实际财报和目标比较。</div>';return;}
  const f=financial(s),r=f.r||{},fm=r.financialMeta?.fields||{};
  const ttmEnd=fm.ttmEPS?.end||"",annualEnd=fm.eps?.end||"";
@@ -554,16 +569,18 @@ function renderDetails(){
  const origin=r.priceSource||oneField(s,"price").origin;
  const ptext=r.priceDate||"日期未知";
  const secs=r.financialMeta?.source||"尚未同步到后台SEC财报缓存；公司可能已有公开年报";
- const idx=universe.get(s.ticker);
  const foreign=r.financialError||r.priceError||"";
  const editor=(label,key,tip,def="")=>'<label class="field"><span>'+esc(label)+'</span><input data-field="'+esc(key)+'" value="'+esc(s.inputs?.[key]??def)+'" type="number" step="any" placeholder="'+esc(tip)+'"></label>';
  const model=s.type==="cigar"?editor("个人估算合理价（美元/股）","manualFair","可留空"):
     s.type==="small"?editor("预计营业收入年增速（%）","revGrowth","自行预测")+editor("预计未来净利润率（%）","margin","自行预测")+editor("预测年数","years","3 或 5","3")+editor("可比公司PS上限","psLimit","请参照同行")+editor("未来PE上限","forwardLimit","例：20","20"):"";
- const latest=record(s);
  const html='<div class="detail-title"><div><h2>'+esc(s.name)+' <span class="muted">'+esc(s.ticker)+'</span></h2>'+
   '<div class="small muted">分类：'+esc(TYPE[s.type].name)+' · 股价来源：'+esc(origin)+'</div></div>'+
-  '<div class="buttons"><button id="reloadOne" type="button">↻ 更新该股票数据</button><button id="removeOne" type="button" class="danger">移出观察区</button></div></div>'+
-  '<div class="datebox"><strong>行情日期：'+esc(ptext)+'</strong><span>公开数据缓存生成（北京时间）：'+esc(chinaTime(cacheDate))+'</span>'+
+  '<div class="buttons"><button id="reloadOne" type="button">↻ 更新该股票数据</button>'+
+  (saved?'<button id="removeOne" type="button" class="danger">移出观察区</button>':"")+'</div></div>'+
+  companyProfile(s.ticker)+
+  '<div class="datebox"><strong>行情日期：'+esc(ptext)+'</strong>'+
+  '<span>'+esc(r.embeddedAsOf?"页面内置备份 · "+chinaTime(r.embeddedAsOf):
+   "公开数据缓存生成（北京时间）： "+chinaTime(cacheDate))+'</span>'+
   '<span>财报截止：'+esc(fm.ttmEPS?.end||fm.eps?.end||fm.revenue?.end||"未知")+' · SEC提交：'+esc(filed)+'</span></div>'+
   '<h3>现在的真实指标</h3><div class="metrics">'+
   cell("最近已取得收盘价",f.p,"美元",ptext)+
@@ -589,17 +606,17 @@ function renderDetails(){
   (foreign?' 最新读取异常：'+esc(foreign):"")+'</div>'+growthPlot(s,f)+burryPlot(s,f)+
   '<h3>'+(s.type==="consumer"?"消费股：估值隐含增长率与ROE":"你的目标与当前比较")+'</h3><div class="compare-list">'+statuses(s,f)+'</div>'+
   (model?'<h3>你设定的预测／目标</h3><p class="small muted">未来增长率、行业估值上限等预测值不会凭空从历史报表推算。</p><div class="editor">'+model+'</div>':'')+
-  '<h3>个人观察笔记</h3><textarea id="memo" rows="3" placeholder="记录你看好的原因和需要验证的风险">'+esc(s.inputs?.memo||"")+'</textarea>'+
+  (saved?'<h3>个人观察笔记</h3><textarea id="memo" rows="3" placeholder="记录你看好的原因和需要验证的风险">'+esc(s.inputs?.memo||"")+'</textarea>':"")+
   '<div class="small muted">任何无法可靠取得的指标都会显示「—」，不会假定为0或编造数据。黄色标线和横向进度条已移除。</div>';
  $("detail").innerHTML=html;
  $("reloadOne").addEventListener("click",()=>refreshOne(s.ticker));
- $("removeOne").addEventListener("click",()=>{
+ $("removeOne")?.addEventListener("click",()=>{
   items=items.filter(x=>x.ticker!==s.ticker);selected=items.find(x=>x.type===currentType)?.ticker||null;persist();render();
  });
  $("detail").querySelectorAll("[data-field]").forEach(el=>el.addEventListener("change",()=>{
   s.inputs[el.dataset.field]=el.value;persist();render();
  }));
- $("memo").addEventListener("change",e=>{s.inputs.memo=e.target.value;persist()});
+ $("memo")?.addEventListener("change",e=>{s.inputs.memo=e.target.value;persist()});
 }
 function render(){enforce();renderCategories();renderList();renderDetails()}
 function normalizeRows(rows){
@@ -619,25 +636,62 @@ async function getData(file){
  // Prefer the version actually published alongside this page. GitHub's raw
  // cache can briefly lag the successful Pages deployment after a refresh.
  const urls=[file+"?v="+Date.now(),BASE+file+"?v="+Date.now()];
- for(const url of urls){try{const r=await fetch(url,{cache:"no-store"});if(r.ok)return await r.json()}catch{}}
+ for(const url of urls){
+  try{
+   const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout?.(8000)});
+   if(r.ok)return await r.json();
+  }catch{}
+ }
  throw Error("数据文件获取失败："+file);
 }
+function applyPublishedStock(ticker,incoming){
+ const old=stocks.get(ticker);
+ const preferOld=(old?.financialMeta?.updatedAt||"")>(incoming.financialMeta?.updatedAt||"");
+ const merged=preferOld?mergeRecords(incoming,old):mergeRecords(old,incoming);
+ const quote=(old?.priceDate||"")>(incoming.priceDate||"")?old:incoming;
+ for(const key of ["price","priceDate","priceSource","priceHistory","low52"]){
+  if(quote?.[key]!=null)merged[key]=quote[key];
+ }
+ if(!preferOld&&incoming.annualHistory?.revenue?.length)delete merged.embeddedAsOf;
+ stocks.set(ticker,merged);
+}
+function applyPublishedSnapshot(data){
+ if((data.updatedAt||"")>cacheDate)cacheDate=data.updatedAt;
+ for(const [ticker,record] of Object.entries(data.stocks||{}))
+  applyPublishedStock(ticker.toUpperCase(),record);
+ cacheCount=stocks.size;
+}
 async function init(){
- items=read();normalizeRows([]);
+ items=read();
+ normalizeRows([]);
+ for(const [ticker,record] of Object.entries(companySnapshot.stocks)){
+  if(!stocks.has(ticker))stocks.set(ticker,{...record,embeddedAsOf:companySnapshot.updatedAt});
+ }
+ const requested=new URLSearchParams(location.search).get("ticker")?.toUpperCase();
+ if(!selected&&universe.has(requested)){
+  selected=requested;
+  chooseSymbol(universe.get(requested));
+ }
  render();
- const results=await Promise.allSettled([getData("fundamentals.json"),getData("symbols.json")]);
- if(results[0].status==="fulfilled"){
-  const data=results[0].value;cacheDate=data.updatedAt||"";
-  for(const [ticker,r] of Object.entries(data.stocks||{}))stocks.set(ticker.toUpperCase(),r);
-  cacheCount=stocks.size;hasLoaded=true;
-  $("dataStatus").textContent="已读取 "+cacheCount+"只自动行情/财报缓存；生成于 "+chinaTime(cacheDate)+
-  "。没有完整数据的股票可单独查询。";
- }else $("dataStatus").textContent="行情缓存未能加载；正在使用手填数据和按需查询。";
- if(results[1].status==="fulfilled"){
-  normalizeRows(results[1].value.rows||[]);
-  $("universeStatus").textContent="可搜索 "+universe.size.toLocaleString()+" 个股票代码，名称优先；数据覆盖不等于代码覆盖。";
- }else $("universeStatus").textContent="当前使用常用股票名称目录，完整SEC列表暂无响应。";
- render();if(picked)showSelection();
+ if(requested&&selected===requested&&location.hash==="#detail")
+  requestAnimationFrame(()=>$("detail").scrollIntoView());
+ await Promise.allSettled([
+  getData("fundamentals.json").then(data=>{
+   applyPublishedSnapshot(data);
+   hasLoaded=true;
+   $("dataStatus").textContent="已读取 "+cacheCount+" 只股票的公开行情及财报。";
+   render();if(picked)showSelection();
+  }).catch(()=>{
+   $("dataStatus").textContent="公开缓存暂时无法读取，TJX、DXCM、ZEPP 可查看页面内置财务备份。";
+  }),
+  getData("symbols.json").then(data=>{
+   normalizeRows(data.rows||[]);
+   $("universeStatus").textContent="可搜索 "+universe.size.toLocaleString()+" 个股票代码，名称优先；数据覆盖不等于代码覆盖。";
+   render();if(picked)showSelection();
+  }).catch(()=>{
+   $("universeStatus").textContent="当前使用常用股票名称目录，完整 SEC 列表暂无响应。";
+  })
+ ]);
 }
 function resultsFor(q){
  const raw=q.trim();q=raw.toLowerCase();if(!q)return [];
@@ -822,11 +876,8 @@ async function refreshOne(ticker){
  try{
   const latest=await getData("fundamentals.json"),next=latest.stocks?.[ticker];
   if(next){
-   const old=stocks.get(ticker);
-   const newest=old?.priceDate&&next.priceDate&&old.priceDate>next.priceDate?
-    mergeRecords(next,old):mergeRecords(old,next);
-   stocks.set(ticker,newest);
-   cacheDate=latest.updatedAt||cacheDate;
+   applyPublishedStock(ticker,next);
+   if((latest.updatedAt||"")>cacheDate)cacheDate=latest.updatedAt;
    cacheCount=Math.max(cacheCount,Object.keys(latest.stocks||{}).length);
    render();
 
@@ -952,19 +1003,13 @@ $("newType").addEventListener("change",showSelection);
 document.addEventListener("market:refresh",async event=>{
  const snapshot=event.detail?.us;
  if(snapshot&&snapshot.stocks){
-  cacheDate=snapshot.updatedAt||cacheDate;
-  for(const [ticker,rec] of Object.entries(snapshot.stocks)){
-   const old=stocks.get(ticker.toUpperCase());
-   const oldDay=old?.priceDate||"";
-   if(!old||!oldDay||String(rec.priceDate||"")>=oldDay)stocks.set(ticker.toUpperCase(),mergeRecords(old,rec));
-   else stocks.set(ticker.toUpperCase(),mergeRecords(rec,old));
-  }
-  cacheCount=stocks.size;
+  applyPublishedSnapshot(snapshot);
   $("dataStatus").textContent="已重新读取美股公开缓存："+cacheCount+"只 · 数据文件生成："+cacheDate;
   render();if(picked)showSelection();
  }else await init();
  const active=selected||picked?.ticker;
  if(active)await loadOnDemand(active,true);
 });
+companySnapshot=JSON.parse($("companySnapshot")?.textContent||'{"stocks":{},"profiles":{}}');
 init();
 })();

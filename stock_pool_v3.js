@@ -19,7 +19,10 @@ const FALLBACK=[
  ["Tesla Inc.","TSLA","特斯拉",1318605],["Meta Platforms","META","Meta",1326801],
  ["Berkshire Hathaway","BRK-B","伯克希尔",1067983],["Netflix","NFLX","奈飞",1065280],
  ["Coca-Cola","KO","可口可乐",21344],
- ["Costco Wholesale Corporation","COST","开市客 好市多 Costco",909832]
+ ["Costco Wholesale Corporation","COST","开市客 好市多 Costco",909832],
+ ["The TJX Companies, Inc.","TJX","TJX",109198],
+ ["Dexcom, Inc.","DXCM","德康",1093557],
+ ["Zepp Health Corporation","ZEPP","华米科技 Amazfit",1720446]
 ];
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -107,7 +110,7 @@ function threeYearCagr(series,key){
 }
 function growthModel(s,f){
  const histories={eps:annualRows(s,"eps"),revenue:annualRows(s,"revenue"),netIncome:annualRows(s,"netIncome")};
- const dates=Object.values(histories).flat().map(x=>x.end).sort();
+ const dates=[...Object.values(histories).flat(),...annualRows(s,"reportedEPS")].map(x=>x.end).sort();
  const year=dates.length?Number(dates[dates.length-1].slice(0,4)):null;
  const years=year===null?["前4年","前3年","前2年","最近年"]:
   [year-3,year-2,year-1,year].map(String);
@@ -163,8 +166,13 @@ function consumerModel(s,f){
   actualReason:actual.reason,gap,epsCagr,cagrRange,cagrReason,cagrGap,roeOk,overall:roeOk};
 }
 function growthPlot(s,f){
- if(s.type!=="growth")return "";
- const g=growthModel(s,f),rates=g.series.map(x=>x.rate).filter(x=>x!==null&&Number.isFinite(x));
+ const g=growthModel(s,f);
+ const intro='<h3>最近四个已披露财年：EPS、营收与净利润</h3>';
+ if(g.year===null)return '<h3>历史年度财务</h3><p class="small muted">暂无可显示的 SEC 年报数据。</p>';
+ const showChart=s.type==="growth"&&annualRows(s,"eps").length>0;
+ const table=annualTable(s,g.series,showChart);
+ if(!showChart)return intro+table;
+ const rates=g.series.map(x=>x.rate).filter(x=>x!==null&&Number.isFinite(x));
  const lo=Math.floor((Math.min(0,30,...rates)-15)/25)*25;
  const hi=Math.ceil((Math.max(60,30,...rates)+15)/25)*25;
  const xs=[85,245,405,565],y=v=>194-(v-lo)/(hi-lo)*144;
@@ -195,20 +203,32 @@ function growthPlot(s,f){
   '" stroke="#ff9da6" stroke-width="1.5" stroke-dasharray="5 5"/>'+
   '<text x="611" y="'+(y(30)-6)+'" text-anchor="end" fill="#ffb9c0" font-size="11">EPS参考 30%</text>'+
   lines+dots+'</svg>';
+ return intro+'<p class="small muted">上图显示四个财年的 EPS 同比增速，虚线是 30% 参考线。</p>'+
+  '<div class="growth-chart">'+svg+'</div>'+table;
+}
+
+function annualTable(s,series,showGrowthBadges){
+ const reported=annualRows(s,"reportedEPS");
+ const hasReported=reported.length>0;
+ const isZepp=s.ticker==="ZEPP";
+ const epsHeading=hasReported?(isZepp?"普通股 EPS 及同比":"财报 EPS 及同比"):"年度EPS及同比";
  const valueAndGrowth=(v,rate,reason,unit)=>
   '<strong>'+(v===null?"—":amount(v,2)+unit)+'</strong><div class="small muted">'+
   (rate===null?esc(reason):"同比 "+amount(rate,1)+"%")+'</div>';
- const rows=g.series.map(a=>'<tr><td>'+esc(a.year)+'</td><td>'+ 
-  valueAndGrowth(a.eps,a.epsRate,a.epsReason,"美元")+
-  (a.epsRate!==null?badge(a.epsRate>=GROWTH_RATE?"≥30%":"<30%",a.epsRate>=GROWTH_RATE?"pass":"fail"):"")+
-  '</td><td>'+valueAndGrowth(a.revenue,a.revenueRate,a.revenueReason,"亿")+
-  '</td><td>'+valueAndGrowth(a.profit,a.profitRate,a.profitReason,"亿")+
-  '</td></tr>').join("");
- return '<h3>最近四个已披露财年：EPS、营收与净利润</h3>'+
-  '<p class="small muted">四个点均为真实年度财报，不再加入下一年预测。上图是每股收益EPS同比增速；红色虚线是你设定的30%参考线。下表另外展示营收、净利润和各自同比。</p>'+
-  '<div class="growth-chart">'+svg+'</div><div class="growth-table-wrap"><table class="growth-table"><thead>'+
-  '<tr><th>财年</th><th>年度EPS及同比</th><th>营业收入及同比</th><th>净利润及同比</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
-  '<p class="small muted">财报来源：SEC年度10-K；收入和净利润单位为亿美元。首个展示年份的同比还需前一年的年报作为基数。EPS或净利润由亏转盈、连续亏损等情况不计为普通正向同比，仍列出实际金额和亏损变化；30%是自定筛选参考值，不是所有行业通用标准。</p>';
+ const rows=series.map(a=>{
+  const eps=hasReported?fiscalChange(reported,Number(a.year)):
+   {amount:a.eps,rate:a.epsRate,reason:a.epsReason};
+  return '<tr><td>'+esc(a.year)+'</td><td>'+
+   valueAndGrowth(eps.amount,eps.rate,eps.reason,"美元")+
+   (showGrowthBadges&&a.epsRate!==null?badge(a.epsRate>=GROWTH_RATE?"≥30%":"<30%",a.epsRate>=GROWTH_RATE?"pass":"fail"):"")+
+   '</td><td>'+valueAndGrowth(a.revenue,a.revenueRate,a.revenueReason,"亿")+
+   '</td><td>'+valueAndGrowth(a.profit,a.profitRate,a.profitReason,"亿")+'</td></tr>';
+ }).join("");
+ return '<div class="growth-table-wrap"><table class="growth-table"><thead>'+
+  '<tr><th>财年</th><th>'+epsHeading+'</th><th>营业收入及同比</th><th>净利润及同比</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+  '<p class="small muted">来源：SEC 年报。营收和净利润单位为亿美元。'+
+  (hasReported?(isZepp?"ZEPP 的普通股 EPS 仅用于历史展示，不能直接用于 ADS 股价的估值。":
+   "每股收益按年报披露口径展示。"):"")+'</p>';
 }
 
 function burryModel(s,f){
@@ -817,7 +837,9 @@ async function refreshOne(ticker){
 async function loadOnDemand(ticker,force=false){
  ticker=ticker.toUpperCase();
  const exists=stocks.get(ticker);
- if(!force&&exists?.price>0&&exists?.financialMeta)return;
+ const history=exists?.annualHistory;
+ const hasHistory=history?.revenue?.length&&(history.eps?.length||history.reportedEPS?.length);
+ if(!force&&exists?.price>0&&hasHistory)return;
  if(queryPromises.has(ticker))return queryPromises.get(ticker);
  const promise=(async()=>{
   $("dataStatus").textContent="正在查询 "+ticker+" 最新可取得的收盘价与财报…";
@@ -855,7 +877,7 @@ async function loadOnDemand(ticker,force=false){
      }
    })());
   }
-  if(force||!old.financialMeta){
+  if(!hasHistory||(force&&!history?.reportedEPS?.length)){
    tasks.push((async()=>{
      const cik=sym.cik||old.financialMeta?.cik||({DXCM:1093557,ZEPP:1720446})[ticker];
      if(!cik){errors.push("SEC缺少CIK映射");return;}
@@ -886,7 +908,7 @@ function chooseSymbol(t){
  $("addStock").disabled=true;
  $("selection").textContent="正在加载 "+t.ticker+"…";
  showSelection();
- if(!stocks.get(t.ticker)?.financialMeta||!stocks.get(t.ticker)?.price){$("addStock").disabled=true;loadOnDemand(t.ticker).finally(()=>{if(picked?.ticker===t.ticker){showSelection();$("addStock").disabled=false;}});}
+ loadOnDemand(t.ticker).finally(()=>{if(picked?.ticker===t.ticker)showSelection();});
 }
 $("query").addEventListener("input",()=>{picked=null;drawResults();$("selection").textContent="请从候选结果中点击股票。"});
 $("query").addEventListener("keydown",e=>{

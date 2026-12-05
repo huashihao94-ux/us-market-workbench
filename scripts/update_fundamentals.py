@@ -29,6 +29,8 @@ UA_PRICE = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36")
 PRICE_HEADERS = {"User-Agent": UA_PRICE, "Accept": "application/json,text/csv,*/*"}
 SEC_HEADERS = {"User-Agent": UA_SEC, "Accept": "application/json", "Accept-Encoding": "gzip, deflate"}
+DOMESTIC_ANNUAL_FORMS = ("10-K", "10-K/A")
+FOREIGN_ANNUAL_FORMS = ("20-F", "20-F/A")
 USD = "USD"
 USD_SHARE = "USD/shares"
 SHARES = "shares"
@@ -79,11 +81,11 @@ def safe_num(value):
     except (ValueError, TypeError, OverflowError):
         return None
 
-def annual_records(node, unit):
+def annual_records(node, unit, forms=DOMESTIC_ANNUAL_FORMS):
     records = ((node or {}).get("units") or {}).get(unit, [])
     out = []
     for rec in records:
-        if rec.get("form") not in ("10-K", "10-K/A") or not rec.get("start") or not rec.get("end"):
+        if rec.get("form") not in forms or not rec.get("start") or not rec.get("end"):
             continue
         try:
             days = (datetime.fromisoformat(rec["end"]) - datetime.fromisoformat(rec["start"])).days
@@ -102,7 +104,7 @@ def instant_records(node, unit):
             and r.get("form") in ("10-Q", "10-Q/A", "10-K", "10-K/A")
             and safe_num(r.get("val")) is not None]
 
-def choose(facts, tags, unit, annual=True):
+def choose(facts, tags, unit, annual=True, *, forms=DOMESTIC_ANNUAL_FORMS):
     all_facts = []
     for taxonomy in ("us-gaap", "dei"):
         table = facts.get(taxonomy) or {}
@@ -110,7 +112,7 @@ def choose(facts, tags, unit, annual=True):
             node = table.get(tag)
             if not node:
                 continue
-            records = annual_records(node, unit) if annual else instant_records(node, unit)
+            records = annual_records(node, unit, forms) if annual else instant_records(node, unit)
             for r in records:
                 all_facts.append((r["end"], r.get("filed", ""), -rank, safe_num(r["val"]), tag))
     if not all_facts:
@@ -118,11 +120,11 @@ def choose(facts, tags, unit, annual=True):
     best = max(all_facts, key=lambda x: (x[0], x[1], x[2]))
     return {"value": best[3], "end": best[0], "filed": best[1], "tag": best[4]}
 
-def annual_history(facts, tags, unit):
+def annual_history(facts, tags, unit, forms=DOMESTIC_ANNUAL_FORMS):
     candidates = []
     for taxonomy in ("us-gaap", "dei"):
         for priority, tag in enumerate(tags):
-            for r in annual_records((facts.get(taxonomy) or {}).get(tag), unit):
+            for r in annual_records((facts.get(taxonomy) or {}).get(tag), unit, forms):
                 candidates.append((r["end"], r.get("filed", ""), -priority, safe_num(r["val"])))
     by_end = {}
     for end, filed, priority, val in candidates:
@@ -210,8 +212,15 @@ def extract_financials(cik):
     facts = latest_facts(cik)
     out, detail = {}, {}
     found = {}
+    # The Zepp 20-F reports ordinary-share EPS. The US listing trades ADSs.
+    # Read the historical filing amounts without feeding its EPS into US valuation.
+    is_zepp = int(cik) == 1720446
+    history_forms = FOREIGN_ANNUAL_FORMS if is_zepp else DOMESTIC_ANNUAL_FORMS
     for name, (tags, unit, annual) in FACT_FIELDS.items():
-        result = choose(facts, tags, unit, annual)
+        if is_zepp and name in ("eps", "dividend", "shares"):
+            continue
+        forms = history_forms if name in ("revenue", "netIncome") else DOMESTIC_ANNUAL_FORMS
+        result = choose(facts, tags, unit, annual, forms=forms)
         if result is not None:
             found[name] = result
             detail[name] = {k: result[k] for k in ("end","filed","tag")}
@@ -222,7 +231,7 @@ def extract_financials(cik):
     for name in ("eps", "dividend"):
         if name in found:
             out[name] = round(found[name]["value"], 5)
-    ttm_eps=trailing_twelve_month_eps(facts)
+    ttm_eps=None if is_zepp else trailing_twelve_month_eps(facts)
     if ttm_eps:
         out["ttmEPS"]=ttm_eps["value"]
         detail["ttmEPS"]={"end":ttm_eps["end"],
@@ -233,7 +242,7 @@ def extract_financials(cik):
 
     if "shares" in found and found["shares"]["value"] > 0:
         out["shares"] = round(found["shares"]["value"]/100_000_000, 6)
-    else:
+    elif not is_zepp:
         weighted = choose(facts, ["WeightedAverageNumberOfDilutedSharesOutstanding",
                                   "WeightedAverageNumberOfSharesOutstandingBasic"], SHARES, True)
         if weighted and weighted["value"] > 0:
@@ -268,15 +277,18 @@ def extract_financials(cik):
         ("revenue", REVENUE, USD, 100_000_000),
         ("eps", EPS, USD_SHARE, 1),
     ):
-        series = annual_history(facts, tags, unit)[:6]
+        series = annual_history(facts, tags, unit, history_forms)[:6]
         if series:
-            annual_data[label] = [
+            history_field = "reportedEPS" if is_zepp and label == "eps" else label
+            annual_data[history_field] = [
                 {"end": end, "value": round(v / divisor, 5)}
                 for end, v in series
             ]
     if annual_data:
         out["annualHistory"] = annual_data
-    rev_hist = annual_history(facts, REVENUE, USD)
+    if is_zepp and not annual_data:
+        raise ValueError("No usable USD annual facts in the Zepp 20-F")
+    rev_hist = annual_history(facts, REVENUE, USD, history_forms)
     if len(rev_hist) >= 2 and rev_hist[1][1] > 0:
         out["historicalRevenueGrowth"] = round((rev_hist[0][1]/rev_hist[1][1]-1)*100, 2)
     income = found.get("netIncome")

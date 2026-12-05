@@ -57,7 +57,8 @@ assert.equal(make("TEST","growth",{annualHistory:{netIncome:income}}, {},200,80,
 
 // The deployed SEC cache already includes Uber's historic profits; all years
 // must survive a partial on-demand refresh and display as annual year labels.
-const uber=require(path.resolve(__dirname,"..","fundamentals.json")).stocks.UBER;
+const cachedStocks=require(path.resolve(__dirname,"..","fundamentals.json")).stocks;
+const uber=cachedStocks.UBER;
 assert.ok(uber?.annualHistory?.netIncome?.length>=5,"Uber SEC history must be cached");
 const u=make("UBER","growth",uber,{},100,39.03,66.35);
 assert.deepEqual(u.growth.series.map(x=>x.year),["2022","2023","2024","2025"]);
@@ -171,4 +172,20 @@ assert.ok(!src.includes("分析师年度EPS平均预测"),"consumer analyst esti
 assert.ok(!src.includes("消费股：前瞻PE"),"consumer forward PE comparison should be removed");
 assert.ok(!src.includes("前瞻PE ≤ 合理PE"),"consumer fair PE comparison should be removed");
 assert.ok(!src.includes('editor("预计年利润／EPS增长率 g'),"consumer growth manual editor should be removed");
+// Annual SEC tables belong in every category, with the growth chart reserved
+// for the growth screen and foreign reported EPS excluded from TTM valuation.
+for(const [ticker,type] of [["TJX","consumer"],["DXCM","growth"],["ZEPP","small"]]){
+ const data=cachedStocks[ticker];
+ assert.ok(tracked.includes(ticker),ticker+" must remain in the scheduled refresh");
+ const html=make(ticker,type,data,{},null,null,null).growthHtml;
+ assert.equal((html.match(/<tr><td>/g)||[]).length,4,ticker+" should show four annual rows");
+ assert.equal(html.includes('class="growth-svg"'),type==="growth",ticker+" chart visibility");
+ if(ticker==="ZEPP"){
+  assert.match(html,/普通股 EPS/);
+  assert.ok(data.annualHistory.reportedEPS.length>=4);
+  assert.equal(data.ttmEPS,undefined);
+  assert.equal(data.annualHistory.eps,undefined);
+ }
+}
+
 console.log("PASS: annual EPS, Burry, consumer implied g vs annual EPS YoY/3-year CAGR, ROE>20% only");

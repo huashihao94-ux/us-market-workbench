@@ -13,6 +13,8 @@ import io
 import json
 import math
 import os
+import re
+from html.parser import HTMLParser
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -210,6 +212,60 @@ def trailing_twelve_month_eps(facts):
             "periods":[str(fy["end"]),str(ytd["end"]),str(prior["end"])],
             "tag":fy["tag"],"filed":ytd["filed"]}
 
+BERKSHIRE_FALLBACK={"A":480476,"B":1403805594,"conversionAtoB":1500,
+    "date":"2026-10-28","filed":"2026-11-07",
+    "source":"https://www.sec.gov/Archives/edgar/data/1067983/000119312526452412/brka-20260930.htm",
+    "method":"verified dated SEC cover fallback"}
+
+def parse_berkshire_cover(html, filed, url):
+    """Extract both classes only from a dated, explicit outstanding-shares cover statement."""
+    class CoverText(HTMLParser):
+        def __init__(self):
+            super().__init__();self.parts=[]
+        def handle_data(self,data):
+            self.parts.append(data)
+    p=CoverText();p.feed(html)
+    plain=" ".join(" ".join(p.parts).replace("\xa0"," ").split())
+    # SEC 10-Q cover wording; reject anything without the exact two classes.
+    match=re.search(r"Number of shares of common stock outstanding as of\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})\s*:\s*Class A\s*[—–:-]\s*([\d,]+)\s*shares\s*Class B\s*[—–:-]\s*([\d,]+)\s*shares",plain,re.I)
+    if not match:return None
+    date=datetime.strptime(match[1],"%B %d, %Y").date().isoformat()
+    a=int(match[2].replace(",",""));b=int(match[3].replace(",",""))
+    if not(100_000<a<2_000_000 and 100_000_000<b<4_000_000_000 and date<=filed):
+        return None
+    if (datetime.fromisoformat(filed)-datetime.fromisoformat(date)).days>100:return None
+    return {"A":a,"B":b,"conversionAtoB":1500,"date":date,"filed":filed,"source":url,
+            "method":"SEC latest filing cover"}
+
+def berkshire_shares():
+    # Query the SEC submissions index for the newest quarterly/annual filing.
+    # Prefer official network path, then public proxy. Keep the verified dated
+    # fallback only if the source is unavailable or the cover format changes.
+    fallback=dict(BERKSHIRE_FALLBACK)
+    url="https://data.sec.gov/submissions/CIK0001067983.json"
+    try:
+        try:j=get_json(url,SEC_HEADERS,timeout=12,attempts=1)
+        except Exception:j=get_json("https://proxy.cors.dev/"+url,SEC_HEADERS,timeout=15,attempts=1)
+        r=j["filings"]["recent"]
+        for form,acc,doc,filed in zip(r["form"],r["accessionNumber"],r["primaryDocument"],r["filingDate"]):
+            if form not in ("10-K","10-Q","10-K/A","10-Q/A") or filed<fallback["filed"]:continue
+            if not re.fullmatch(r"\d{10}-\d{2}-\d{6}",acc) or not re.fullmatch(r"[A-Za-z0-9_.-]+\.htm[l]?",doc):continue
+            filing_url="https://www.sec.gov/Archives/edgar/data/1067983/"+acc.replace("-","")+"/"+doc
+            for prefix in ("","https://proxy.cors.dev/"):
+                try:
+                    response=requests.get(prefix+filing_url,headers=SEC_HEADERS,timeout=16);response.raise_for_status()
+                    parsed=parse_berkshire_cover(response.text,filed,filing_url)
+                    if parsed and parsed["date"]>=fallback["date"]:
+                        print("BRK share disclosure verified",parsed["date"],parsed["method"],flush=True)
+                        return parsed
+                except Exception:continue
+            # Do not try older reports if the latest cannot be interpreted.
+            break
+    except Exception as exc:
+        print("BRK share lookup unavailable",type(exc).__name__,flush=True)
+    print("BRK using dated verified fallback",fallback["date"],flush=True)
+    return fallback
+
 def extract_financials(cik):
     facts = latest_facts(cik)
     out, detail = {}, {}
@@ -250,10 +306,9 @@ def extract_financials(cik):
     # SEC companyfacts undimensioned Berkshire share count is obsolete.
     # Verified Q3 2026 10-Q cover page. Dated fallback, not a perpetual constant.
     if int(cik)==1067983:
-        out["shareClasses"]={"A":480476,"B":1403805594,"conversionAtoB":1500,
-                            "date":"2026-10-28","filed":"2026-11-07",
-                            "source":"https://www.sec.gov/Archives/edgar/data/1067983/000119312526452412/brka-20260930.htm"}
-        detail["shares"]={"end":"2026-10-28","filed":"2026-11-07","tag":"10-Q cover, Class A and B","note":"A/B类股数，禁止使用2011年单一类别股数"}
+        classes=berkshire_shares()
+        out["shareClasses"]=classes
+        detail["shares"]={"end":classes["date"],"filed":classes["filed"],"tag":"SEC filing cover, Class A and B","source":classes["source"],"note":classes["method"]}
     elif "shares" in found and found["shares"]["value"] > 0:
         out["shares"] = round(found["shares"]["value"]/100_000_000, 6)
     if "cfo" in found and "capex" in found:
@@ -509,6 +564,10 @@ def self_test():
     stale={"ticker":"BRK-B","price":581.95,"priceDate":"2026-12-04","shares":0.009415,"marketCap":5.4791,"financialMeta":{"fields":{"shares":{"end":"2011-04-29"}}}}
     compute_market_cap(stale)
     assert "marketCap" not in stale
+    sample="<p>Number of shares of common stock outstanding as of October 28, 2026:</p><table><tr><td>Class A —</td><td>480,476 shares</td></tr><tr><td>Class B —</td><td>1,403,805,594 shares</td></tr></table>"
+    parsed=parse_berkshire_cover(sample,"2026-11-07","https://www.sec.gov/example")
+    assert parsed and parsed["A"]==480476 and parsed["B"]==1403805594
+    assert parse_berkshire_cover(sample.replace("Class B","Class C"),"2026-11-07","test") is None
     print("PASS exact fiscal-period capex and stale/multi-class market cap regression",flush=True)
 
 def main():
@@ -543,6 +602,13 @@ def main():
                     for k in oldkeys:
                         rec.pop(k,None)
                     fields=[key for key in financials if key!="meta"]
+                    old_classes=rec.get("shareClasses")
+                    # Prior valid, newer class disclosure must never regress on
+                    # a temporary SEC outage. Capture from pre-refresh cache.
+                    old_classes=results.get(ticker,{}).get("shareClasses") or old_classes
+                    if old_classes and financials.get("shareClasses") and old_classes.get("date","")>financials["shareClasses"]["date"]:
+                        financials["shareClasses"]=old_classes
+                        financials["meta"]["fields"]["shares"]={"end":old_classes["date"],"filed":old_classes["filed"],"tag":"SEC filing cover, Class A and B","source":old_classes["source"],"note":"last newer verified disclosure retained"}
                     rec.update(financials)
                     rec["financialMeta"]=financials["meta"]
                     rec["_secFields"]=fields

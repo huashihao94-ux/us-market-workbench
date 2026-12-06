@@ -7,6 +7,7 @@ on:
     paths:
       - 'scripts/update_data.py'
       - 'scripts/shiller_cape.py'
+      - 'scripts/us_risk_monitor.py'
       - '.github/workflows/update.yml'
   schedule:
     - cron: '17 13-23 * * 1-5'
@@ -33,7 +34,9 @@ jobs:
       - name: Install dependency
         run: python -m pip install "requests>=2.31,<3" "xlrd>=2.0,<3"
       - name: Fetch market history and compute metrics
-        run: python scripts/update_data.py
+        run: |
+          python -m py_compile scripts/us_risk_monitor.py scripts/update_data.py
+          python scripts/update_data.py
       - name: Publish computed data
         run: |
           git config user.name "github-actions[bot]"

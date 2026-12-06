@@ -3,6 +3,8 @@
 "use strict";
 const KEY="us-stock-watch-categories-v1", LIMIT=5000;
 const GROWTH_MIN_CAP=20, GROWTH_MAX_CAP=999, GROWTH_RATE=30;
+// These issuers require backend filing/FX/split normalization; never bypass it with raw browser SEC fields.
+const BACKEND_ONLY=new Set(["CRWD","AVGO","NVDA","CNQ","BRK-B","BRK-A","MU"]);
 const GROWTH_PE_MIN=70, GROWTH_PE_MAX=90;
 const CONSUMER_ROE_MIN=20;
 const TYPE={giant:{name:"巨无霸",note:"市值超过5000亿美元，TTM PE分档"},
@@ -617,7 +619,8 @@ function renderDetails(){
   cell("ROE（年报口径）",f.roe,"%",period(r,"roe"))+
   cell("最近完整财年营业收入",f.revenue,"亿美元",period(r,"revenue"))+
   cell("年度净利润",f.income,"亿美元",period(r,"netIncome"))+
-  cell("自由现金流",verifiedFCF(r),"亿美元",period(r,"fcf"))+
+  cell("自由现金流（经营现金流减PP&E资本开支）",verifiedFCF(r),"亿美元",period(r,"fcf"))+
+  (value(r.companyFCF)!==null?cell("公司披露自由现金流（另列口径）",value(r.companyFCF),"亿美元",period(r,"companyFCF")):"")+
   cell("净资产",f.eq,"亿美元",period(r,"equity"))+
   cell("历史营收增长率",value(r.historicalRevenueGrowth),"%","已发生，不是预测")+
   (s.type==="cigar"?
@@ -628,6 +631,9 @@ function renderDetails(){
    cell("EBITDA近似值",value(r.ebitda),"亿美元",period(r,"ebitda")):"")+
   '</div><div class="note">数据来源：'+esc(secs)+
   '. 年度EPS、年报ROE、收入和净利润不一定是最近季度或TTM口径。'+
+  (r.reportCurrency==="CAD"?" 原财报币种CAD；"+(r.fx?"按 "+esc(r.fx.date)+" 央行汇率 "+esc(r.fx.CADperUSD)+" CAD/USD 统一折算美元（非美元原始财报）；TTM与年报均保留原期间。":"汇率缺失，美元财务值不展示。"):"")+
+  (r.splitBasis?" EPS已按核实的拆股口径处理。":"")+
+  (r.financialMeta?.fields?.companyFCF?.note?" 公司FCF口径："+esc(r.financialMeta.fields.companyFCF.note)+"。":"")+
   (foreign?' 最新读取异常：'+esc(foreign):"")+'</div>'+growthPlot(s,f)+burryPlot(s,f)+
   '<h3>'+(s.type==="consumer"?"消费股：估值隐含增长率与ROE":"你的目标与当前比较")+'</h3><div class="compare-list">'+statuses(s,f)+'</div>'+
   (model?'<h3>你设定的预测／目标</h3><p class="small muted">未来增长率、行业估值上限等预测值不会凭空从历史报表推算。</p><div class="editor">'+model+'</div>':'')+
@@ -672,7 +678,7 @@ async function getData(file){
 function applyPublishedStock(ticker,incoming){
  const old=stocks.get(ticker);
  const preferOld=(old?.financialMeta?.updatedAt||"")>(incoming.financialMeta?.updatedAt||"");
- const merged=preferOld?mergeRecords(incoming,old):mergeRecords(old,incoming);
+ const merged=BACKEND_ONLY.has(ticker)&&incoming.financialMeta?{...incoming}:preferOld?mergeRecords(incoming,old):mergeRecords(old,incoming);
  const quote=(old?.priceDate||"")>(incoming.priceDate||"")?old:incoming;
  for(const key of ["price","priceDate","priceSource","priceHistory","low52"]){
   if(quote?.[key]!=null)merged[key]=quote[key];
@@ -954,7 +960,7 @@ async function loadOnDemand(ticker,force=false){
      }
    })());
   }
-  if(!hasHistory||(force&&!history?.reportedEPS?.length)){
+  if(!BACKEND_ONLY.has(ticker)&&(!hasHistory||(force&&!history?.reportedEPS?.length))){
    tasks.push((async()=>{
      const cik=sym.cik||old.financialMeta?.cik||({DXCM:1093557,ZEPP:1720446})[ticker];
      if(!cik){errors.push("SEC缺少CIK映射");return;}

@@ -38,7 +38,8 @@ for(const [pe,expected] of [[69.99,false],[70,true],[89.99,true],[90,false],[nul
  assert.equal(m.overall,expected,`overall PE=${pe}`);
 }
 assert.equal(make("TEST","growth",annual,{},200,80,80).growth.overall,true);
-const good=make("TEST","growth",{...annual,roe:24,fcf:2,revenue:16,netIncome:14}, {},200,80,80);
+const fiscalMeta={fields:{cfo:{start:"2025-01-01",end:"2025-12-31"},capex:{start:"2025-01-01",end:"2025-12-31"}}};
+const good=make("TEST","growth",{...annual,roe:24,fcf:2,cfo:3,capex:1,financialMeta:fiscalMeta,revenue:16,netIncome:14}, {},200,80,80);
 assert.ok(Math.abs(good.growth.epsCagr-((14/5)**(1/3)-1)*100)<0.0001);
 assert.ok(Math.abs(good.growth.revenueCagr-((14/5)**(1/3)-1)*100)<0.0001);
 assert.match(good.growthStatus,/① 成长性：增长是否持续/);
@@ -58,6 +59,12 @@ assert.equal(make("TEST","growth",{annualHistory:{netIncome:income}}, {},200,80,
 // The deployed SEC cache already includes Uber's historic profits; all years
 // must survive a partial on-demand refresh and display as annual year labels.
 const cachedStocks=require(path.resolve(__dirname,"..","fundamentals.json")).stocks;
+const verify=new Function("r",models+"\nreturn {cap:verifiedCap(r),fcf:verifiedFCF(r)};");
+const nvda=cachedStocks.NVDA,brk=cachedStocks["BRK-B"];
+assert.ok(Math.abs(verify(nvda).fcf-966.76)<0.0001,"NVDA FY2026 matching cash flows");
+assert.ok(verify(brk).cap>12000&&verify(brk).cap<13000,"BRK dual class cap from dated share disclosures");
+assert.equal(verify({...nvda,financialMeta:{fields:{cfo:{start:"2025-01-27",end:"2026-01-25"},capex:{start:"2011-01-31",end:"2012-01-29"}}}}).fcf,null);
+assert.equal(verify({...brk,shareClasses:undefined}).cap,null);
 const uber=cachedStocks.UBER;
 assert.ok(uber?.annualHistory?.netIncome?.length>=5,"Uber SEC history must be cached");
 const u=make("UBER","growth",uber,{},100,39.03,66.35);
@@ -96,7 +103,7 @@ const prices=Array.from({length:220},(_,i)=>[
  new Date(Date.UTC(2025,0,1+i)).toISOString().slice(0,10),
  10.1+i*0.006
 ]);
-const burryRecord={cash:10,debt:5,ebitda:10,fcf:6,
+const burryRecord={cash:10,debt:5,ebitda:10,fcf:6,cfo:8,capex:2,financialMeta:fiscalMeta,
  currentAssets:100,liabilities:20,low52:10,priceHistory:prices};
 const b=make("TEST","cigar",burryRecord,{},50,15,11);
 assert.ok(Math.abs(b.burry.evToEbitda-4.5)<1e-8);

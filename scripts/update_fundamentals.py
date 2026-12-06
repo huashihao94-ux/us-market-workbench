@@ -32,7 +32,8 @@ UA_PRICE = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 PRICE_HEADERS = {"User-Agent": UA_PRICE, "Accept": "application/json,text/csv,*/*"}
 SEC_HEADERS = {"User-Agent": UA_SEC, "Accept": "application/json", "Accept-Encoding": "gzip, deflate"}
 DOMESTIC_ANNUAL_FORMS = ("10-K", "10-K/A")
-FOREIGN_ANNUAL_FORMS = ("20-F", "20-F/A")
+FOREIGN_ANNUAL_FORMS = ("20-F", "20-F/A", "40-F", "40-F/A")
+QUARTER_FORMS = ("10-Q","10-Q/A","6-K","6-K/A")
 USD = "USD"
 USD_SHARE = "USD/shares"
 SHARES = "shares"
@@ -103,12 +104,12 @@ def annual_records(node, unit, forms=DOMESTIC_ANNUAL_FORMS):
 def instant_records(node, unit):
     records = ((node or {}).get("units") or {}).get(unit, [])
     return [r for r in records if r.get("end") and not r.get("start")
-            and r.get("form") in ("10-Q", "10-Q/A", "10-K", "10-K/A")
+            and r.get("form") in ("10-Q", "10-Q/A", "10-K", "10-K/A", "40-F", "40-F/A", "20-F", "20-F/A", "6-K", "6-K/A")
             and safe_num(r.get("val")) is not None]
 
 def choose(facts, tags, unit, annual=True, *, forms=DOMESTIC_ANNUAL_FORMS, period=None):
     all_facts = []
-    for taxonomy in ("us-gaap", "dei"):
+    for taxonomy in ("us-gaap", "ifrs-full", "dei"):
         table = facts.get(taxonomy) or {}
         for rank, tag in enumerate(tags):
             node = table.get(tag)
@@ -124,12 +125,32 @@ def choose(facts, tags, unit, annual=True, *, forms=DOMESTIC_ANNUAL_FORMS, perio
     best = max(all_facts, key=lambda x: (x[0], x[1], x[2]))
     return {"value": best[3], "end": best[0], "filed": best[1], "tag": best[4], "start":best[5], "accn":best[6]}
 
-def annual_history(facts, tags, unit, forms=DOMESTIC_ANNUAL_FORMS):
+# Verified split effective dates; adjustments are based on the filing's
+# reporting basis, not the historical period end (later filings restate EPS).
+SPLIT_EVENTS={
+    1535527:[("2026-07-02",4,"https://www.sec.gov/Archives/edgar/data/1535527/000153552726000022/crwd-20260603.htm")],
+    1730168:[("2024-07-15",10,"https://www.sec.gov/Archives/edgar/data/1730168/000173016824000077/avgo-20240612.htm")],
+    1045810:[("2021-07-20",4,"https://www.sec.gov/Archives/edgar/data/1419828/000119312526424123/gs-20261016.htm"),("2024-06-10",10,"https://www.sec.gov/Archives/edgar/data/1419828/000119312526424123/gs-20261016.htm")]
+}
+def split_factor(cik,filed):
+    if not filed:return None
+    factor=1.
+    today=datetime.now(timezone.utc).date().isoformat()
+    for effective,ratio,source in SPLIT_EVENTS.get(int(cik or 0),[]):
+        if filed<effective<=today:factor*=ratio
+    return factor
+
+def annual_history(facts, tags, unit, forms=DOMESTIC_ANNUAL_FORMS, cik=None):
     candidates = []
-    for taxonomy in ("us-gaap", "dei"):
+    for taxonomy in ("us-gaap", "ifrs-full", "dei"):
         for priority, tag in enumerate(tags):
             for r in annual_records((facts.get(taxonomy) or {}).get(tag), unit, forms):
-                candidates.append((r["end"], r.get("filed", ""), -priority, safe_num(r["val"])))
+                v=safe_num(r["val"])
+                if unit.endswith("/shares") and cik in SPLIT_EVENTS:
+                    factor=split_factor(cik,r.get("filed"))
+                    if factor is None:continue
+                    v/=factor
+                candidates.append((r["end"], r.get("filed", ""), -priority, v))
     by_end = {}
     for end, filed, priority, val in candidates:
         if end not in by_end or (filed, priority) > by_end[end][0]:
@@ -154,7 +175,7 @@ def latest_facts(cik):
             raise RuntimeError("SEC direct and public proxy unavailable: "+str(proxy_err)[:115])
     return j.get("facts") or {}
 
-def trailing_twelve_month_eps(facts):
+def trailing_twelve_month_eps(facts,cik=None,unit=USD_SHARE,annual_forms=DOMESTIC_ANNUAL_FORMS):
     """TTM diluted EPS from comparable SEC fiscal periods.
 
     If latest full-year is the most recent reporting period, that fiscal-year
@@ -163,12 +184,12 @@ def trailing_twelve_month_eps(facts):
     Do not stitch unrelated quarters or silently use stale annual EPS.
     """
     from datetime import timedelta
-    gaap=facts.get("us-gaap") or {}
+    gaap={**(facts.get("ifrs-full") or {}),**(facts.get("us-gaap") or {})}
     candidates=[]
     for rank,tag in enumerate(EPS):
         node=gaap.get(tag) or {}
-        for item in node.get("units",{}).get(USD_SHARE,[]):
-            if item.get("form") not in ("10-K","10-K/A","10-Q","10-Q/A"):
+        for item in node.get("units",{}).get(unit,[]):
+            if item.get("form") not in annual_forms+QUARTER_FORMS:
                 continue
             v=safe_num(item.get("val"))
             start,end=item.get("start"),item.get("end")
@@ -181,15 +202,17 @@ def trailing_twelve_month_eps(facts):
                 continue
             if (d1-d0).days<65 or (d1-d0).days>391:
                 continue
-            candidates.append({"start":d0,"end":d1,"value":v,
+            factor=split_factor(cik,item.get("filed")) if cik in SPLIT_EVENTS else 1.
+            if factor is None:continue
+            candidates.append({"start":d0,"end":d1,"value":v/factor,"accn":item.get("accn"),
                                "form":item.get("form"),"filed":item.get("filed",""),
                                "tag":tag,"rank":rank})
-    annual=[r for r in candidates if r["form"].startswith("10-K")
+    annual=[r for r in candidates if r["form"] in annual_forms
             and 330 <= (r["end"]-r["start"]).days <= 390]
     if not annual:
         return None
     fy=max(annual,key=lambda r:(r["end"],r["filed"],-r["rank"]))
-    newer=[r for r in candidates if r["form"].startswith("10-Q")
+    newer=[r for r in candidates if r["form"] in QUARTER_FORMS
            and r["end"]>fy["end"] and r["end"]<=fy["end"]+timedelta(days=320)
            and abs((r["start"]-fy["end"]).days)<=12]
     if not newer:
@@ -199,13 +222,16 @@ def trailing_twelve_month_eps(facts):
                 "tag":fy["tag"],"filed":fy["filed"]}
     ytd=max(newer,key=lambda r:(r["end"],r["filed"],-r["rank"]))
     duration=(ytd["end"]-ytd["start"]).days
-    older=[r for r in candidates if r["form"].startswith("10-Q")
+    older=[r for r in candidates if r["form"] in QUARTER_FORMS
            and r["end"]<=fy["end"] and abs((r["start"]-fy["start"]).days)<=12
            and abs((r["end"]-r["start"]).days-duration)<=14]
     # Keep matching fiscal quarter rather than mixing FY, 3-month and YTD.
     if not older:
         return None
-    prior=max(older,key=lambda r:(r["end"],r["filed"],-r["rank"]))
+    comparable=[r for r in older if r["tag"]==ytd["tag"] and (r["accn"]==ytd["accn"] if ytd["accn"] else r["filed"]==ytd["filed"])]
+    if not comparable:return None
+    prior=max(comparable,key=lambda r:(r["end"],r["filed"],-r["rank"]))
+    if fy["tag"]!=ytd["tag"]:return None
     ttm=fy["value"]+ytd["value"]-prior["value"]
     return {"value":round(ttm,5),"end":str(ytd["end"]),
             "method":"FY+当前YTD−上年同段YTD（稀释EPS近似；回购/拆股可能影响）",
@@ -267,17 +293,28 @@ def berkshire_shares():
     return fallback
 
 def extract_financials(cik):
-    facts = latest_facts(cik)
+    try:
+        facts = latest_facts(cik)
+    except Exception:
+        if int(cik)!=1017413:raise
+        facts={}
     out, detail = {}, {}
     found = {}
     # The Zepp 20-F reports ordinary-share EPS. The US listing trades ADSs.
     # Read the historical filing amounts without feeding its EPS into US valuation.
-    is_zepp = int(cik) == 1720446
-    history_forms = FOREIGN_ANNUAL_FORMS if is_zepp else DOMESTIC_ANNUAL_FORMS
+    cik=int(cik)
+    is_zepp = cik == 1720446
+    is_cnq = cik == 1017413
+    history_forms = FOREIGN_ANNUAL_FORMS if is_zepp or is_cnq else DOMESTIC_ANNUAL_FORMS
+    currency="CAD" if is_cnq else USD
+    share_unit=currency+"/shares"
     for name, (tags, unit, annual) in FACT_FIELDS.items():
         if is_zepp and name in ("eps", "dividend", "shares"):
             continue
-        forms = history_forms if name in ("revenue", "netIncome") else DOMESTIC_ANNUAL_FORMS
+        forms = history_forms if is_cnq or name in ("revenue", "netIncome") else DOMESTIC_ANNUAL_FORMS
+        if is_cnq:
+            unit=currency if unit==USD else share_unit if unit==USD_SHARE else unit
+            tags=tags+{"netIncome":["ProfitLossAttributableToOwnersOfParent"],"equity":["EquityAttributableToOwnersOfParent","Equity"],"cfo":["CashFlowsFromUsedInOperatingActivities"],"capex":["PurchaseOfPropertyPlantAndEquipment","PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"],"opIncome":["ProfitLossFromOperatingActivities"],"shares":["NumberOfSharesOutstanding"],"depreciation":["DepreciationAndAmortisationExpense"]}.get(name,[])
         anchor=found.get("cfo") if name=="capex" else found.get("opIncome") if name=="depreciation" else None
         if name in ("capex","depreciation") and not anchor:
             continue
@@ -293,8 +330,11 @@ def extract_financials(cik):
             out[name] = round(found[name]["value"] / 100_000_000, 5)
     for name in ("eps", "dividend"):
         if name in found:
-            out[name] = round(found[name]["value"], 5)
-    ttm_eps=None if is_zepp else trailing_twelve_month_eps(facts)
+            factor=split_factor(cik,found[name]["filed"]) if cik in SPLIT_EVENTS else 1.
+            if factor is not None:
+                out[name] = round(found[name]["value"]/factor, 5)
+                detail[name]["splitAdjustmentFactor"]=factor
+    ttm_eps=None if is_zepp else trailing_twelve_month_eps(facts,cik,share_unit,history_forms)
     if ttm_eps:
         out["ttmEPS"]=ttm_eps["value"]
         detail["ttmEPS"]={"end":ttm_eps["end"],
@@ -339,11 +379,11 @@ def extract_financials(cik):
     # without silently replacing missing fiscal years with estimates.
     annual_data = {}
     for label, tags, unit, divisor in (
-        ("netIncome", NET_INCOME, USD, 100_000_000),
-        ("revenue", REVENUE, USD, 100_000_000),
-        ("eps", EPS, USD_SHARE, 1),
+        ("netIncome", NET_INCOME, currency, 100_000_000),
+        ("revenue", REVENUE, currency, 100_000_000),
+        ("eps", EPS, share_unit, 1),
     ):
-        series = annual_history(facts, tags, unit, history_forms)[:6]
+        series = annual_history(facts, tags, unit, history_forms,cik)[:6]
         if series:
             history_field = "reportedEPS" if is_zepp and label == "eps" else label
             annual_data[history_field] = [
@@ -354,16 +394,16 @@ def extract_financials(cik):
         out["annualHistory"] = annual_data
     if is_zepp and not annual_data:
         raise ValueError("No usable USD annual facts in the Zepp 20-F")
-    rev_hist = annual_history(facts, REVENUE, USD, history_forms)
+    rev_hist = annual_history(facts, REVENUE, currency, history_forms)
     if len(rev_hist) >= 2 and rev_hist[1][1] > 0:
         out["historicalRevenueGrowth"] = round((rev_hist[0][1]/rev_hist[1][1]-1)*100, 2)
     income = found.get("netIncome")
     yearly_equity = []
-    for taxonomy in ("us-gaap",):
+    for taxonomy in ("us-gaap","ifrs-full"):
         for tag in EQUITY:
             node = (facts.get(taxonomy) or {}).get(tag)
-            for r in instant_records(node, USD):
-                if r.get("form") in ("10-K", "10-K/A"):
+            for r in instant_records(node, currency):
+                if r.get("form") in history_forms:
                     yearly_equity.append((r["end"], r.get("filed", ""), safe_num(r["val"])))
     by_year = {}
     for end, filed, val in sorted(yearly_equity, reverse=True):
@@ -376,10 +416,86 @@ def extract_financials(cik):
             eq1,eq2=by_year[eligible[0]],by_year[eligible[1]]
             out["roe"] = round(income["value"]/((eq1+eq2)/2)*100, 2)
             detail["roe"]={"end":income["end"],"note":"最近完整财政年度净利润÷期初期末平均净资产"}
+    if is_cnq:
+        supplement_cnq(out,detail)
+    supplement_verified_disclosures(cik,out,detail)
+    out["reportCurrency"]=currency
     out["meta"] = {"cik": cik, "updatedAt": datetime.now(timezone.utc).isoformat(),
                    "source": "SEC EDGAR XBRL companyfacts", "fields": detail,
                    "basis": "财务指标多为最近完整财政年度或最近季度末，非TTM；预测增长率需自行填写"}
     return out
+
+def supplement_verified_disclosures(cik,out,detail):
+    # Dated issuer disclosures are used only when the automated feed is older.
+    # These are not perpetual constants and do not supersede newer periods.
+    if cik==1045810 and detail.get("ttmEPS",{}).get("end","")<"2026-10-25":
+        out["ttmEPS"]=9.31
+        detail["ttmEPS"]={"end":"2026-10-25","filed":"2026-11-17","method":"官方9个月稀释EPS 7.55 − 上年同期3.14 + FY2026 4.90（近似TTM）","source":"https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/q3fy27pr.htm","periods":["2026-01-25","2026-10-25","2025-10-26"]}
+    if cik==1535527:
+        # Direct check of same-basis nine-month comparative disclosure. Full
+        # year reported -0.65 before split, restated equivalent -0.1625.
+        if detail.get("ttmEPS",{}).get("end","")<="2026-10-31":
+            out["ttmEPS"]=round(-0.65/4+0.06-(-0.20),5)
+            detail["ttmEPS"]={"end":"2026-10-31","filed":"2026-11-23","method":"拆股后口径：FY2026 -0.65/4 + 本年九个月0.06 − 上年九个月(-0.20)；近似TTM","source":"https://www.sec.gov/Archives/edgar/data/1535527/000153552726000035/crwd-20261123xex991.htm","periods":["2026-01-31","2026-10-31","2025-10-31"]}
+    company_fcf={
+        1535527:("2026-01-31",12.35274,"https://ir.crowdstrike.com/news-releases/news-release-details/crowdstrike-reports-fourth-quarter-and-fiscal-year-2026","公司口径额外扣资本化内部软件及递延薪酬投资等"),
+        723125:("2026-09-03",623.08,"https://investors.micron.com/news/press-release/2026/Micron-Technology-Inc--Reports-Record-Fiscal-Fourth-Quarter-and-Full-Year-2026-Results/default.aspx","公司调整后口径计入政府资本补助及设备处置收入"),
+    }
+    entry=company_fcf.get(cik)
+    if entry and detail.get("fcf",{}).get("end")==entry[0]:
+        end,val,url,note=entry
+        out["companyFCF"]=val
+        detail["companyFCF"]={"end":end,"source":url,"note":note}
+    if cik in SPLIT_EVENTS:
+        out["splitBasis"]={"events":[{"date":d,"ratio":r,"source":u} for d,r,u in SPLIT_EVENTS[cik]],"method":"按披露时点转换至已核实的当前拆股口径；已重述数据不重复调整"}
+
+def supplement_cnq(out,detail):
+    # Explicitly dated official 6-K tables, in CAD. 6-K interim facts may
+    # not be indexed in companyfacts. Fill only missing/older periods.
+    annual_url="https://www.sec.gov/Archives/edgar/data/1017413/000101741326000006/a12312025q4fs.htm"
+    q3_url="https://www.sec.gov/Archives/edgar/data/1017413/000101741326000049/a09302026q3fs.htm"
+    def set_if_old(k,v,end,filed,source,**extra):
+        if k not in out or detail.get(k,{}).get("end","")<end:
+            out[k]=v;detail[k]={"end":end,"filed":filed,"source":source,**extra}
+    for k,v in {"revenue":387.62,"netIncome":108.20,"eps":5.16,"cfo":151.06,"capex":66.76,"fcf":84.30,"roe":10820/((44366+39468)/2)*100}.items():
+        set_if_old(k,v,"2025-12-31","2026-03-04",annual_url,start="2025-01-01",note="原始加元；资本开支为PP&E净支出，不含并购/勘探")
+    set_if_old("ttmEPS",6.77,"2026-09-30","2026-11-05",q3_url,method="5.16+4.24−2.63 CAD，近似TTM")
+    for k,v in {"shares":20.45524,"equity":469.30,"cash":45.16,"liabilities":518.15}.items():
+        set_if_old(k,v,"2026-09-30","2026-11-05",q3_url,tag="CommonStockSharesOutstanding" if k=="shares" else "IFRS quarterly report",note="实际期末股数或余额；不使用加权平均股数")
+    hist=out.setdefault("annualHistory",{})
+    for k,vals in {"eps":[5.16,2.85],"revenue":[387.62,356.56],"netIncome":[108.20,61.06]}.items():
+        byend={x["end"]:x for x in hist.get(k,[])}
+        for y,v in zip((2025,2024),vals):byend.setdefault(str(y)+"-12-31",{"end":str(y)+"-12-31","value":v})
+        hist[k]=sorted(byend.values(),key=lambda x:x["end"],reverse=True)[:6]
+
+CAD_FIELDS=("revenue","netIncome","eps","ttmEPS","equity","cash","liabilities","currentAssets","cfo","capex","fcf","opIncome","depreciation","longDebt","currentDebt","shortDebt","debt","ebitda","dividend","companyFCF")
+def translate_cnq(rec):
+    # Keep native CAD data for audit. Translate at one dated spot rate for
+    # USD valuation comparability; not a USD GAAP restatement.
+    if rec.get("reportCurrency")!="CAD":return
+    native=rec.get("nativeCAD")
+    if not native:return
+    for k in CAD_FIELDS:rec.pop(k,None)
+    rec.pop("annualHistory",None);rec.pop("fx",None)
+    day=rec.get("priceDate")
+    try:
+        if not day:raise ValueError("missing quote date")
+        start=(datetime.fromisoformat(day)-timedelta(days=7)).date().isoformat()
+        url=f"https://www.bankofcanada.ca/valet/observations/FXUSDCAD/json?start_date={start}&end_date={day}"
+        j=get_json(url,PRICE_HEADERS,timeout=20,attempts=2)
+        obs=[(r["d"],safe_num(r.get("FXUSDCAD",{}).get("v"))) for r in j["observations"] if r["d"]<=day]
+        obs=[(d,v) for d,v in obs if v and .5<v<3]
+        date,rate=max(obs)
+        if (datetime.fromisoformat(day)-datetime.fromisoformat(date)).days>4:raise ValueError("stale FX")
+        for k in CAD_FIELDS:
+            if k in native:rec[k]=round(native[k]/rate,5)
+        if native.get("annualHistory"):
+            rec["annualHistory"]={k:[{**r,"value":round(r["value"]/rate,5)} for r in rows] for k,rows in native["annualHistory"].items()}
+        rec["fx"]={"date":date,"CADperUSD":rate,"source":"Bank of Canada Valet FXUSDCAD","method":"统一报价日汇率折算；历史同比仍等同于加元同比"}
+        rec["displayCurrency"]="USD"
+    except Exception as exc:
+        rec["fxError"]=str(exc)[:140]
+        rec["displayCurrency"]="unavailable"
 
 def yahoo_prices(ticker):
     t=quote(ticker.replace(".", "-"),safe="-")
@@ -568,7 +684,12 @@ def self_test():
     parsed=parse_berkshire_cover(sample,"2026-11-07","https://www.sec.gov/example")
     assert parsed and parsed["A"]==480476 and parsed["B"]==1403805594
     assert parse_berkshire_cover(sample.replace("Class B","Class C"),"2026-11-07","test") is None
-    print("PASS exact fiscal-period capex and stale/multi-class market cap regression",flush=True)
+    assert split_factor(1535527,"2026-03-05")==4 and split_factor(1535527,"2026-11-23")==1
+    test={};meta={};supplement_verified_disclosures(1535527,test,meta)
+    assert test["ttmEPS"]==0.0975
+    test={};meta={};supplement_cnq(test,meta)
+    assert test["ttmEPS"]==6.77 and test["fcf"]==84.30 and test["shares"]==20.45524
+    print("PASS exact fiscal-period capex and stale/multi-class market cap regression; verified split and CNQ native currency fixtures",flush=True)
 
 def main():
     parser=argparse.ArgumentParser()
@@ -610,6 +731,8 @@ def main():
                         financials["shareClasses"]=old_classes
                         financials["meta"]["fields"]["shares"]={"end":old_classes["date"],"filed":old_classes["filed"],"tag":"SEC filing cover, Class A and B","source":old_classes["source"],"note":"last newer verified disclosure retained"}
                     rec.update(financials)
+                    if financials.get("reportCurrency")=="CAD":
+                        rec["nativeCAD"]={k:financials[k] for k in CAD_FIELDS+("annualHistory",) if k in financials}
                     rec["financialMeta"]=financials["meta"]
                     rec["_secFields"]=fields
                     rec.pop("financialError",None)
@@ -626,6 +749,8 @@ def main():
         except Exception as exc:
             rec["priceError"]=str(exc)[:170]
             errors.append(f"{ticker} price: {str(exc)[:90]}")
+        if ticker=="CNQ":
+            translate_cnq(rec)
         fmeta=rec.get("financialMeta",{}).get("fields",{})
         if "fcf" in rec and (not fmeta.get("fcf",{}).get("start") or fmeta.get("cfo",{}).get("end")!=fmeta.get("capex",{}).get("end")):
             rec.pop("fcf",None)

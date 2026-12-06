@@ -50,7 +50,7 @@ FACT_FIELDS = {
   "liabilities": (["Liabilities"], USD, False),
   "currentAssets": (["AssetsCurrent"], USD, False),
   "cfo": (["NetCashProvidedByUsedInOperatingActivities"], USD, True),
-  "capex": (["PaymentsToAcquirePropertyPlantAndEquipment"], USD, True),
+  "capex": (["PaymentsToAcquireProductiveAssets", "PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets", "PaymentsToAcquirePropertyPlantAndEquipment"], USD, True),
   "opIncome": (["OperatingIncomeLoss"], USD, True),
   "depreciation": (["DepreciationDepletionAndAmortization",
                      "DepreciationDepletionAndAmortizationPropertyPlantAndEquipment"], USD, True),
@@ -104,7 +104,7 @@ def instant_records(node, unit):
             and r.get("form") in ("10-Q", "10-Q/A", "10-K", "10-K/A")
             and safe_num(r.get("val")) is not None]
 
-def choose(facts, tags, unit, annual=True, *, forms=DOMESTIC_ANNUAL_FORMS):
+def choose(facts, tags, unit, annual=True, *, forms=DOMESTIC_ANNUAL_FORMS, period=None):
     all_facts = []
     for taxonomy in ("us-gaap", "dei"):
         table = facts.get(taxonomy) or {}
@@ -114,11 +114,13 @@ def choose(facts, tags, unit, annual=True, *, forms=DOMESTIC_ANNUAL_FORMS):
                 continue
             records = annual_records(node, unit, forms) if annual else instant_records(node, unit)
             for r in records:
-                all_facts.append((r["end"], r.get("filed", ""), -rank, safe_num(r["val"]), tag))
+                if period is not None and (r.get("start"),r["end"]) != period:
+                    continue
+                all_facts.append((r["end"], r.get("filed", ""), -rank, safe_num(r["val"]), tag, r.get("start"), r.get("accn")))
     if not all_facts:
         return None
     best = max(all_facts, key=lambda x: (x[0], x[1], x[2]))
-    return {"value": best[3], "end": best[0], "filed": best[1], "tag": best[4]}
+    return {"value": best[3], "end": best[0], "filed": best[1], "tag": best[4], "start":best[5], "accn":best[6]}
 
 def annual_history(facts, tags, unit, forms=DOMESTIC_ANNUAL_FORMS):
     candidates = []
@@ -220,10 +222,15 @@ def extract_financials(cik):
         if is_zepp and name in ("eps", "dividend", "shares"):
             continue
         forms = history_forms if name in ("revenue", "netIncome") else DOMESTIC_ANNUAL_FORMS
-        result = choose(facts, tags, unit, annual, forms=forms)
+        anchor=found.get("cfo") if name=="capex" else found.get("opIncome") if name=="depreciation" else None
+        if name in ("capex","depreciation") and not anchor:
+            continue
+        result = choose(facts, tags, unit, annual, forms=forms,period=(anchor["start"],anchor["end"]) if anchor else None)
         if result is not None:
             found[name] = result
-            detail[name] = {k: result[k] for k in ("end","filed","tag")}
+            detail[name] = {k: result.get(k) for k in ("start","end","filed","tag","accn")}
+        elif anchor:
+            detail[name]={"start":anchor["start"],"end":anchor["end"],"status":"missing_matching_period"}
     for name in ("revenue", "netIncome", "equity", "cash", "liabilities", "currentAssets",
                  "cfo", "capex", "opIncome", "depreciation", "longDebt", "currentDebt", "shortDebt"):
         if name in found:
@@ -240,23 +247,27 @@ def extract_financials(cik):
                            "periods":ttm_eps["periods"],
                            "tag":ttm_eps["tag"]}
 
-    if "shares" in found and found["shares"]["value"] > 0:
+    # SEC companyfacts undimensioned Berkshire share count is obsolete.
+    # Verified Q3 2026 10-Q cover page. Dated fallback, not a perpetual constant.
+    if int(cik)==1067983:
+        out["shareClasses"]={"A":480476,"B":1403805594,"conversionAtoB":1500,
+                            "date":"2026-10-28","filed":"2026-11-07",
+                            "source":"https://www.sec.gov/Archives/edgar/data/1067983/000119312526452412/brka-20260930.htm"}
+        detail["shares"]={"end":"2026-10-28","filed":"2026-11-07","tag":"10-Q cover, Class A and B","note":"A/B类股数，禁止使用2011年单一类别股数"}
+    elif "shares" in found and found["shares"]["value"] > 0:
         out["shares"] = round(found["shares"]["value"]/100_000_000, 6)
-    elif not is_zepp:
-        weighted = choose(facts, ["WeightedAverageNumberOfDilutedSharesOutstanding",
-                                  "WeightedAverageNumberOfSharesOutstandingBasic"], SHARES, True)
-        if weighted and weighted["value"] > 0:
-            out["shares"] = round(weighted["value"]/100_000_000, 6)
-            detail["shares"] = {k:weighted[k] for k in ("end","filed","tag")}
-            detail["shares"]["note"] = "年度加权平均股数，可能不等于当前流通在外股数"
     if "cfo" in found and "capex" in found:
-        out["fcf"] = round((found["cfo"]["value"]-abs(found["capex"]["value"]))/100_000_000, 5)
-        detail["fcf"] = {"end": found["cfo"]["end"],
-                        "note": "按年度经营现金流减资本支出估算；如期间不一致，应谨慎使用"}
+        c,cap=found["cfo"],found["capex"]
+        assert (c["start"],c["end"])==(cap["start"],cap["end"])
+        out["fcf"] = round((c["value"]-abs(cap["value"]))/100_000_000, 5)
+        detail["fcf"] = {"start":c["start"],"end":c["end"],"filed":max(c["filed"],cap["filed"]),
+                         "cfoTag":c["tag"],"capexTag":cap["tag"],"method":"同一完整财政年度经营现金流减资本支出，不等同于所有公司的非GAAP自由现金流"}
     if "opIncome" in found and "depreciation" in found:
-        out["ebitda"] = round((found["opIncome"]["value"]+found["depreciation"]["value"])/100_000_000, 5)
-        detail["ebitda"] = {"end": found["opIncome"]["end"],
-                            "note": "经营利润加折旧摊销的粗略代理，并非公司披露的调整后EBITDA"}
+        o,d=found["opIncome"],found["depreciation"]
+        assert (o["start"],o["end"])==(d["start"],d["end"])
+        out["ebitda"] = round((o["value"]+d["value"])/100_000_000, 5)
+        detail["ebitda"] = {"start":o["start"],"end":o["end"],"filed":max(o["filed"],d["filed"]),
+                            "note":"同一完整财政年度经营利润加折旧摊销的粗略代理"}
     # Don't treat unavailable debt as zero; combine only reported components.
     if any(x in found for x in ("longDebt", "currentDebt", "shortDebt")):
         long_d = found.get("longDebt", {}).get("value", 0)
@@ -450,10 +461,63 @@ def selected_tickers():
 def mappings():
     return {row[1].upper():row for row in load_file(SYMBOLS,{"rows":[]}).get("rows",[]) if len(row)>=2}
 
+def compute_market_cap(rec):
+    """Fail closed on obsolete or mismatched share counts. Units: USD 100M."""
+    for k in ("marketCap","marketCapNote","marketCapDate","marketCapShareDate"):
+        rec.pop(k,None)
+    price=safe_num(rec.get("price"))
+    pd=rec.get("priceDate")
+    ticker=str(rec.get("ticker","")).upper().replace(".","-")
+    classes=rec.get("shareClasses")
+    detail=rec.get("financialMeta",{}).get("fields",{}).get("shares",{})
+    share_date=classes.get("date") if classes and ticker in ("BRK-A","BRK-B") else detail.get("end")
+    try:
+        age=(datetime.fromisoformat(pd)-datetime.fromisoformat(share_date)).days
+    except (TypeError,ValueError):
+        return
+    if price is None or price<=0 or not 0<=age<=150:
+        rec["marketCapNote"]="缺少有效股价或股数超过150天；不显示未经核实市值"
+        return
+    if ticker in ("BRK-A","BRK-B"):
+        if not classes or classes.get("conversionAtoB")!=1500:
+            return
+        eq=classes["A"]*1500+classes["B"]
+        rec["shares"]=eq/100_000_000 if ticker=="BRK-B" else eq/1500/100_000_000
+        note="A+B全部股本按1:1500经济权益折算，再乘该类别收盘价；公司总市值估算，非两类实际价格精确加总；股数披露日 "+share_date
+    else:
+        if detail.get("tag") not in ("EntityCommonStockSharesOutstanding","CommonStockSharesOutstanding"):
+            return
+        note="最近有效SEC实际股数乘股价估算；股数披露日 "+share_date
+    shares=safe_num(rec.get("shares"))
+    if shares is not None and shares>0:
+        rec["marketCap"]=round(price*shares,4)
+        rec["marketCapNote"]=note
+        rec["marketCapDate"]=pd
+        rec["marketCapShareDate"]=share_date
+
+def self_test():
+    def fact(start,end,v):
+        return {"start":start,"end":end,"val":v,"form":"10-K","filed":"2026-02-25"}
+    facts={"us-gaap":{"PaymentsToAcquirePropertyPlantAndEquipment":{"units":{"USD":[fact("2011-01-31","2012-01-29",138735000)]}},"PaymentsToAcquireProductiveAssets":{"units":{"USD":[fact("2025-01-27","2026-01-25",6042000000)]}}}}
+    tags=FACT_FIELDS["capex"][0]
+    cap=choose(facts,tags,USD,period=("2025-01-27","2026-01-25"))
+    assert cap["value"]==6042000000 and (102718000000-cap["value"])/100000000==966.76
+    assert choose(facts,tags,USD,period=("2024-01-29","2025-01-26")) is None
+    r={"ticker":"BRK-B","price":581.95,"priceDate":"2026-12-04","shares":0.009415,"shareClasses":{"A":480476,"B":1403805594,"conversionAtoB":1500,"date":"2026-10-28"}}
+    compute_market_cap(r)
+    assert abs(r["marketCap"]-12363.641777283001)<0.001, r
+    stale={"ticker":"BRK-B","price":581.95,"priceDate":"2026-12-04","shares":0.009415,"marketCap":5.4791,"financialMeta":{"fields":{"shares":{"end":"2011-04-29"}}}}
+    compute_market_cap(stale)
+    assert "marketCap" not in stale
+    print("PASS exact fiscal-period capex and stale/multi-class market cap regression",flush=True)
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--mode",choices=("full","prices"),default="full")
+    parser.add_argument("--self-test",action="store_true")
     args=parser.parse_args()
+    if args.self_test:
+        self_test();return
     tickers=selected_tickers()
     if not tickers:
         raise RuntimeError("No tracked tickers")
@@ -496,9 +560,10 @@ def main():
         except Exception as exc:
             rec["priceError"]=str(exc)[:170]
             errors.append(f"{ticker} price: {str(exc)[:90]}")
-        if safe_num(rec.get("price")) and safe_num(rec.get("shares")) and rec["price"]>0 and rec["shares"]>0:
-            rec["marketCap"]=round(rec["price"]*rec["shares"],4) # 亿美元
-            rec["marketCapNote"]="按最近成功抓取的股价乘SEC披露股数估算，单位亿美元"
+        fmeta=rec.get("financialMeta",{}).get("fields",{})
+        if "fcf" in rec and (not fmeta.get("fcf",{}).get("start") or fmeta.get("cfo",{}).get("end")!=fmeta.get("capex",{}).get("end")):
+            rec.pop("fcf",None)
+        compute_market_cap(rec)
         return ticker,rec
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures=[pool.submit(work,t) for t in tickers]

@@ -6,6 +6,29 @@ const assert=require("node:assert/strict");
 
 const src=fs.readFileSync(path.resolve(__dirname,"..","stock_pool_v3.js"),"utf8");
 const tracked=require(path.resolve(__dirname,"..","tracked_symbols.json"));
+// User screenshot watchlist baseline, 2026-12-06: preserve all confirmed US-listed equity symbols.
+const screenshotWatchlist=["CRWD","TJX","TSLA","BRK-B","WMT","COST","ANT","RKLB","MRVL","AVGO","MU","SNDK","LITE","GOOG","NFLX","APP","CNQ","D","AEP","MOS","NTR","DJT","USAR","SNOW","ASML","LRCX","AMAT","KLAC","LTBR","PDD","TCOM","XOM","AMZN","VST","CCJ","CEG","KO","MSFT","META","SOFI","NVDA","SKHY","KTOS","ALB","NKE","CNC","IBKR","OLN","RUM","ISRG","XPEV","BABA","MO","AAPL","BRK-A","MSTR","CRCL"];
+assert.equal(new Set(tracked).size,tracked.length,"scheduled collection list must not contain duplicate symbols");
+for(const ticker of screenshotWatchlist)assert.ok(tracked.includes(ticker),ticker+" must remain in the scheduled collector");
+const nonEquity=["SPY","VOO","QQQ","QQQM","EWY","SOXL","SOXS","SNXX","GLD","IAU","SLV","USO","USOY","DBA","SGOV","MINT","JEPI","JEPQ","REMX","NLR","XBOT","NST","09992","KOSPI","OVX","US10Y","US30Y","FTXIN9"];
+for(const ticker of nonEquity)assert.ok(!tracked.includes(ticker),ticker+" requires a separate asset/market pipeline");
+const published=require(path.resolve(__dirname,"..","fundamentals.json")).stocks;
+for(const ticker of screenshotWatchlist){
+ const r=published[ticker];if(!r)continue; // new collections can be pending; never require a fabricated price
+ const m=r.financialMeta?.fields||{};
+ if(typeof r.fcf==="number"){
+  assert.ok(m.cfo?.start&&m.cfo.start===m.capex?.start&&m.cfo.end===m.capex?.end,ticker+" cash flow fiscal period mismatch");
+  assert.ok(Math.abs(r.cfo-Math.abs(r.capex)-r.fcf)<0.0001,ticker+" free cash flow arithmetic mismatch");
+ }
+ if(typeof r.marketCap==="number"){
+  const age=(Date.parse(r.priceDate)-Date.parse(m.shares?.end))/86400000;
+  assert.ok(Number.isFinite(age)&&age>=0&&age<=150,ticker+" stale share count");
+  assert.ok(Math.abs(r.price*r.shares-r.marketCap)<0.02,ticker+" capitalization arithmetic mismatch");
+ }
+ if(r.reportCurrency==="CAD"&&typeof r.ttmEPS==="number")assert.ok(r.fx?.CADperUSD>0&&r.nativeCAD&&r.displayCurrency==="USD",ticker+" must use verified CAD/USD conversion");
+}
+console.log("PASS watchlist uniqueness, 57 screenshot equity symbols and cached valuation integrity");
+
 assert.ok(tracked.includes("ALAB"),"ALAB must be picked up by the scheduled backend collector");
 assert.ok(tracked.includes("COST"),"Costco must remain scheduled for SEC and quote refresh");
 assert.match(src,/\["Costco Wholesale Corporation","COST","开市客 好市多 Costco",909832\]/,

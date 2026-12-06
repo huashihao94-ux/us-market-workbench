@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>美股投资决策中心</title>
+<style>
+:root{color-scheme:light;--ink:#183048;--sub:#64748b;--line:#dce4ec;--blue:#27668e;--green:#24775f;--red:#b04742;--amber:#93621d}*{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:var(--ink);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1140px;margin:auto;padding:24px}h1{font-size:30px;margin:0}h2{font-size:20px;margin:0 0 12px}h3{font-size:17px;margin:0 0 8px}p{margin:6px 0}small,.muted{color:var(--sub)}a{color:var(--blue)}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}button,select{font:inherit;color:var(--ink);background:white;border:1px solid var(--line);border-radius:8px;padding:9px 13px}button{cursor:pointer}button:disabled{opacity:.6}section,.panel{background:white;border:1px solid var(--line);border-radius:13px;padding:20px;margin:14px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.tile{border:1px solid var(--line);border-radius:10px;padding:13px}.big{font-size:28px;font-weight:650;font-variant-numeric:tabular-nums}.status{font-size:26px;font-weight:700}.warn{color:var(--amber)}.good{color:var(--green)}.bad{color:var(--red)}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:8px;border-bottom:1px solid var(--line);text-align:right}td:first-child,th:first-child{text-align:left}svg{width:100%;height:auto;display:block}.scroll{overflow-x:auto}ul{padding-left:20px}.bar{background:#e7edf3;height:8px;border-radius:10px;overflow:hidden}.bar i{display:block;height:100%;background:#397c9e}.tag{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:2px 8px;font-size:12px}footer{font-size:13px;color:var(--sub)}@media(max-width:580px){main{padding:12px}section{padding:14px}h1{font-size:24px}.grid{grid-template-columns:1fr}td,th{padding:6px;font-size:13px}}
+</style></head><body><main>
+<header><div><h1>美股投资决策中心</h1><p class="muted">市场趋势 · 入场观察 · 风险与估值 <span class="tag">V1</span></p></div><div><a href="workbench.html">原股票池</a>　<button id="refresh">刷新最新数据</button></div></header>
+<p id="updated" role="status">正在读取数据…</p>
+<section aria-live="polite"><h2>今日策略观察</h2><div id="signal" class="status muted">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">仅显示指数模型条件，不是个股交易指令，也不代表个人适合清仓或加仓。</p></section>
+<section><h2>两大指数 · 关键参考线</h2><div id="indices" class="grid"></div></section>
+<section><h2>200日均线及偏离曲线</h2><label>指数 <select id="which"><option value="sp500">标普500</option><option value="nasdaq">纳斯达克综合指数</option></select></label><p class="muted" id="chartnote"></p><div id="priceChart"></div><div id="devChart"></div></section>
+<section><h2>情绪、估值与利率</h2><div class="grid" id="risk"></div><p class="muted">不同指标按其实际观测日显示；估值日度推算不是正式当日财报估值。若日期早于指数收盘日，标注滞后。信用利差、实际利率、通胀补偿与NFCI尚未接入，不把缺失视为安全。</p><label>历史曲线 <select id="riskwhich"><option value="treasury">10年美债收益率</option><option value="cape">席勒PE（月度）</option><option value="pe">普通PE（月度）</option><option value="sharpe">标普252日夏普</option><option value="vix">VIX（现有缓存）</option></select></label><div id="riskChart"></div></section>
+<section><h2>规则及使用边界</h2><div class="scroll"><table><thead><tr><th>观察状态</th><th>判断条件</th></tr></thead><tbody><tr><td>持有观察</td><td>收盘高于MA200（趋势模型）</td></tr><tr><td>买入观察</td><td>纳指普通偏离≤−10%，MA200高于20个交易日前；仅新条件候选</td></tr><tr><td>持币等待</td><td>收盘低于MA200且没有新深跌候选</td></tr><tr><td>标普深跌研究</td><td>对数偏离≤−10%、−15%、−20%；独立统计观察，不直接套用纳指规则</td></tr></tbody></table></div><p>纳指原研究另外规定固定持有20个交易日、退出后偏离再下降5个百分点才允许再次抄底。V1仅展示当日条件，未复现完整持仓、退出与再入场状态机。标普与纳指信号不一致时分开显示，不合成无依据的概率。原研究历史结果不代表未来。</p><p>原始资料：用户提供的《纳斯达克200日均线策略》《标普500偏离度分析》及美债利率研究。指数价格源沿用原股票池；历史跨度以实际缓存为准。本站刷新重新读取已发布数据，不等同于实时交易行情或强制执行后台采集。</p></section>
+<footer>非自动交易平台 · 数据来源及日期逐项保留 · 不提供个性化仓位指令。</footer>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id), ok=x=>typeof x==="number"&&Number.isFinite(x), f=(v,n=2)=>ok(v)?v.toLocaleString("en-US",{minimumFractionDigits:n,maximumFractionDigits:n}):"—", pct=v=>ok(v)?(v>0?"+":"")+v.toFixed(2)+"%":"—", mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let data=null,models={},risks={};
+function calculate(x){
+ const a=x.recent;if(!Array.isArray(a)||a.length<220||a.some((r,i)=>!ok(r.v)||r.v<=0||!/^\d{4}-\d{2}-\d{2}$/.test(r.d)||(i&&r.d<=a[i-1].d))||a.at(-1).d!==x.asof||Math.abs(a.at(-1).v-x.price)>.02)throw Error("历史行情不完整或日期不一致");
+ const v=a.map(r=>r.v),m=mean(v.slice(-200)),prev=mean(v.slice(-220,-20)),price=v.at(-1);
+ if(!ok(x.ma200)||Math.abs(m-x.ma200)>.15)throw Error("MA200与后台值不一致");
+ const dev=100*(price/m-1),log=100*Math.log(price/m),slope=100*(m/prev-1),up=m>prev,deep=dev<=-10&&up;
+ const rs=v.slice(-22).slice(1).map((p,i)=>Math.log(p/v.slice(-22)[i])),avg=mean(rs),vol=Math.sqrt(rs.reduce((s,z)=>s+(z-avg)**2,0)/(rs.length-1)*252)*100;
+ const high=v.length>=252?Math.max(...v.slice(-252)):null,dd=high?100*(price/high-1):null;
+ const series=a.map((r,i)=>{let ma=i>=199?mean(v.slice(i-199,i+1)):null;return {d:r.d,price:r.v,ma,dev:ma?100*(r.v/ma-1):null,log:ma?100*Math.log(r.v/ma):null}});
+ return {price,m,prev,dev,log,slope,up,deep,dd,vol,series,state:price>m?"持有观察":price<m?"持币等待":"均线边界观察"};
+}
+function rank(rows,val){return rows?.length&&ok(val)?100*(rows.filter(r=>r.v<val).length+.5*rows.filter(r=>r.v===val).length)/rows.length:null}
+function chart(id,rows,sets,unit=""){
+ const pts=rows.filter(r=>sets.some(s=>ok(r[s.k])));if(!pts.length){$(id).textContent="历史数据不足";return}
+ const W=760,H=236,L=60,R=18,T=16,B=35, all=pts.flatMap(r=>sets.map(s=>r[s.k])).filter(ok),lo=Math.min(...all),hi=Math.max(...all),pad=(hi-lo||1)*.08,y0=lo-pad,y1=hi+pad;
+ const X=i=>L+i/(Math.max(1,pts.length-1))*(W-L-R),Y=v=>T+(y1-v)/(y1-y0)*(H-T-B);
+ let svg='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="历史曲线">';
+ for(let j=0;j<5;j++){const val=y0+(y1-y0)*j/4,y=Y(val);svg+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" stroke="#dce4ec"/><text x="'+(L-5)+'" y="'+(y+4)+'" text-anchor="end" font-size="11" fill="#64748b">'+esc(f(val,1)+unit)+'</text>'}
+ for(let j=0;j<4;j++){const i=Math.round(j*(pts.length-1)/3);svg+='<text x="'+X(i)+'" y="'+(H-10)+'" text-anchor="'+(j===0?"start":j===3?"end":"middle")+'" fill="#64748b" font-size="11">'+esc(pts[i].d)+'</text>'}
+ for(const s of sets){let path="",open=false;pts.forEach((r,i)=>{if(!ok(r[s.k])){open=false;return}path+=(open?"L":"M")+X(i).toFixed(2)+" "+Y(r[s.k]).toFixed(2)+" ";open=true});svg+='<path d="'+path+'" stroke="'+s.color+'" fill="none" stroke-width="1.8" '+(s.dash?'stroke-dasharray="5 4"':"")+'/>'}
+ $(id).innerHTML='<p class="muted">'+sets.map(s=>'<span style="color:'+s.color+'">● '+esc(s.name)+'</span>').join("　")+'</p>'+svg+'</svg>';
+}
+function renderCharts(){const k=$("which").value,m=models[k];if(!m)return;$("chartnote").textContent="可用日线："+m.series[0].d+" 至 "+m.series.at(-1).d+"；MA200需200条记录预热。";chart("priceChart",m.series,[{k:"price",name:"指数收盘",color:"#27668e"},{k:"ma",name:"200日均线",color:"#ad7835"}]);const a=m.series.filter(r=>ok(r.dev)).map(r=>({...r,zero:0,deep:-10}));chart("devChart",a,[{k:"dev",name:"普通偏离",color:"#27668e"},{k:"log",name:"对数偏离",color:"#76578f"},{k:"zero",name:"零线",color:"#777777",dash:true},{k:"deep",name:"−10%参考线",color:"#b04742",dash:true}],"%")}
+function riskChart(){const x=risks[$("riskwhich").value];if(!x?.history?.length){$("riskChart").textContent="暂无历史";return}const a=x.history;chart("riskChart",a,[{k:"v",name:$("riskwhich").selectedOptions[0].text,color:"#27668e"}]);}
+function render(d){
+ const a=d.indices||{},r=d.riskMonitor||{};models={};let errors=[];
+ for(const k of ["sp500","nasdaq"])try{models[k]=calculate(a[k])}catch(e){errors.push(k+"："+e.message)}
+ const date=a.sp500?.asof,age=(Date.now()-Date.parse(date+"T21:00:00Z"))/864e5;
+ const valid=Object.keys(models).length===2&&date===a.nasdaq.asof&&age>=-1&&age<=5&&!a.sp500.stale&&!a.nasdaq.stale&&d.status==="ok";
+ $("updated").textContent="指数观测日："+(date||"未知")+" · 后台发布时间："+(d.updatedAt||"未知")+(valid?"":" · 数据不足、过期或状态异常");
+ const sp=models.sp500,na=models.nasdaq;let signal="数据不足，暂停综合判断",reason="检查数据日期及来源。"+errors.join("；");
+ if(valid){if(na.deep){signal="买入条件观察";reason="纳指普通偏离≤−10%且MA200仍上行；仅新条件候选，未核验完整持仓状态。"}else if(sp.state==="持有观察"&&na.state==="持有观察"){signal="持有观察";reason="两大指数均在200日均线上方。"}else if(sp.state==="持币等待"&&na.state==="持币等待"){signal="持币等待观察";reason="两大指数均在200日均线下方，纳指新深跌条件未触发。"}else{signal="分歧 / 等待确认";reason="两个指数趋势状态不同或处于均线边界，分别观察。"}if(sp.log<=-10)reason+=" 标普已达到对数偏离深跌观察线。";}
+ $("signal").textContent=signal;$("signal").className="status "+(signal==="持有观察"?"good":"warn");$("reason").textContent=reason;
+ $("indices").innerHTML=["sp500","nasdaq"].map(k=>{const x=a[k],m=models[k];if(!m)return '<div class="tile">数据不足</div>';const threshold=m.m*(k==="sp500"?Math.exp(-.1):.9);
+ return '<div class="tile"><h3>'+esc(x.name)+'</h3><div class="big">'+f(m.price)+'</div><p class="'+(m.state==="持有观察"?"good":"warn")+'">'+(valid?esc(m.state):"数据待核验")+'</p><table><tr><td>200日均线</td><td>'+f(m.m)+'</td></tr><tr><td>普通偏离</td><td>'+pct(m.dev)+'</td></tr><tr><td>对数偏离</td><td>'+pct(m.log)+'</td></tr><tr><td>均线较20日前</td><td>'+pct(m.slope)+'</td></tr><tr><td>距252日高点</td><td>'+pct(m.dd)+'</td></tr><tr><td>21日年化波动</td><td>'+f(m.vol)+'%</td></tr><tr><td>−10%参考点位（按当日均线）</td><td>'+f(threshold)+'</td></tr></table><p>'+esc(k==="sp500"?"标普对数深跌观察："+(m.log<=-10?"达到":"未达到"):"纳指深跌候选："+(m.deep?"达到":"未达到"))+'</p><small>'+esc(x.asof+" · "+x.source)+'</small></div>'}).join("");
+ risks={treasury:r.treasury,cape:r.cape,pe:r.cape?.trailingPE,sharpe:r.sharpe?.sp500,vix:r.vix};
+ $("risk").innerHTML=[["vix","VIX恐慌指数",""],["treasury","10年期美债收益率","%"],["cape","席勒PE","倍"],["pe","普通PE（TTM）","倍"],["sharpe","标普252日滚动夏普",""]].map(([k,name,u])=>{const x=risks[k];if(!x)return '<div class="tile">'+name+'：暂无</div>';const est=x.estimate, val=est?.v??x.value, day=est?.d??x.asof, p=est?rank(x.history,val):x.percentile??rank(x.history,val);return '<div class="tile"><small>'+name+'</small><div class="big">'+f(val)+' '+u+'</div><p>'+esc(day)+(est?' · 估算（基准 '+esc(est.baseMonth)+'）':"")+(day<date?' · 滞后于指数':"")+(x.stale?" · 旧缓存":"")+'</p><small>'+ (ok(p)?'历史分位 '+f(p,1)+'%':'分位暂无')+'</small>'+(ok(p)?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,p))+'%"></i></div>':'')+'<small>'+esc(x.source||"原股票池数据")+'</small></div>'}).join("")+["实际利率 / 通胀补偿","高收益债信用利差","NFCI金融条件"].map(n=>'<div class="tile"><small>'+n+'</small><p>待接入 · 不参与信号</p></div>').join("");
+ renderCharts();riskChart();
+}
+async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
+$("refresh").onclick=load;$("which").onchange=renderCharts;$("riskwhich").onchange=riskChart;load();
+</script></body></html>

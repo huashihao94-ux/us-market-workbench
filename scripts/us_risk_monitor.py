@@ -97,6 +97,14 @@ def monitor(histories,prior=None):
         a,source=vix_series();a=[x for x in a if x[1]>0];b=a[-252:];v=a[-1][1]
         return dict(asof=a[-1][0],value=v,change=round(v-a[-2][1],2),mean5=round(st.mean(x[1] for x in a[-5:]),2),mean20=round(st.mean(x[1] for x in a[-20:]),2),percentile=percentile(b),high=peak(a),last30=next((d for d,x in reversed(a) if x>=30),None),history=packed(a[-90:]),source=source)
     safe("treasury",treasury);safe("vix",volatility)
+    # Government/central-bank series only; licensed ICE OAS is not redistributed.
+    def macro(code, source, frequency):
+        a=fred_series(code)
+        return dict(asof=a[-1][0],value=a[-1][1],history=packed(a),
+                    percentile=percentile(a),source=source,frequency=frequency)
+    safe("real10",lambda:macro("DFII10","Federal Reserve H.15 / FRED DFII10","daily"))
+    safe("breakeven10",lambda:macro("T10YIE","FRED T10YIE (inflation compensation, not pure expectations)","daily"))
+    safe("nfci",lambda:macro("NFCI","Federal Reserve Bank of Chicago / FRED NFCI","weekly"))
     try:rf=fred_series("DGS3MO")
     except Exception as e:
         result["errors"].append("risk-free: "+str(e)[:160]);rf=[]

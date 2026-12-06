@@ -45,13 +45,38 @@ function read(){
 function persist(){try{localStorage.setItem(KEY,JSON.stringify(items))}catch{$("saveInfo").textContent="浏览器限制本地保存，请导出备份";}}
 function record(stock){return stocks.get(stock.ticker)||null}
 function oneField(s,k){const r=record(s);const v=value(r?.[k]);if(v!==null)return {value:v,origin:"自动数据"};const manual=value(s.inputs?.[k]);if(manual!==null)return {value:manual,origin:"人工录入"};return {value:null,origin:"未取得"}}
+function verifiedShares(r){
+ const m=r?.financialMeta?.fields?.shares, c=r?.shareClasses;
+ const ticker=String(r?.ticker||"").toUpperCase().replace(".","-");
+ const isBRK=ticker==="BRK-A"||ticker==="BRK-B";
+ const date=isBRK?c?.date:m?.end;
+ const age=(Date.parse(r?.priceDate)-Date.parse(date))/86400000;
+ if(!Number.isFinite(age)||age<0||age>150)return null;
+ if(isBRK){
+  if(!(c?.A>0&&c?.B>0&&c?.conversionAtoB===1500))return null;
+  const eq=c.A*1500+c.B;
+  return eq/1e8/(ticker==="BRK-A"?1500:1);
+ }
+ if(!["EntityCommonStockSharesOutstanding","CommonStockSharesOutstanding"].includes(m?.tag))return null;
+ return value(r?.shares)>0?value(r.shares):null;
+}
+function verifiedCap(r){
+ const p=value(r?.price), n=verifiedShares(r);
+ return p>0&&n>0?p*n:null;
+}
+function verifiedFCF(r){
+ const m=r?.financialMeta?.fields||{};
+ const c=m.cfo, p=m.capex, v=value(r?.cfo), k=value(r?.capex);
+ if(v===null||k===null||!c?.start||c.start!==p?.start||c.end!==p?.end||p.status)return null;
+ return v-Math.abs(k);
+}
 function financial(s){
- const r=record(s),p=oneField(s,"price").value,shares=oneField(s,"shares").value,
+ const r=record(s),p=oneField(s,"price").value,shares=verifiedShares(r)??(!r?value(s.inputs?.shares):null),
  eps=oneField(s,"ttmEPS").value,annualEPS=oneField(s,"eps").value,
  roe=oneField(s,"roe").value,revenue=oneField(s,"revenue").value,
  income=oneField(s,"netIncome").value,eq=oneField(s,"equity").value,
  div=oneField(s,"dividend").value;
- const cap=p>0&&shares>0?p*shares:(value(r?.marketCap)>0?value(r.marketCap):null);
+ const cap=r?verifiedCap(r):(p>0&&shares>0?p*shares:null);
  const peTTM=p>0&&eps>0?p/eps:null, peAnnual=p>0&&annualEPS>0?p/annualEPS:null;
  const ps=cap>0&&revenue>0?cap/revenue:null, pb=cap>0&&eq>0?cap/eq:null;
  const yieldPct=p>0&&div!==null?div/p*100:null;
@@ -234,7 +259,7 @@ function annualTable(s,series,showGrowthBadges){
 
 function burryModel(s,f){
  const r=f.r||{},cash=value(r.cash),debt=value(r.debt),ebitda=value(r.ebitda),
-  fcf=value(r.fcf),currentAssets=value(r.currentAssets),liabilities=value(r.liabilities),
+  fcf=verifiedFCF(r),currentAssets=value(r.currentAssets),liabilities=value(r.liabilities),
   low52=value(r.low52);
  const ev=f.cap!==null&&cash!==null&&debt!==null?f.cap+debt-cash:null;
  const evToEbitda=ev!==null&&ebitda>0?ev/ebitda:null;
@@ -403,7 +428,7 @@ function statuses(s,f){
      "只取最近四个已披露财年的实际营业收入。检验盈利增长是否也有业务增长支撑；不另外设置30%硬门槛",
      g.revenueCagr===null?"待财报":"辅助参考"));
 
-   const fcf=value(f.r?.fcf),fcfMargin=fcf!==null&&f.revenue>0?fcf/f.revenue*100:null;
+   const fcf=verifiedFCF(f.r),fcfMargin=fcf!==null&&f.revenue>0?fcf/f.revenue*100:null;
    qualityRows.push(keyLine("ROE：净资产收益率",
      f.roe===null?"待财报":amount(f.roe,1)+"%",
      "最近完整财年净利润÷平均股东权益。观察资本使用效率；成长股暂不设ROE硬门槛，与消费股的ROE>20%分开",
@@ -528,7 +553,7 @@ function statuses(s,f){
      f.roe===null?"年报数据缺失":amount(f.roe,2)+(f.roe>20?" > ":f.roe===20?" = ":" < ")+"20%",
      "你笔记里的标准：ROE必须严格大于20%；按最近完整财年净利润÷平均股东权益",
      c.roeOk===null?"待数据":c.roeOk?"已达标":"未达标"));
-   const fcf=value(f.r?.fcf),fcfYield=fcf!==null&&f.cap>0?fcf/f.cap*100:null;
+   const fcf=verifiedFCF(f.r),fcfYield=fcf!==null&&f.cap>0?fcf/f.cap*100:null;
    out.push(keyLine("消费股：自由现金流",fcf===null?"—":amount(fcf,2)+"亿美元",
      "经营现金流减资本开支；需结合品牌、渠道、库存和行业周期查看",
      fcf===null?"待数据":fcf>0?"现金流为正":"现金流为负"));
@@ -592,7 +617,7 @@ function renderDetails(){
   cell("ROE（年报口径）",f.roe,"%",period(r,"roe"))+
   cell("最近完整财年营业收入",f.revenue,"亿美元",period(r,"revenue"))+
   cell("年度净利润",f.income,"亿美元",period(r,"netIncome"))+
-  cell("自由现金流",value(r.fcf),"亿美元",period(r,"fcf"))+
+  cell("自由现金流",verifiedFCF(r),"亿美元",period(r,"fcf"))+
   cell("净资产",f.eq,"亿美元",period(r,"equity"))+
   cell("历史营收增长率",value(r.historicalRevenueGrowth),"%","已发生，不是预测")+
   (s.type==="cigar"?
@@ -714,7 +739,7 @@ function drawResults(){
  const q=$("query").value,list=resultsFor(q);
  $("suggestions").hidden=!list.length;
  $("suggestions").innerHTML=list.map(x=>{
-  const d=stocks.get(x.ticker),cap=d?.price>0&&d?.shares>0?d.price*d.shares:null;
+  const d=stocks.get(x.ticker),cap=verifiedCap(d);
   return '<button data-ticker="'+esc(x.ticker)+'"><span>'+esc(x.name)+' <small>'+esc(x.alias||"")+'</small></span>'+
    '<strong>'+esc(x.ticker)+'</strong><small>'+(cap===null?"市值待查询":amount(cap,0)+"亿美元")+
    (d?.priceDate?" · "+esc(d.priceDate):"")+'</small></button>';
@@ -725,8 +750,7 @@ function drawResults(){
 }
 function showSelection(){
  if(!picked)return;
- const d=stocks.get(picked.ticker),cap=d?.price>0&&d?.shares>0?d.price*d.shares:
-  value(d?.marketCap)>0?value(d.marketCap):null;
+ const d=stocks.get(picked.ticker),cap=verifiedCap(d);
  $("selection").innerHTML='<strong>'+esc(picked.name)+' · '+esc(picked.ticker)+'</strong><div>股价：'+
  (d?.price>0?"$"+amount(d.price):"等待查询")+" · 日期："+esc(d?.priceDate||"待查询")+
  " · 市值："+(cap===null?"待查询":amount(cap,0)+"亿美元")+
@@ -753,7 +777,7 @@ function mergeRecords(a,b){
  }
  return out;
 }
-function chooseFact(facts,tags,unit,kind="annual"){
+function chooseFact(facts,tags,unit,kind="annual",period=null){
  let best=null;
  for(const tag of tags){
   const entries=facts?.["us-gaap"]?.[tag]?.units?.[unit]||facts?.dei?.[tag]?.units?.[unit]||[];
@@ -764,11 +788,10 @@ function chooseFact(facts,tags,unit,kind="annual"){
    const pass=kind==="annual"?e.form.startsWith("10-K")&&days>=330&&days<=390:
       kind==="instant"?!e.start:
       e.form.startsWith("10-Q")&&days>=65&&days<=115;
-   if(!pass)continue;
+   if(!pass||(period&&(e.start!==period.start||e.end!==period.end)))continue;
    if(!best||e.end>best.end||(e.end===best.end&&(e.filed||"")>(best.filed||"")))
     best={value:v,end:e.end,filed:e.filed||"",start:e.start||null,tag};
   }
-  if(best)break;
  }
  return best;
 }
@@ -832,17 +855,20 @@ function fromSecFacts(facts,cik){
   currentDebt:[["LongTermDebtCurrent","LongTermDebtAndCapitalLeaseObligationsCurrent"],"USD","instant"],
   shortDebt:[["ShortTermBorrowings"],"USD","instant"],
   cfo:[["NetCashProvidedByUsedInOperatingActivities"],"USD","annual"],
-  capex:[["PaymentsToAcquirePropertyPlantAndEquipment"],"USD","annual"],
+  capex:[["PaymentsToAcquireProductiveAssets","PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets","PaymentsToAcquirePropertyPlantAndEquipment"],"USD","annual"],
   shares:[["EntityCommonStockSharesOutstanding","CommonStockSharesOutstanding"],"shares","instant"]
  };
  const out={},meta={};
  for(const [key,req] of Object.entries(specs)){
-  if(!req)continue;const item=chooseFact(facts,...req);
+  if(!req)continue;
+  const anchor=key==="capex"?meta.cfo:key==="depreciation"?meta.opIncome:null;
+  if((key==="capex"||key==="depreciation")&&!anchor)continue;
+  const item=chooseFact(facts,...req,anchor);
   if(!item)continue;
   out[key]=key==="eps"||key==="dividend"?item.value:item.value/1e8;
-  meta[key]={end:item.end,filed:item.filed,tag:item.tag};
+  meta[key]={start:item.start,end:item.end,filed:item.filed,tag:item.tag};
  }
- if(Number.isFinite(out.cfo)&&Number.isFinite(out.capex))out.fcf=out.cfo-Math.abs(out.capex);
+ if(Number.isFinite(out.cfo)&&Number.isFinite(out.capex)&&meta.cfo?.start&&meta.cfo.start===meta.capex?.start&&meta.cfo.end===meta.capex?.end){out.fcf=out.cfo-Math.abs(out.capex);meta.fcf={start:meta.cfo.start,end:meta.cfo.end,filed:[meta.cfo.filed,meta.capex.filed].sort().at(-1),note:"同财年经营现金流减资本支出"};}
  if(Number.isFinite(out.opIncome)&&Number.isFinite(out.depreciation)&&meta.opIncome?.end===meta.depreciation?.end){
   out.ebitda=out.opIncome+out.depreciation;
   meta.ebitda={end:meta.opIncome.end,note:"营业利润＋折旧摊销近似值；非调整后EBITDA"};
@@ -969,7 +995,7 @@ $("query").addEventListener("keydown",e=>{
 document.addEventListener("click",e=>{if(!e.target.closest(".searchblock"))$("suggestions").hidden=true;});
 $("addStock").addEventListener("click",()=>{
  if(!picked)return;
- const ticker=picked.ticker,r=stocks.get(ticker),cap=r?.price>0&&r?.shares>0?r.price*r.shares:null;
+ const ticker=picked.ticker,r=stocks.get(ticker),cap=verifiedCap(r);
  const type=cap!==null&&cap>LIMIT?"giant":$("newType").value==="giant"?"growth":$("newType").value;
  let s=items.find(x=>x.ticker===ticker);
  if(!s){s={ticker,id:ticker,name:picked.name,type,inputs:{},createdAt:new Date().toISOString()};items.unshift(s);}

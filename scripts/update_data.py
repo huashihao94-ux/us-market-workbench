@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from us_decisions import nasdaq_decisions
+from us_momentum import equity_momentum
 from us_risk_monitor import monitor
 from shiller_cape import cape_data
 
@@ -26,7 +27,7 @@ SPECS = {
     "nasdaq": {"name": "纳斯达克综合指数", "ticker": "^IXIC", "stooq": "^ndq", "bottoms": ["2010-07-02", "2012-11-15", "2015-08-25", "2018-12-24", "2020-03-23", "2025-04-08", "2026-03-30"]}
 }
 
-def yahoo(symbol):
+def yahoo(symbol, *, adjusted=False):
     errors = []
     for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
         try:
@@ -37,16 +38,22 @@ def yahoo(symbol):
             if payload.get("error"):
                 raise ValueError(str(payload["error"]))
             data = payload["result"][0]
-            quotes = data["indicators"]["quote"][0]["close"]
+            quotes = (data["indicators"]["adjclose"][0]["adjclose"] if adjusted
+                      else data["indicators"]["quote"][0]["close"])
+            regular = data["meta"]["currentTradingPeriod"]["regular"]
+            incomplete = datetime.now(timezone.utc).timestamp() < regular["end"]
+            partial_date = datetime.fromtimestamp(regular["start"], ZoneInfo("America/New_York")).date()
             rows = {}
             for ts, close in zip(data["timestamp"], quotes):
                 if close is not None and close > 0:
                     date = datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+                    if adjusted and incomplete and date == partial_date.isoformat():
+                        continue
                     if date >= "1999-01-01":
                         rows[date] = round(float(close), 4)
             if len(rows) < 2000:
                 raise ValueError("Not enough data for historical comparisons")
-            return sorted(rows.items()), "Yahoo Finance（日收盘价）"
+            return sorted(rows.items()), "Yahoo Finance（复权收盘价）" if adjusted else "Yahoo Finance（日收盘价）"
         except Exception as exc:
             errors.append(str(exc)[:180])
             time.sleep(1)
@@ -315,6 +322,35 @@ def make_index(spec, rows, source):
         "recent": [{"d": dates[i], "v": round(closes[i],2)} for i in range(max(0,n-260),n)]
     }
 
+def collect_equity_momentum(asof):
+    import exchange_calendars
+
+    calendar = exchange_calendars.get_calendar("XNYS", start="1998-01-01")
+    days = calendar.sessions_in_range("1998-01-01", calendar.session_offset(
+        calendar.date_to_session(asof), 5
+    ))
+    sessions = [d.date().isoformat() for d in days]
+    month_ends = {a for a, b in zip(sessions, sessions[1:]) if a[:7] != b[:7]}
+    response = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",
+                            params={"id": "DTB3", "cosd": "1998-01-01"},
+                            headers=UA, timeout=15)
+    response.raise_for_status()
+    rates = {row.get("observation_date") or row["DATE"]: float(row["DTB3"])
+             for row in csv.DictReader(io.StringIO(response.text))
+             if row.get("DTB3") not in (None, "", ".")}
+    output = {"asof": asof, "cashAsOf": max(rates), "assets": {}, "errors": {}}
+    for ticker in ("SPY", "QQQ"):
+        try:
+            rows, source = yahoo(ticker, adjusted=True)
+            output["assets"][ticker] = {
+                **equity_momentum(dict(rows), rates, sessions, month_ends, asof),
+                "source": source, "asof": rows[-1][0],
+            }
+        except Exception as exc:
+            output["errors"][ticker] = str(exc)[:180]
+    return output
+
+
 def main():
     result = {"updatedAt": datetime.now(timezone.utc).isoformat(), "indices": {}, "errors": []}
     prior = None
@@ -334,6 +370,11 @@ def main():
             if prior and key in prior.get("indices", {}):
                 result["indices"][key] = prior["indices"][key]
                 result["indices"][key]["source"] += "（旧缓存）"
+    if "sp500" in histories:
+        try:
+            result["equityMomentum"] = collect_equity_momentum(histories["sp500"][-1][0])
+        except Exception as exc:
+            print("Equity momentum unavailable:", str(exc)[:180], file=sys.stderr)
     result["riskMonitor"] = monitor(histories, (prior or {}).get("riskMonitor"))
     try:
         result["riskMonitor"]["cape"] = cape_data(histories.get("sp500", []))

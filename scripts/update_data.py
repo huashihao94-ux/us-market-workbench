@@ -8,6 +8,9 @@ import json
 import os
 import sys
 import time
+from collections import deque
+from math import log, sqrt
+from statistics import median, stdev
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -260,6 +263,47 @@ def fetch(spec):
             errors.append(message)
     raise RuntimeError("All providers failed: " + " | ".join(errors))
 
+def match_drawdown_history(dates, closes):
+    """Match the first comparable observation per rolling-high episode."""
+    if len(closes) < 252:
+        return None
+    peaks = deque()
+    returns = [log(b / a) for a, b in zip(closes, closes[1:])]
+    observations = []
+    for i, price in enumerate(closes):
+        while peaks and peaks[0] <= i - 252:
+            peaks.popleft()
+        while peaks and closes[peaks[-1]] < price:
+            peaks.pop()
+        peaks.append(i)
+        if i >= 251:
+            peak = peaks[0]
+            observations.append((i, peak, price / closes[peak] - 1,
+                                 stdev(returns[i - 21:i]) * sqrt(252)))
+    current, high, drawdown, volatility = observations[-1]
+    samples = []
+    seen = set()
+    for i, peak, dd, vol in observations:
+        if i + 60 >= high or peak in seen:
+            continue
+        if dd >= 0 or abs(dd - drawdown) > 0.025 or abs((i - peak) - (current - high)) > 5:
+            continue
+        if abs(vol - volatility) > 0.05:
+            continue
+        seen.add(peak)
+        samples.append({
+            "asof": dates[i],
+            "newLow": min(closes[i + 1:i + 61]) < min(closes[peak:i + 1]),
+            "return60": closes[i + 60] / closes[i] - 1,
+        })
+    return {
+        "asof": dates[current], "coverageStart": dates[251], "count": len(samples),
+        "newLows": sum(x["newLow"] for x in samples),
+        "medianReturn": median(x["return60"] for x in samples) if samples else None,
+        "recent": samples[-5:],
+    }
+
+
 def make_index(spec, rows, source):
     dates = [d for d, c in rows]
     closes = [c for d, c in rows]
@@ -307,6 +351,7 @@ def make_index(spec, rows, source):
                          "bottomX": idx-peak, "points": line})
 
     return {
+        "historicalMatches": match_drawdown_history(dates, closes),
         "decisions": nasdaq_decisions(rows, ma200) if spec["ticker"] == "^IXIC" else None,
         "name": spec["name"], "ticker": spec["ticker"], "source": source,
         "asof": dates[-1], "price": round(closes[-1], 2),

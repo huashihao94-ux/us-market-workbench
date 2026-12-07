@@ -94,16 +94,16 @@
     },
     "801140.SI": {
       "name": "轻工制造",
-      "rows": 187,
-      "entryDates": 187,
+      "rows": 188,
+      "entryDates": 188,
       "exitDates": 15,
       "earliest": "19940224",
       "failedFlags": []
     },
     "801150.SI": {
       "name": "医药生物",
-      "rows": 642,
-      "entryDates": 642,
+      "rows": 643,
+      "entryDates": 643,
       "exitDates": 112,
       "earliest": "19890301",
       "failedFlags": []
@@ -200,7 +200,7 @@
       "name": "机械设备",
       "rows": 865,
       "entryDates": 865,
-      "exitDates": 229,
+      "exitDates": 230,
       "earliest": "19920805",
       "failedFlags": []
     },
@@ -274,7 +274,7 @@
     "D": 345,
     "P": 0
   },
-  "generatedAt": "2026-12-04T20:11:18.924083+08:00",
+  "generatedAt": "2026-12-07T20:07:27.984458+08:00",
   "issues": [
     "chinext100 2026-12: No monthly observations",
     "star50 2026-12: No monthly observations"

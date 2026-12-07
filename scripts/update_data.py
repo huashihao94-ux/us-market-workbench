@@ -36,7 +36,9 @@ def yahoo(symbol, *, adjusted=False):
     for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
         try:
             url = "https://" + host + "/v8/finance/chart/" + quote(symbol, safe="")
-            res = requests.get(url, params={"range": "2y" if adjusted else "max", "interval": "1d"}, headers=UA, timeout=28)
+            headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"} if adjusted else UA
+            res = requests.get(url, params={"range": "1y" if adjusted else "max", "interval": "1d"},
+                               headers=headers, timeout=28)
             res.raise_for_status()
             payload = res.json()["chart"]
             if payload.get("error"):
@@ -409,7 +411,7 @@ def exchange_etf_history(ticker, asof):
             workbook.close()
         source = "Nasdaq 收盘价 / State Street 分配记录"
     elif ticker in {"GLD", "SLV"}:
-        return rows, "Nasdaq 收盘价（基金发行方披露无定期分配）"
+        return list(reinvested_closes(rows, {}).items()), "Nasdaq 收盘价（基金发行方披露无定期分配）"
     else:
         data = requests.get(route + "/dividends", params={"assetclass": "etf"},
                             headers=headers, timeout=20)

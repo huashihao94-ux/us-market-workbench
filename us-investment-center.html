@@ -7,8 +7,9 @@
 </style></head><body><main>
 <header><div><h1>美股投资决策中心</h1><p class="muted">市场趋势 · 入场观察 · 风险与估值 <span class="tag">V1.1 · 作者研究规则</span></p></div><div><a href="workbench.html">原股票池</a>　<button id="refresh">刷新最新数据</button></div></header>
 <p id="updated" role="status">正在读取数据…</p>
-<section aria-live="polite"><h2>今日策略观察</h2><div id="signal" class="status muted">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">纳指综合每个交易日收盘判断，下一交易日执行。日更的是信号，规则和参数固定。这里显示模型动作和目标仓位；技术风险等级单独展示。</p></section>
-<section><h2>首页策略决策</h2><div id="decisions" class="grid" aria-live="polite">等待真实行情</div></section>
+<section aria-labelledby="longStrategyTitle"><h2 id="longStrategyTitle">长线持仓策略</h2><div id="signal" class="status muted" role="status">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">纳指综合每个交易日收盘判断，下一交易日执行。方案②是基础持仓规则，方案③仅在符合深跌条件时介入。</p><div id="decisions" class="grid"></div></section>
+<section aria-labelledby="shortStrategyTitle"><h2 id="shortStrategyTitle">短线反弹策略</h2><div id="shortStrategyStatus" class="status muted" role="status">尚无有效数据</div><p class="muted">急跌与深跌共用一笔仓位。原研究采用信号日收盘成交假设。</p><div id="shortStrategy" class="grid"></div></section>
+<section aria-labelledby="momentumTitle"><h2 id="momentumTitle">月末做空信号</h2><div id="momentumDecisions" class="grid"></div></section>
 <section id="shortExecutionAudit" aria-labelledby="shortExecutionTitle">
 <h2 id="shortExecutionTitle">做空执行复算 · 2026 年 12 月样本</h2>
 <p>以 11 月 30 日月末信号为起点，按 12 月 1 日市场开盘价模拟建仓，12 月 4 日收盘估值。收益按初始做空名义金额计算，未扣佣金及滑点。</p>
@@ -156,24 +157,27 @@ function renderDecisions(d, valid) {
    level("当日 MA200 参考线", model.m),
    "方案②下一交易日："+(above ? "持有" : model.price < model.m ? "空仓" : "均线边界，等待确认"),
  ] : [status];
- const buy = available ? [
-   level("深跌基础参考线（0.9 × MA200）", 0.9 * model.m),
-   model.up ? "MA200 上行" : "MA200 未上行，暂停深跌条件",
+ const longDetails = available ? [
+   level("方案③深跌基础参考线", 0.9 * model.m),
+   model.up ? "MA200 较 20 个交易日前上行" : "MA200 未上行，方案③暂无入场条件",
  ] : [status];
- if (hasReplay) {
-   if (replay.cooldown !== null) buy.push(level("冷却后再入场参考线", replay.deepThreshold));
-   buy.push("近5日 " + pct(100 * replay.fiveDayReturn) + " / 动态门槛 " + pct(-100 * replay.acuteLimit) +
-     "，" + (replay.acuteCandidate ? "达到急跌候选条件" : "未达到急跌候选条件"));
-   buy.push(level("按当前波动冻结的急跌参考线", replay.acuteThreshold));
-   const short = replay.shortTerm;
-   if (short) {
-     const position = {acute:"急跌持有", deep:"深跌持有", cash:"空仓"}[short.position];
-     buy.push("短期研究收盘模型：" + position + (short.entryDate ? "，入场信号 " + short.entryDate : ""));
-     if (short.exitReason) buy.push("当日退出：" + {ma5:"收盘高于MA5",stop:"收盘止损15%",duration:"持满20日"}[short.exitReason]);
-     buy.push(level("短期模型深跌入场参考线", short.deepThreshold));
-     buy.push("短期研究采用信号日收盘成交假设，实际成交收益另行计算。");
-   }
+ if (hasReplay && replay.cooldown !== null) longDetails.push(level("冷却后再入场参考线", replay.deepThreshold));
+ const short = hasReplay ? replay.shortTerm : null;
+ const buy = [status];
+ let shortTitle=available?"等待短线策略复算":"数据不足，暂停判断";
+ if (short) {
+   buy.length=0;
+   const kind={acute:"急跌",deep:"深跌"}[short.position];
+   shortTitle=short.event==="exit"?"卖出，转为空仓":kind?
+      (short.event==="entry"?kind+"买入已触发":kind+"持有中"):"空仓等待";
+   buy.push("近 5 日收益 "+pct(100*replay.fiveDayReturn)+"，急跌动态门槛 "+pct(-100*replay.acuteLimit));
+   buy.push(level("按当日波动计算的急跌参考线", replay.acuteThreshold));
+   buy.push(level("短线深跌参考线", short.deepThreshold));
+   if (short.entryDate) buy.push("入场信号日："+short.entryDate);
+   if (short.exitReason) buy.push("当日退出："+{ma5:"收盘高于 MA5",stop:"收盘止损 15%",duration:"持满 20 个交易日"}[short.exitReason]);
  }
+ $("shortStrategyStatus").textContent=shortTitle;
+ $("shortStrategy").innerHTML=tile("急跌与深跌买卖条件",buy);
  const crises = hasReplay ? replay.crises : null;
  $("crisisBacktest").innerHTML = crises?.length ?
    '<p>按前一交易日收盘信号应用于下一交易日的收盘到收盘收益。每次仓位变化扣 0.05%，现金收益按零计。</p>' +
@@ -210,7 +214,8 @@ function renderDecisions(d, valid) {
  });
  $("decisions").innerHTML = tile("纳斯达克综合指数 · 技术风险（自定义）", risk) +
    tile("纳斯达克综合指数 · 方案② 均线基础仓位", exit) +
-   tile("纳斯达克综合指数 · 急跌与深跌买入", buy) + shortTiles.join("");
+   tile("纳斯达克综合指数 · 方案③ 深跌观察", longDetails);
+ $("momentumDecisions").innerHTML=shortTiles.join("");
 }
 function render(d){
  const a=d.indices||{},r=d.riskMonitor||{};models={};let errors=[];
@@ -229,7 +234,7 @@ function render(d){
  $("risk").innerHTML=[["vix","VIX恐慌指数",""],["treasury","10年期美债收益率","%"],["cape","席勒PE","倍"],["pe","普通PE（TTM）","倍"],["sharpe","标普252日滚动夏普",""],["real10","10年TIPS实际利率","%"],["breakeven10","10年通胀补偿","%"],["nfci","NFCI金融条件",""]].map(([k,name,u])=>{const x=risks[k];if(!x)return '<div class="tile">'+name+'：暂无</div>';const est=x.estimate, val=est?.v??x.value, day=est?.d??x.asof, p=est?rank(x.history,val):x.percentile??rank(x.history,val);return '<div class="tile"><small>'+name+'</small><div class="big">'+f(val)+' '+u+'</div><p>'+esc(day)+(est?' · 估算（基准 '+esc(est.baseMonth)+'）':"")+(day<date?' · 滞后于指数':"")+(x.stale?" · 旧缓存":"")+'</p><small>'+ (ok(p)?'历史分位 '+f(p,1)+'%':'分位暂无')+'</small>'+(ok(p)?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,p))+'%"></i></div>':'')+'<small>'+esc(x.source||"原股票池数据")+'</small></div>'}).join("")+'<div class="tile"><small>高收益债信用利差</small><p>再发布许可待核实 · 不参与信号</p><a href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2">FRED原始指标</a></div>';
  renderDecisions(d,valid);renderCharts();riskChart();authorSignals(d,valid);
 }
-async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
+async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
 [0,1].forEach(i=>{$("openChartPlan"+i).onclick=()=>$("chartPlan"+i).showModal();});
 $("refresh").onclick=load;$("which").onchange=renderCharts;$("riskwhich").onchange=riskChart;load();
 </script></body></html>

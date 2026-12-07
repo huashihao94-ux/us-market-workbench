@@ -101,6 +101,26 @@ function authorSignals(d,valid){
      line("最近样本",match.recent.map(row=>row.asof+"（"+pct(row.return60*100)+"）").join("、"));
  }).join(""));
 }
+function trendHeadline(model, replay, asof, valid) {
+ const paused = {title:"数据不足，暂停判断", tone:"warn", detail:"请查看行情日期与数据来源。"};
+ if (!valid || !model) return paused;
+ const above = model.price > model.m;
+ const sameDay = replay?.asof === asof;
+ const base = above ? "持有" : model.price < model.m ? "持币等待" : "均线边界，等待确认";
+ const plan2 = "方案②｜" + base;
+ if (sameDay && replay.deepEvent === "entry" && replay.deepSignalDate === asof && replay.target === "long") {
+   return {title:"方案③｜深跌买入已触发", tone:"warn",
+     detail:plan2+"。当日收盘满足深跌、均线上行及冷却规则，下一交易日执行，计划固定持有 20 个交易日。信号日 "+asof+"。"};
+ }
+ if (sameDay && replay.target === "long" && replay.deepSignalDate && replay.deepSessionsRemaining > 0) {
+   return {title:"方案③｜深跌持有期", tone:"warn",
+     detail:plan2+"。深跌信号日 "+replay.deepSignalDate+"，距持有期结束 "+replay.deepSessionsRemaining+" 个交易日。"};
+ }
+ return {title:plan2, tone:above?"good":"warn",
+   detail:"纳斯达克综合指数按当日收盘与 MA200 比较，下一交易日执行。"+
+     (sameDay && replay.deepEvent === "expiry" ? "方案③持有期已结束，回到方案②。" :
+      sameDay ? "" : "方案③等待同日后台复算。")};
+}
 function renderDecisions(d, valid) {
  const nasdaq = d.indices?.nasdaq, model = models.nasdaq, replay = nasdaq?.decisions;
  const available = valid && model;
@@ -120,8 +140,7 @@ function renderDecisions(d, valid) {
  const exit = available ? [
    "收盘高于 MA200 恢复趋势持有，收盘低于 MA200 转为空仓，下一交易日执行。",
    level("当日 MA200 参考线", model.m),
-   hasReplay ? "下一交易日目标仓位：" + (replay.target === "long" ? "持有" : "空仓") +
-     (replay.deepEvent === "expiry" ? "（深跌持有期结束）" : "") : "完整持仓状态等待后台更新。",
+   "方案②下一交易日："+(above ? "持有" : model.price < model.m ? "空仓" : "均线边界，等待确认"),
  ] : [status];
  const buy = available ? [
    level("深跌基础参考线（0.9 × MA200）", 0.9 * model.m),
@@ -129,7 +148,6 @@ function renderDecisions(d, valid) {
  ] : [status];
  if (hasReplay) {
    if (replay.cooldown !== null) buy.push(level("冷却后再入场参考线", replay.deepThreshold));
-   if (replay.deepSignalDate) buy.push("深跌信号日 " + replay.deepSignalDate + "，距持有期结束 " + replay.deepSessionsRemaining + " 个交易日。");
    buy.push("近5日 " + pct(100 * replay.fiveDayReturn) + " / 动态门槛 " + pct(-100 * replay.acuteLimit) +
      "，" + (replay.acuteCandidate ? "达到急跌候选条件" : "未达到急跌候选条件"));
    buy.push(level("按当前波动冻结的急跌参考线", replay.acuteThreshold));
@@ -177,7 +195,7 @@ function renderDecisions(d, valid) {
      asset ? asset.source + " " + asset.asof + " · FRED DTB3 " + momentum.cashAsOf : "数据缺失");
  });
  $("decisions").innerHTML = tile("纳斯达克综合指数 · 技术风险（自定义）", risk) +
-   tile("纳斯达克综合指数 · 退出与恢复持仓", exit) +
+   tile("纳斯达克综合指数 · 方案② 均线基础仓位", exit) +
    tile("纳斯达克综合指数 · 急跌与深跌买入", buy) + shortTiles.join("");
 }
 function render(d){
@@ -186,9 +204,11 @@ function render(d){
  const date=a.sp500?.asof,age=(Date.now()-Date.parse(date+"T21:00:00Z"))/864e5;
  const valid=Object.keys(models).length===2&&date===a.nasdaq.asof&&age>=-1&&age<=5&&!a.sp500.stale&&!a.nasdaq.stale&&d.status==="ok";
  $("updated").textContent="指数观测日："+(date||"未知")+" · 后台发布时间："+(d.updatedAt||"未知")+(valid?"":" · 数据不足、过期或状态异常");
- const sp=models.sp500,na=models.nasdaq;let signal="数据不足，暂停综合判断",reason="检查数据日期及来源。"+errors.join("；");
- if(valid){if(na.deep){signal="买入条件观察";reason="纳指达到基础深跌条件；持仓和冷却状态见首页。"}else if(sp.state==="持有观察"&&na.state==="持有观察"){signal="持有观察";reason="两大指数均在200日均线上方。"}else if(sp.state==="持币等待"&&na.state==="持币等待"){signal="持币等待观察";reason="两大指数均在200日均线下方，纳指新深跌条件未触发。"}else{signal="分歧 / 等待确认";reason="两个指数趋势状态不同或处于均线边界，分别观察。"}if(sp.log<=-10)reason+=" 标普已达到对数偏离深跌观察线。";}
- $("signal").textContent=signal;$("signal").className="status "+(signal==="持有观察"?"good":"warn");$("reason").textContent=reason;
+ const sp=models.sp500,na=models.nasdaq;
+ const home = trendHeadline(na, a.nasdaq?.decisions, a.nasdaq?.asof, valid);
+ $("signal").textContent=home.title;
+ $("signal").className="status "+home.tone;
+ $("reason").textContent=home.detail+(valid?"":" "+errors.join("；"));
  $("indices").innerHTML=["sp500","nasdaq"].map(k=>{const x=a[k],m=models[k];if(!m)return '<div class="tile">数据不足</div>';const threshold=m.m*(k==="sp500"?Math.exp(-.1):.9);
  return '<div class="tile"><h3>'+esc(x.name)+'</h3><div class="big">'+f(m.price)+'</div><p class="'+(m.state==="持有观察"?"good":"warn")+'">'+(valid?esc(m.state):"数据待核验")+'</p><table><tr><td>200日均线</td><td>'+f(m.m)+'</td></tr><tr><td>普通偏离</td><td>'+pct(m.dev)+'</td></tr><tr><td>对数偏离</td><td>'+pct(m.log)+'</td></tr><tr><td>均线较20日前</td><td>'+pct(m.slope)+'</td></tr><tr><td>距252日高点</td><td>'+pct(m.dd)+'</td></tr><tr><td>21日年化波动</td><td>'+f(m.vol)+'%</td></tr><tr><td>−10%参考点位（按当日均线）</td><td>'+f(threshold)+'</td></tr></table><p>'+esc(k==="sp500"?"标普对数深跌观察："+(m.log<=-10?"达到":"未达到"):"纳指深跌候选："+(m.deep?"达到":"未达到"))+'</p><small>'+esc(x.asof+" · "+x.source)+'</small></div>'}).join("");
  risks={treasury:r.treasury,cape:r.cape,pe:r.cape?.trailingPE,sharpe:r.sharpe?.sp500,vix:r.vix,real10:r.real10,breakeven10:r.breakeven10,nfci:r.nfci};

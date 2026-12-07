@@ -8,11 +8,14 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 import requests
+
+from us_decisions import nasdaq_decisions
+from us_momentum import equity_momentum, reinvested_closes
 from us_risk_monitor import monitor
 from shiller_cape import cape_data
 
@@ -24,7 +27,7 @@ SPECS = {
     "nasdaq": {"name": "纳斯达克综合指数", "ticker": "^IXIC", "stooq": "^ndq", "bottoms": ["2010-07-02", "2012-11-15", "2015-08-25", "2018-12-24", "2020-03-23", "2025-04-08", "2026-03-30"]}
 }
 
-def yahoo(symbol):
+def yahoo(symbol, *, adjusted=False):
     errors = []
     for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
         try:
@@ -35,16 +38,22 @@ def yahoo(symbol):
             if payload.get("error"):
                 raise ValueError(str(payload["error"]))
             data = payload["result"][0]
-            quotes = data["indicators"]["quote"][0]["close"]
+            quotes = (data["indicators"]["adjclose"][0]["adjclose"] if adjusted
+                      else data["indicators"]["quote"][0]["close"])
+            regular = data["meta"]["currentTradingPeriod"]["regular"]
+            incomplete = datetime.now(timezone.utc).timestamp() < regular["end"]
+            partial_date = datetime.fromtimestamp(regular["start"], ZoneInfo("America/New_York")).date()
             rows = {}
             for ts, close in zip(data["timestamp"], quotes):
                 if close is not None and close > 0:
                     date = datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+                    if adjusted and incomplete and date == partial_date.isoformat():
+                        continue
                     if date >= "1999-01-01":
                         rows[date] = round(float(close), 4)
             if len(rows) < 2000:
                 raise ValueError("Not enough data for historical comparisons")
-            return sorted(rows.items()), "Yahoo Finance（日收盘价）"
+            return sorted(rows.items()), "Yahoo Finance（复权收盘价）" if adjusted else "Yahoo Finance（日收盘价）"
         except Exception as exc:
             errors.append(str(exc)[:180])
             time.sleep(1)
@@ -297,6 +306,7 @@ def make_index(spec, rows, source):
                          "bottomX": idx-peak, "points": line})
 
     return {
+        "decisions": nasdaq_decisions(rows, ma200) if spec["ticker"] == "^IXIC" else None,
         "name": spec["name"], "ticker": spec["ticker"], "source": source,
         "asof": dates[-1], "price": round(closes[-1], 2),
         "ma200": round(ma200[-1], 2),
@@ -311,6 +321,102 @@ def make_index(spec, rows, source):
         "episodes": episodes,
         "recent": [{"d": dates[i], "v": round(closes[i],2)} for i in range(max(0,n-260),n)]
     }
+
+def exchange_etf_history(ticker, asof):
+    """Recover recent total returns from exchange closes and cash distributions."""
+    headers = {**UA, "Accept": "application/json", "Origin": "https://www.nasdaq.com",
+               "Referer": "https://www.nasdaq.com/"}
+    route = f"https://api.nasdaq.com/api/quote/{ticker}"
+    recent = (date.fromisoformat(asof) - timedelta(days=420)).isoformat()
+    response = requests.get(route + "/historical", params={
+        "assetclass": "etf", "fromdate": recent, "todate": asof, "limit": 500,
+    }, headers=headers, timeout=20)
+    response.raise_for_status()
+    payload = response.json()["data"]
+    entries = payload["tradesTable"]["rows"]
+    if len(entries) != int(payload["totalRecords"]) or len(entries) < 100:
+        raise ValueError("ETF history incomplete")
+    rows = sorted((datetime.strptime(row["date"], "%m/%d/%Y").date().isoformat(),
+                   float(row["close"].replace("$", "").replace(",", ""))) for row in entries)
+    dividends = {}
+    if ticker == "SPY":
+        from openpyxl import load_workbook
+        data = requests.get(
+            "https://www.ssga.com/library-content/products/fund-data/etfs/us/"
+            "spdr-etf-historical-distributions.xlsx", headers=UA, timeout=30,
+        )
+        data.raise_for_status()
+        workbook = load_workbook(io.BytesIO(data.content), read_only=True, data_only=True)
+        try:
+            for row in workbook["dividend"].iter_rows(min_row=2, values_only=True):
+                if row[1] == ticker:
+                    ex = row[3]
+                    day = ex.date().isoformat() if isinstance(ex, datetime) else (
+                        ex.isoformat() if isinstance(ex, date)
+                        else datetime.strptime(ex, "%m/%d/%Y").date().isoformat()
+                    )
+                    for amount in row[6:9]:
+                        if amount not in (None, "", "-", "—", "N/A"):
+                            dividends[day] = dividends.get(day, 0) + float(amount)
+        finally:
+            workbook.close()
+        source = "Nasdaq 收盘价 / State Street 分配记录"
+    else:
+        data = requests.get(route + "/dividends", params={"assetclass": "etf"},
+                            headers=headers, timeout=20)
+        data.raise_for_status()
+        for row in data.json()["data"]["dividends"]["rows"]:
+            day = datetime.strptime(row["exOrEffDate"], "%m/%d/%Y").date().isoformat()
+            dividends[day] = dividends.get(day, 0) + float(row["amount"].replace("$", ""))
+        source = "Nasdaq 收盘价及现金股息"
+    settled_dividends = {d: value for d, value in dividends.items() if rows[0][0] <= d <= asof}
+    coverage = [rows[0][0], *sorted(settled_dividends), asof]
+    if (not settled_dividends or any(
+        (date.fromisoformat(b) - date.fromisoformat(a)).days > 110 for a, b in zip(coverage, coverage[1:])
+    ) or set(settled_dividends) - dict(rows).keys()):
+        raise ValueError("ETF distribution history incomplete")
+    return list(reinvested_closes(rows, settled_dividends).items()), source + "（股息再投资）"
+
+
+def collect_equity_momentum(asof):
+    import exchange_calendars
+
+    calendar = exchange_calendars.get_calendar("XNYS", start="1998-01-01")
+    days = calendar.sessions_in_range(calendar.first_session, calendar.session_offset(
+        calendar.date_to_session(asof), 5
+    ))
+    sessions = [d.date().isoformat() for d in days]
+    month_ends = {a for a, b in zip(sessions, sessions[1:]) if a[:7] != b[:7]}
+    rate_url = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3"
+    for attempt in range(2):
+        try:
+            response = requests.get(rate_url, timeout=18)
+            response.raise_for_status()
+            break
+        except requests.RequestException:
+            if attempt == 1:
+                raise
+    rates = {row.get("observation_date") or row["DATE"]: float(row["DTB3"])
+             for row in csv.DictReader(io.StringIO(response.text))
+             if row.get("DTB3") not in (None, "", ".")}
+    output = {"asof": asof, "cashAsOf": max(rates), "assets": {}, "errors": {}}
+    for ticker in ("SPY", "QQQ"):
+        try:
+            try:
+                rows, source = exchange_etf_history(ticker, asof)
+            except Exception as primary:
+                try:
+                    rows, source = yahoo(ticker, adjusted=True)
+                except Exception as fallback:
+                    raise RuntimeError(f"Exchange: {primary}; Yahoo: {fallback}") from fallback
+            output["assets"][ticker] = {
+                **equity_momentum(dict(rows), rates, sessions, month_ends, asof),
+                "source": source, "asof": rows[-1][0],
+            }
+        except Exception as exc:
+            output["errors"][ticker] = str(exc)[:180]
+    return output
+
 
 def main():
     result = {"updatedAt": datetime.now(timezone.utc).isoformat(), "indices": {}, "errors": []}
@@ -331,6 +437,11 @@ def main():
             if prior and key in prior.get("indices", {}):
                 result["indices"][key] = prior["indices"][key]
                 result["indices"][key]["source"] += "（旧缓存）"
+    if "sp500" in histories:
+        try:
+            result["equityMomentum"] = collect_equity_momentum(histories["sp500"][-1][0])
+        except Exception as exc:
+            print("Equity momentum unavailable:", str(exc)[:180], file=sys.stderr)
     result["riskMonitor"] = monitor(histories, (prior or {}).get("riskMonitor"))
     try:
         result["riskMonitor"]["cape"] = cape_data(histories.get("sp500", []))

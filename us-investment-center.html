@@ -6,6 +6,8 @@
 <header><div><h1>美股投资决策中心</h1><p class="muted">市场趋势 · 入场观察 · 风险与估值 <span class="tag">V1.1 · 作者研究规则</span></p></div><div><a href="workbench.html">原股票池</a>　<button id="refresh">刷新最新数据</button></div></header>
 <p id="updated" role="status">正在读取数据…</p>
 <section aria-live="polite"><h2>今日策略观察</h2><div id="signal" class="status muted">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">仅显示指数模型条件，不是个股交易指令，也不代表个人适合清仓或加仓。</p></section>
+<section><h2>首页策略决策</h2><div id="decisions" class="grid" aria-live="polite">等待真实行情</div></section>
+<section><h2>纳斯达克综合指数 · 历史危机回测</h2><div id="crisisBacktest">等待历史数据。</div></section>
 <section><h2>两大指数 · 关键参考线</h2><div id="indices" class="grid"></div></section>
 <section><h2>200日均线及偏离曲线</h2><label>指数 <select id="which"><option value="sp500">标普500</option><option value="nasdaq">纳斯达克综合指数</option></select></label><p class="muted" id="chartnote"></p><div id="priceChart"></div><div id="devChart"></div></section>
 <section><h2>情绪、估值与利率</h2><div class="grid" id="risk"></div><p class="muted">不同指标按其实际观测日显示；估值日度推算不是正式当日财报估值。若日期早于指数收盘日，标注滞后。实际利率、通胀补偿与NFCI读取新增公共数据字段；未发布或滞后时标注。信用利差授权待确认，不把缺失视为安全。</p><label>历史曲线 <select id="riskwhich"><option value="treasury">10年美债收益率</option><option value="real10">10年实际利率</option><option value="breakeven10">10年通胀补偿</option><option value="nfci">NFCI金融条件</option><option value="cape">席勒PE（月度）</option><option value="pe">普通PE（月度）</option><option value="sharpe">标普252日夏普</option><option value="vix">VIX（现有缓存）</option></select></label><div id="riskChart"></div></section>
@@ -18,7 +20,7 @@
 <div class="tile"><h3>06 · 历史相似行情</h3><small>原帖 2026-11-25 · 回撤速度与波动率匹配图</small><p><b>作者方法：</b>以一年高点起算，按回撤、所历交易日和21日年化实现波动匹配历史，每段首次进入条件区间。标普原图锚点：33日回撤−11.6%、波动25.6%；匹配区间−9.1%至−14.1%、28—38日、20.6%—30.6%。1950—2025年11个标普样本，60日内10个再创新低；纳指9个为放宽条件的样本。匹配区间不是永久固定的买卖线。</p><div id="authorAnalog" class="muted">等待数据</div><p class="muted">相似历史路径及样本统计尚待完整日线计算，不以人工指定股灾替代匹配。</p></div>
 <div class="tile"><h3>07 · 行业轮动与相对强弱</h3><small>原帖 2026-11-18 · 科技走弱后的行业承接</small><p><b>作者方法：</b>科技相对能源、消费、医疗、金融地产等权组合从36个月高点回落≥15%，高点时科技须是过去36个月相对收益第一。事后36个月内第一个持续≥12个月的领先方用于分类（不可提前知道）。已完成7次：通胀加速4次换手、减速3次科技重新领先。通胀指标为CPI同比的一年变化。只是相对收益、小样本关系，不保证绝对上涨。</p><p class="muted">待接入Ken French行业收益、CPI公布时点与行业实时相对强弱，不生成当前轮动判断。</p></div>
 <div class="tile"><h3>08 · 危机保护：时序动量</h3><small>原帖 2026-11-26 ·《时序动量的危机保护》第4—6章</small><p><b>作者较优保护口径：</b>17只ETF，月末看3个月超额收益正负定多空，次日生效，持1个月，组合缩放至10%年化波动；比较等金额与逆波动率。3个月等金额版8段回撤中6段盈利，回撤期年化+13.5%，平时0%；按波动率版5/8，+14.8%，平时+0.8%。12个月版危机保护较弱。原报告的70% SPY＋30%时序动量示例将夏普0.48提高至0.59、最大回撤−55%收窄至−36%，不代表推荐个人仓位。</p><p class="muted">尚未接入17只ETF组合净值、超额收益、融券成本与月末信号。短促下跌时未必有效，期货论文表现不能直接套给ETF。</p></div>
-<div class="tile"><h3>09 · 长期定投与等待抄底的机会成本</h3><small>原帖 2026-10-03、2026-11-18 ·《道指标普纳指哪个更适合定投》《美股抄底，是非常愚蠢的策略》</small><p><b>作者观点：</b>持续市场暴露与择时是不同策略，不能把短期反弹研究当作长期全仓空仓指令。1971—2026年价格指数研究，十年定投亏损起点比例：标普4.2%、道指4.6%、纳指2.6%；最深账户浮亏中位数：标普−10%、道指−9%、纳指−16%。原作者认为长期选择须重视浮亏承受力，不能只看年化；价格指数不含股息。</p><p class="muted">定投及仓位情景回测待接入，不由平台自动推荐个人仓位。</p></div></section><section><h2>规则及使用边界</h2><div class="scroll"><table><thead><tr><th>观察状态</th><th>判断条件</th></tr></thead><tbody><tr><td>持有观察</td><td>收盘高于MA200（趋势模型）</td></tr><tr><td>买入观察</td><td>纳指普通偏离≤−10%，MA200高于20个交易日前；仅新条件候选</td></tr><tr><td>持币等待</td><td>收盘低于MA200且没有新深跌候选</td></tr><tr><td>标普深跌研究</td><td>对数偏离≤−10%、−15%、−20%；独立统计观察，不直接套用纳指规则</td></tr></tbody></table></div><p>纳指原研究另外规定固定持有20个交易日、退出后偏离再下降5个百分点才允许再次抄底。V1仅展示当日条件，未复现完整持仓、退出与再入场状态机。标普与纳指信号不一致时分开显示，不合成无依据的概率。原研究历史结果不代表未来。</p><p>原始资料：用户提供的《纳斯达克200日均线策略》《标普500偏离度分析》及美债利率研究。指数价格源沿用原股票池；历史跨度以实际缓存为准。本站刷新重新读取已发布数据，不等同于实时交易行情或强制执行后台采集。</p></section>
+<div class="tile"><h3>09 · 长期定投与等待抄底的机会成本</h3><small>原帖 2026-10-03、2026-11-18 ·《道指标普纳指哪个更适合定投》《美股抄底，是非常愚蠢的策略》</small><p><b>作者观点：</b>持续市场暴露与择时是不同策略，不能把短期反弹研究当作长期全仓空仓指令。1971—2026年价格指数研究，十年定投亏损起点比例：标普4.2%、道指4.6%、纳指2.6%；最深账户浮亏中位数：标普−10%、道指−9%、纳指−16%。原作者认为长期选择须重视浮亏承受力，不能只看年化；价格指数不含股息。</p><p class="muted">定投及仓位情景回测待接入，不由平台自动推荐个人仓位。</p></div></section><section><h2>规则及使用边界</h2><div class="scroll"><table><thead><tr><th>观察状态</th><th>判断条件</th></tr></thead><tbody><tr><td>持有观察</td><td>收盘高于MA200（趋势模型）</td></tr><tr><td>买入观察</td><td>纳指普通偏离≤−10%，MA200高于20个交易日前；仅新条件候选</td></tr><tr><td>持币等待</td><td>收盘低于MA200且没有新深跌候选</td></tr><tr><td>标普深跌研究</td><td>对数偏离≤−10%、−15%、−20%；独立统计观察，不直接套用纳指规则</td></tr></tbody></table></div><p>纳指原研究另外规定固定持有20个交易日、退出后偏离再下降5个百分点才允许再次抄底。首页的长期深跌持仓由后台历史复算，短期模型按报告的收盘成交假设复算持仓。标普与纳指信号不一致时分开显示，不合成无依据的概率。原研究历史结果不代表未来。</p><p>原始资料：用户提供的《纳斯达克200日均线策略》《标普500偏离度分析》及美债利率研究。指数价格源沿用原股票池；历史跨度以实际缓存为准。本站刷新重新读取已发布数据，不等同于实时交易行情或强制执行后台采集。</p></section>
 <footer>非自动交易平台 · 数据来源及日期逐项保留 · 不提供个性化仓位指令。</footer>
 </main><script>
 "use strict";
@@ -67,9 +69,9 @@ function authorSignals(d,valid){
  const line=(a,b)=>'<p><b>'+esc(a)+'</b> '+esc(b)+'</p>';
  if(!valid){for(const id of ["authorTrend","authorShort","authorSP","authorMacro","authorValue","authorAnalog"])put(id,"数据不足或过期，暂停当前判断");return;}
  const threshold=na.m*.9, gap=(threshold/na.price-1)*100;
- put("authorTrend",line("当前条件（"+d.indices.nasdaq.asof+"）",na.state+"；普通偏离 "+pct(na.dev)+"，均线20日变化 "+pct(na.slope)) +line("深跌候选",na.deep?"达到当日条件；完整历史持仓/冷却状态待核验":"未达到当日条件；参考点位 "+f(threshold)+"，距现价 "+pct(gap)));
+ put("authorTrend",line("当前条件（"+d.indices.nasdaq.asof+"）",na.state+"；普通偏离 "+pct(na.dev)+"，均线20日变化 "+pct(na.slope)) +line("深跌候选",na.deep?"达到基础价位条件；持仓和冷却状态见首页":"未达到当日条件；参考点位 "+f(threshold)+"，距现价 "+pct(gap)));
  const a=na.series.map(r=>r.price),returns=a.slice(-61).slice(1).map((p,i)=>p/a.slice(-61)[i]-1),av=mean(returns),sd=Math.sqrt(returns.reduce((s,v)=>s+(v-av)**2,0)/(returns.length-1)),limit=2*sd*Math.sqrt(5)*100,ret5=(a.at(-1)/a.at(-6)-1)*100,acute=na.price>na.m&&na.up&&ret5< -limit;
- put("authorShort",line("当前急跌候选",acute?"满足三项当日条件":"未满足三项当日条件")+line("5日涨跌 / 动态门槛",pct(ret5)+" / −"+f(limit)+"%")+line("深跌候选",na.deep?"满足当日条件":"未触发")+line("完整策略状态","历史持仓、冷却未复算；不视为交易命令"));
+ put("authorShort",line("当前急跌候选",acute?"满足三项当日条件":"未满足三项当日条件")+line("5日涨跌 / 动态门槛",pct(ret5)+" / −"+f(limit)+"%")+line("深跌候选",na.deep?"满足当日条件":"未触发")+line("完整策略状态","见首页短期模型持仓与退出信号"));
  put("authorSP",line("当前对数偏离",pct(sp.log)) + [-10,-15,-20,-25,-30].map(t=>line("对数偏离 "+t+"%｜"+(sp.log<=t?"已达到":"未达到"),f(sp.m*Math.exp(t/100))+" 点；距现价 "+pct((sp.m*Math.exp(t/100)/sp.price-1)*100))).join(""));
  const y=d.riskMonitor?.treasury, hist=y?.history?.filter(r=>ok(r.v))||[];
  let speed=hist.length>=61?(hist.at(-1).v-hist.at(-61).v)*100:null;
@@ -78,6 +80,85 @@ function authorSignals(d,valid){
  put("authorValue",["pe","cape","vix","sharpe"].map(k=>{let x=risks[k];return line({pe:"普通PE",cape:"CAPE",vix:"VIX",sharpe:"夏普"}[k],f(x?.estimate?.v??x?.value)+" · "+(x?.estimate?.d??x?.asof??"暂无")+(x?.estimate?"（估算）":""));}).join(""));
  put("authorAnalog",["sp500","nasdaq"].map(k=>{let m=models[k],x=d.indices[k];return line(x.name,"一年高点回撤 "+pct(m.dd)+"；距高点 "+x.daysFromHigh+" 交易日；21日年化波动 "+f(m.vol)+"%");}).join(""));
 }
+function renderDecisions(d, valid) {
+ const nasdaq = d.indices?.nasdaq, model = models.nasdaq, replay = nasdaq?.decisions;
+ const available = valid && model;
+ const date = nasdaq?.asof || "未知";
+ const status = !model ? "缺少有效行情" : available ? "已读取收盘行情" : "数据陈旧或校验失败，暂停信号";
+ const details = date + " · " + (nasdaq?.source || "来源未知") + " · " + status;
+ const tile = (title, lines, source = details) => '<div class="tile"><h3>' + esc(title) + '</h3>' +
+   lines.map(line => '<p>' + esc(line) + '</p>').join("") + '<small>' + esc(source) + '</small></div>';
+ const hasReplay = available && replay?.asof === date;
+ const above = model?.price > model?.m;
+ const risk = available ? [
+   above && model.up ? "低" : !above && !model.up ? "高" : "中",
+   "收盘 " + f(model.price) + " / MA200 " + f(model.m) + "（" + pct(model.dev) + "）",
+   "20个交易日前 MA200 " + f(model.prev) + "（变化 " + pct(model.slope) + "）",
+ ] : [status];
+ const level = (label, price) => label + " " + f(price) + " 点，距现价 " + pct(100 * (price / model.price - 1));
+ const exit = available ? [
+   "收盘高于 MA200 恢复趋势持有，收盘低于 MA200 转为空仓，下一交易日执行。",
+   level("当日 MA200 参考线", model.m),
+   hasReplay ? "下一交易日目标仓位：" + (replay.target === "long" ? "持有" : "空仓") +
+     (replay.deepEvent === "expiry" ? "（深跌持有期结束）" : "") : "完整持仓状态等待后台更新。",
+ ] : [status];
+ const buy = available ? [
+   level("深跌基础参考线（0.9 × MA200）", 0.9 * model.m),
+   model.up ? "MA200 上行" : "MA200 未上行，暂停深跌条件",
+ ] : [status];
+ if (hasReplay) {
+   if (replay.cooldown !== null) buy.push(level("冷却后再入场参考线", replay.deepThreshold));
+   if (replay.deepSignalDate) buy.push("深跌信号日 " + replay.deepSignalDate + "，距持有期结束 " + replay.deepSessionsRemaining + " 个交易日。");
+   buy.push("近5日 " + pct(100 * replay.fiveDayReturn) + " / 动态门槛 " + pct(-100 * replay.acuteLimit) +
+     "，" + (replay.acuteCandidate ? "达到急跌候选条件" : "未达到急跌候选条件"));
+   buy.push(level("按当前波动冻结的急跌参考线", replay.acuteThreshold));
+   const short = replay.shortTerm;
+   if (short) {
+     const position = {acute:"急跌持有", deep:"深跌持有", cash:"空仓"}[short.position];
+     buy.push("短期研究收盘模型：" + position + (short.entryDate ? "，入场信号 " + short.entryDate : ""));
+     if (short.exitReason) buy.push("当日退出：" + {ma5:"收盘高于MA5",stop:"收盘止损15%",duration:"持满20日"}[short.exitReason]);
+     buy.push(level("短期模型深跌入场参考线", short.deepThreshold));
+     buy.push("短期研究采用信号日收盘成交假设，实际成交收益另行计算。");
+   }
+ }
+ const crises = hasReplay ? replay.crises : null;
+ $("crisisBacktest").innerHTML = crises?.length ?
+   '<p>按前一交易日收盘信号应用于下一交易日的收盘到收盘收益。每次仓位变化扣 0.05%，现金收益按零计。</p>' +
+   '<div class="scroll"><table><thead><tr><th>危机区间</th><th>价格指数</th><th>均线加深跌</th><th>扣成本</th></tr></thead><tbody>' +
+   crises.map(r => '<tr><td>' + esc(r.first + " 至 " + r.last) + '</td><td>' + pct(r.buyHold * 100) +
+     '</td><td>' + pct(r.gross * 100) + '</td><td>' + pct(r.net * 100) + '</td></tr>').join("") + '</tbody></table></div>' :
+   '等待有足够历史覆盖的后台数据。';
+ const momentum = d.equityMomentum;
+ const shortTiles = ["SPY","QQQ"].map(ticker => {
+   const asset = momentum?.assets?.[ticker];
+   const lines = [];
+   const label = signal => signal.position === "short" ? "做空" : "空仓";
+   const gap = signal => "超额收益（距零） " + pct(100 * signal.excess) +
+     "，复权零门槛 " + f(signal.threshold) + "，距当前复权价 " +
+     pct(100 * (signal.threshold / signal.price - 1));
+   const current = asset && !d.indices?.sp500?.stale && d.status === "ok" &&
+     momentum.asof === d.indices?.sp500?.asof && Math.abs(Date.now() - Date.parse(momentum.asof)) <= 5 * 864e5;
+   if (current && asset.official) {
+     const signal = asset.official;
+     lines.push("正式月末信号 " + signal.date + " · " + label(signal) + " · 生效 " + (signal.effective || "待确认"));
+     lines.push(gap(signal));
+     if (signal.position === "short") lines.push("本轮首次转负 " + (asset.triggered || "历史不足"));
+   } else {
+     lines.push("正式信号缺少有效数据或已陈旧。");
+   }
+   if (current && asset.preview) {
+     lines.push("日常预览 " + asset.preview.date + " · " + label(asset.preview) + "条件 · " + gap(asset.preview));
+   } else {
+     lines.push("日常预览缺少同日复权行情或国库券数据。");
+   }
+   const name = ticker === "QQQ" ? "纳斯达克100 ETF" : "标普500 ETF";
+   return tile(ticker + " · " + name + " · 仅做空变体", lines,
+     asset ? asset.source + " " + asset.asof + " · FRED DTB3 " + momentum.cashAsOf : "数据缺失");
+ });
+ $("decisions").innerHTML = tile("纳斯达克综合指数 · 技术风险（自定义）", risk) +
+   tile("纳斯达克综合指数 · 退出与恢复持仓", exit) +
+   tile("纳斯达克综合指数 · 急跌与深跌买入", buy) + shortTiles.join("");
+}
 function render(d){
  const a=d.indices||{},r=d.riskMonitor||{};models={};let errors=[];
  for(const k of ["sp500","nasdaq"])try{models[k]=calculate(a[k])}catch(e){errors.push(k+"："+e.message)}
@@ -85,14 +166,14 @@ function render(d){
  const valid=Object.keys(models).length===2&&date===a.nasdaq.asof&&age>=-1&&age<=5&&!a.sp500.stale&&!a.nasdaq.stale&&d.status==="ok";
  $("updated").textContent="指数观测日："+(date||"未知")+" · 后台发布时间："+(d.updatedAt||"未知")+(valid?"":" · 数据不足、过期或状态异常");
  const sp=models.sp500,na=models.nasdaq;let signal="数据不足，暂停综合判断",reason="检查数据日期及来源。"+errors.join("；");
- if(valid){if(na.deep){signal="买入条件观察";reason="纳指普通偏离≤−10%且MA200仍上行；仅新条件候选，未核验完整持仓状态。"}else if(sp.state==="持有观察"&&na.state==="持有观察"){signal="持有观察";reason="两大指数均在200日均线上方。"}else if(sp.state==="持币等待"&&na.state==="持币等待"){signal="持币等待观察";reason="两大指数均在200日均线下方，纳指新深跌条件未触发。"}else{signal="分歧 / 等待确认";reason="两个指数趋势状态不同或处于均线边界，分别观察。"}if(sp.log<=-10)reason+=" 标普已达到对数偏离深跌观察线。";}
+ if(valid){if(na.deep){signal="买入条件观察";reason="纳指达到基础深跌条件；持仓和冷却状态见首页。"}else if(sp.state==="持有观察"&&na.state==="持有观察"){signal="持有观察";reason="两大指数均在200日均线上方。"}else if(sp.state==="持币等待"&&na.state==="持币等待"){signal="持币等待观察";reason="两大指数均在200日均线下方，纳指新深跌条件未触发。"}else{signal="分歧 / 等待确认";reason="两个指数趋势状态不同或处于均线边界，分别观察。"}if(sp.log<=-10)reason+=" 标普已达到对数偏离深跌观察线。";}
  $("signal").textContent=signal;$("signal").className="status "+(signal==="持有观察"?"good":"warn");$("reason").textContent=reason;
  $("indices").innerHTML=["sp500","nasdaq"].map(k=>{const x=a[k],m=models[k];if(!m)return '<div class="tile">数据不足</div>';const threshold=m.m*(k==="sp500"?Math.exp(-.1):.9);
  return '<div class="tile"><h3>'+esc(x.name)+'</h3><div class="big">'+f(m.price)+'</div><p class="'+(m.state==="持有观察"?"good":"warn")+'">'+(valid?esc(m.state):"数据待核验")+'</p><table><tr><td>200日均线</td><td>'+f(m.m)+'</td></tr><tr><td>普通偏离</td><td>'+pct(m.dev)+'</td></tr><tr><td>对数偏离</td><td>'+pct(m.log)+'</td></tr><tr><td>均线较20日前</td><td>'+pct(m.slope)+'</td></tr><tr><td>距252日高点</td><td>'+pct(m.dd)+'</td></tr><tr><td>21日年化波动</td><td>'+f(m.vol)+'%</td></tr><tr><td>−10%参考点位（按当日均线）</td><td>'+f(threshold)+'</td></tr></table><p>'+esc(k==="sp500"?"标普对数深跌观察："+(m.log<=-10?"达到":"未达到"):"纳指深跌候选："+(m.deep?"达到":"未达到"))+'</p><small>'+esc(x.asof+" · "+x.source)+'</small></div>'}).join("");
  risks={treasury:r.treasury,cape:r.cape,pe:r.cape?.trailingPE,sharpe:r.sharpe?.sp500,vix:r.vix,real10:r.real10,breakeven10:r.breakeven10,nfci:r.nfci};
  $("risk").innerHTML=[["vix","VIX恐慌指数",""],["treasury","10年期美债收益率","%"],["cape","席勒PE","倍"],["pe","普通PE（TTM）","倍"],["sharpe","标普252日滚动夏普",""],["real10","10年TIPS实际利率","%"],["breakeven10","10年通胀补偿","%"],["nfci","NFCI金融条件",""]].map(([k,name,u])=>{const x=risks[k];if(!x)return '<div class="tile">'+name+'：暂无</div>';const est=x.estimate, val=est?.v??x.value, day=est?.d??x.asof, p=est?rank(x.history,val):x.percentile??rank(x.history,val);return '<div class="tile"><small>'+name+'</small><div class="big">'+f(val)+' '+u+'</div><p>'+esc(day)+(est?' · 估算（基准 '+esc(est.baseMonth)+'）':"")+(day<date?' · 滞后于指数':"")+(x.stale?" · 旧缓存":"")+'</p><small>'+ (ok(p)?'历史分位 '+f(p,1)+'%':'分位暂无')+'</small>'+(ok(p)?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,p))+'%"></i></div>':'')+'<small>'+esc(x.source||"原股票池数据")+'</small></div>'}).join("")+'<div class="tile"><small>高收益债信用利差</small><p>再发布许可待核实 · 不参与信号</p><a href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2">FRED原始指标</a></div>';
- renderCharts();riskChart();authorSignals(d,valid);
+ renderDecisions(d,valid);renderCharts();riskChart();authorSignals(d,valid);
 }
-async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
+async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
 $("refresh").onclick=load;$("which").onchange=renderCharts;$("riskwhich").onchange=riskChart;load();
 </script></body></html>

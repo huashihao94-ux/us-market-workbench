@@ -86,7 +86,6 @@ def fred(spec):
     response = requests.get(
         "https://fred.stlouisfed.org/graph/fredgraph.csv",
         params={"id": series_id},
-        headers=UA,
         timeout=35,
     )
     response.raise_for_status()
@@ -99,7 +98,7 @@ def fred(spec):
         if len(fields) <= price_col:
             continue
         date, value = fields[0].strip(), fields[price_col].strip()
-        if date < "1999-01-01" or value in {"", "."}:
+        if value in {"", "."}:
             continue
         try:
             price = float(value)
@@ -109,6 +108,8 @@ def fred(spec):
             continue
     if len(rows) < 250:
         raise ValueError("FRED did not return enough daily closing observations")
+    if series_id == "NASDAQCOM" and min(rows) > "1998-01-01":
+        raise ValueError("Nasdaq history lacks warm-up for early crisis periods")
     return sorted(rows.items()), "FRED（美联储经济数据库，日收盘数据）"
 
 
@@ -221,8 +222,8 @@ def fetch(spec):
         ]
     else:
         providers = [
-            ("Nasdaq history", lambda: nasdaq_index_history(spec)),
             ("FRED", lambda: fred(spec)),
+            ("Nasdaq history", lambda: nasdaq_index_history(spec)),
             ("Yahoo Finance", lambda: yahoo(spec["ticker"])),
             ("Stooq", lambda: stooq(spec["stooq"])),
         ]

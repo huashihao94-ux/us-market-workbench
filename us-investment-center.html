@@ -5,13 +5,15 @@
 
 .chart-plan-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,205px);gap:16px;align-items:start}.chart-plan-plots{min-width:0}.chart-plan-panel{display:grid;gap:8px;padding:12px;border:1px solid #dbe6ef;border-radius:12px;background:#f5f8fb}.chart-plan-panel h3{margin:0}.chart-plan-panel button{text-align:left;background:#fff;color:#1d496a;border:1px solid #b7ccdf}.chart-plan-panel button span{display:block;font-size:.86rem}.chart-plan-panel button:hover,.chart-plan-panel button:focus-visible{background:#e9f4fd}.chart-plan-dialog{box-sizing:border-box;width:min(620px,calc(100% - 28px));max-height:85vh;overflow:auto;padding:22px;border:1px solid #b7ccdf;border-radius:14px;color:#183650;background:#fff}.chart-plan-dialog::backdrop{background:#102a4080}.chart-plan-dialog form{float:right;margin-left:12px}@media(max-width:680px){.chart-plan-layout{grid-template-columns:minmax(0,1fr)}.chart-plan-panel{grid-row:1;grid-template-columns:repeat(2,minmax(0,1fr))}.chart-plan-panel h3{grid-column:1/-1}}
 .etf-controls{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}.etf-controls input{width:10rem;padding:7px;border:1px solid #b7ccdf;border-radius:6px;font:inherit}.etf-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:10px}.etf-groups section{padding:10px;margin:4px 0;border:1px solid #dbe6ef;border-radius:9px}.etf-groups h3{margin:0 0 6px}.etf-row{margin:.6rem 0}.etf-row strong,.etf-row small{display:block}.etf-bar{height:8px;background:#edf2f7;border-radius:5px;overflow:hidden}.etf-bar i{display:block;height:100%;background:#16746b}.etf-bar i.short{background:#9b3c4a}#etfPositions details{margin-top:12px}
+.etf-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-bottom:7px}.etf-title-row h2{margin:0}.etf-bias{display:inline-block;background:#19354e;color:#fff;border-radius:9px;padding:7px 11px;font-size:.88rem;line-height:1.35}#etfDecisionBasis{margin:0 0 9px}
 </style></head><body><main>
 <header><div><h1>美股投资决策中心</h1><p class="muted">市场趋势 · 入场观察 · 风险与估值 <span class="tag">V1.1 · 作者研究规则</span></p></div><div><a href="workbench.html">原股票池</a>　<button id="refresh">刷新最新数据</button></div></header>
 <p id="updated" role="status">正在读取数据…</p>
 <section aria-labelledby="longStrategyTitle"><h2 id="longStrategyTitle">长线持仓策略</h2><div id="signal" class="status muted" role="status">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">纳指综合每个交易日收盘判断，下一交易日执行。方案②是基础持仓规则，方案③仅在符合深跌条件时介入。</p><div id="decisions" class="grid"></div></section>
 <section aria-labelledby="shortStrategyTitle"><h2 id="shortStrategyTitle">短线反弹策略</h2><div id="shortStrategyStatus" class="status muted" role="status">尚无有效数据</div><p class="muted">急跌与深跌共用一笔仓位。原研究采用信号日收盘成交假设。</p><div id="shortStrategy" class="grid"></div></section>
 <section id="etfPositions" aria-labelledby="etfPositionsTitle">
-<h2 id="etfPositionsTitle">17 只 ETF · 月末时序动量仓位</h2>
+<div class="etf-title-row"><h2 id="etfPositionsTitle">17 只 ETF · 月末时序动量仓位</h2><strong id="etfCurrentBias" class="etf-bias" role="status">等待正式月末信号</strong></div>
+<p class="muted" id="etfDecisionBasis"><strong>判断依据</strong>：对每只 ETF，取月末收盘时过去 3 个月的复权总收益减同期国库券收益。负值做空；正值在标准多空下做多，在股指仅做空模式下，股指 ETF 空仓。平台将零值显示为空仓。下一交易日生效；每日预览不改变正式仓位。</p>
 <div class="etf-controls"><label>股指规则 <select id="etfRule"><option value="shortOnly">股指仅做空</option><option value="standard">标准多空</option></select></label>
 <label>模拟策略净值（美元） <input id="etfCapital" type="number" min="1" step="any" placeholder="输入金额"></label></div>
 <p class="muted">等金额版：每只有效方向按完整 17 只名单的 1/17 计算。柱长表示名义仓位，多空分别标示。若有数据缺口，已核验部分保持同一分母。研究按 10% 波动缩放前的名义仓位。</p>
@@ -155,7 +157,7 @@ function renderEtfPositions(momentum, isCurrent) {
  const weight=1/17;
  const money=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
  const observed=[], missing=[];
- let flat=0;
+ let flat=0, longs=0, shorts=0;
  const panels=etfGroups.map(([group,items],index)=>{
    const cards=items.map(([ticker,name])=>{
      const asset=assets[ticker], signal=asset?.official;
@@ -165,12 +167,18 @@ function renderEtfPositions(momentum, isCurrent) {
      observed.push(signal);
      const direction=signal.excess<0?"short":signal.excess>0 && (!strict || index>=2)?"long":"cash";
      if(direction==="cash"){flat++;return "";}
+     if(direction==="short")shorts++;else longs++;
      const amount=Number.isFinite(capital)&&capital>0?" · "+money.format(capital*weight):"";
      const sign=direction==="short"?"−":"+";
      return '<div class="etf-row"><strong>'+esc(ticker+" "+name+" · "+(direction==="short"?"做空":"做多")+" "+sign+f(weight*100)+"%"+amount)+'</strong><div class="etf-bar" aria-hidden="true"><i class="'+direction+'" style="width:'+weight*100+'%"></i></div><small>'+esc("3个月超额收益 "+pct(signal.excess*100)+" · "+(asset.source||"") )+'</small></div>';
    }).join("");
    return cards?'<section><h3>'+esc(group)+'</h3>'+cards+'</section>':"";
  }).join("");
+ const categories=[["做空",shorts],["做多",longs],["空仓",flat]].sort((a,b)=>b[1]-a[1]);
+ const lead=categories[0][1]===categories[1][1]?"多空与空仓分布并列":categories[0][0]+"为主";
+ $("etfCurrentBias").textContent=observed.length?
+   (observed.length===17?"本期":"已核验部分")+lead+"（"+shorts+" 做空／"+longs+" 做多／"+flat+" 空仓）":
+   "暂无正式仓位判断";
  const status=observed.length?"正式信号 "+latest+" · 下一交易日生效 "+(observed[0].effective||"待确认")+" · 已核验 "+observed.length+"/17 · "+flat+" 只空仓（已隐藏）":"暂无经过日期校验的正式信号。";
  $("etfPositionChart").innerHTML='<p>'+esc(status)+'</p>'+(missing.length?'<p class="muted">'+esc("缺少同月正式信号："+missing.join("、"))+'</p>':"")+(panels?'<div class="etf-groups">'+panels+'</div>':"");
 }
@@ -274,7 +282,7 @@ function render(d){
  $("risk").innerHTML=[["vix","VIX恐慌指数",""],["treasury","10年期美债收益率","%"],["cape","席勒PE","倍"],["pe","普通PE（TTM）","倍"],["sharpe","标普252日滚动夏普",""],["real10","10年TIPS实际利率","%"],["breakeven10","10年通胀补偿","%"],["nfci","NFCI金融条件",""]].map(([k,name,u])=>{const x=risks[k];if(!x)return '<div class="tile">'+name+'：暂无</div>';const est=x.estimate, val=est?.v??x.value, day=est?.d??x.asof, p=est?rank(x.history,val):x.percentile??rank(x.history,val);return '<div class="tile"><small>'+name+'</small><div class="big">'+f(val)+' '+u+'</div><p>'+esc(day)+(est?' · 估算（基准 '+esc(est.baseMonth)+'）':"")+(day<date?' · 滞后于指数':"")+(x.stale?" · 旧缓存":"")+'</p><small>'+ (ok(p)?'历史分位 '+f(p,1)+'%':'分位暂无')+'</small>'+(ok(p)?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,p))+'%"></i></div>':'')+'<small>'+esc(x.source||"原股票池数据")+'</small></div>'}).join("")+'<div class="tile"><small>高收益债信用利差</small><p>再发布许可待核实 · 不参与信号</p><a href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2">FRED原始指标</a></div>';
  renderDecisions(d,valid);renderCharts();riskChart();authorSignals(d,valid);
 }
-async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("etfPositionChart").textContent="刷新失败，暂停显示仓位。";$("etfRule").onchange=null;$("etfCapital").oninput=null;$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
+async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("etfPositionChart").textContent="刷新失败，暂停显示仓位。";$("etfCurrentBias").textContent="刷新失败，暂停判断";$("etfRule").onchange=null;$("etfCapital").oninput=null;$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
 [0,1].forEach(i=>{$("openChartPlan"+i).onclick=()=>$("chartPlan"+i).showModal();});
 $("refresh").onclick=load;$("which").onchange=renderCharts;$("riskwhich").onchange=riskChart;load();
 </script></body></html>

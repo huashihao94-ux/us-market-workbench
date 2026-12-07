@@ -4,12 +4,21 @@
 :root{color-scheme:light;--ink:#183048;--sub:#64748b;--line:#dce4ec;--blue:#27668e;--green:#24775f;--red:#b04742;--amber:#93621d}*{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:var(--ink);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1140px;margin:auto;padding:24px}h1{font-size:30px;margin:0}h2{font-size:20px;margin:0 0 12px}h3{font-size:17px;margin:0 0 8px}p{margin:6px 0}small,.muted{color:var(--sub)}a{color:var(--blue)}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}button,select{font:inherit;color:var(--ink);background:white;border:1px solid var(--line);border-radius:8px;padding:9px 13px}button{cursor:pointer}button:disabled{opacity:.6}section,.panel{background:white;border:1px solid var(--line);border-radius:13px;padding:20px;margin:14px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.tile{border:1px solid var(--line);border-radius:10px;padding:13px}.big{font-size:28px;font-weight:650;font-variant-numeric:tabular-nums}.status{font-size:26px;font-weight:700}.warn{color:var(--amber)}.good{color:var(--green)}.bad{color:var(--red)}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:8px;border-bottom:1px solid var(--line);text-align:right}td:first-child,th:first-child{text-align:left}svg{width:100%;height:auto;display:block}.scroll{overflow-x:auto}ul{padding-left:20px}.bar{background:#e7edf3;height:8px;border-radius:10px;overflow:hidden}.bar i{display:block;height:100%;background:#397c9e}.tag{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:2px 8px;font-size:12px}footer{font-size:13px;color:var(--sub)}@media(max-width:580px){main{padding:12px}section{padding:14px}h1{font-size:24px}.grid{grid-template-columns:1fr}td,th{padding:6px;font-size:13px}}
 
 .chart-plan-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,205px);gap:16px;align-items:start}.chart-plan-plots{min-width:0}.chart-plan-panel{display:grid;gap:8px;padding:12px;border:1px solid #dbe6ef;border-radius:12px;background:#f5f8fb}.chart-plan-panel h3{margin:0}.chart-plan-panel button{text-align:left;background:#fff;color:#1d496a;border:1px solid #b7ccdf}.chart-plan-panel button span{display:block;font-size:.86rem}.chart-plan-panel button:hover,.chart-plan-panel button:focus-visible{background:#e9f4fd}.chart-plan-dialog{box-sizing:border-box;width:min(620px,calc(100% - 28px));max-height:85vh;overflow:auto;padding:22px;border:1px solid #b7ccdf;border-radius:14px;color:#183650;background:#fff}.chart-plan-dialog::backdrop{background:#102a4080}.chart-plan-dialog form{float:right;margin-left:12px}@media(max-width:680px){.chart-plan-layout{grid-template-columns:minmax(0,1fr)}.chart-plan-panel{grid-row:1;grid-template-columns:repeat(2,minmax(0,1fr))}.chart-plan-panel h3{grid-column:1/-1}}
+.etf-controls{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}.etf-controls input{width:10rem;padding:7px;border:1px solid #b7ccdf;border-radius:6px;font:inherit}.etf-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:10px}.etf-groups section{padding:10px;margin:4px 0;border:1px solid #dbe6ef;border-radius:9px}.etf-groups h3{margin:0 0 6px}.etf-row{margin:.6rem 0}.etf-row strong,.etf-row small{display:block}.etf-bar{height:8px;background:#edf2f7;border-radius:5px;overflow:hidden}.etf-bar i{display:block;height:100%;background:#16746b}.etf-bar i.short{background:#9b3c4a}#etfPositions details{margin-top:12px}
 </style></head><body><main>
 <header><div><h1>美股投资决策中心</h1><p class="muted">市场趋势 · 入场观察 · 风险与估值 <span class="tag">V1.1 · 作者研究规则</span></p></div><div><a href="workbench.html">原股票池</a>　<button id="refresh">刷新最新数据</button></div></header>
 <p id="updated" role="status">正在读取数据…</p>
 <section aria-labelledby="longStrategyTitle"><h2 id="longStrategyTitle">长线持仓策略</h2><div id="signal" class="status muted" role="status">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">纳指综合每个交易日收盘判断，下一交易日执行。方案②是基础持仓规则，方案③仅在符合深跌条件时介入。</p><div id="decisions" class="grid"></div></section>
 <section aria-labelledby="shortStrategyTitle"><h2 id="shortStrategyTitle">短线反弹策略</h2><div id="shortStrategyStatus" class="status muted" role="status">尚无有效数据</div><p class="muted">急跌与深跌共用一笔仓位。原研究采用信号日收盘成交假设。</p><div id="shortStrategy" class="grid"></div></section>
-<section aria-labelledby="momentumTitle"><h2 id="momentumTitle">月末做空信号</h2><div id="momentumDecisions" class="grid"></div></section>
+<section id="etfPositions" aria-labelledby="etfPositionsTitle">
+<h2 id="etfPositionsTitle">17 只 ETF · 月末时序动量仓位</h2>
+<div class="etf-controls"><label>股指规则 <select id="etfRule"><option value="shortOnly">股指仅做空</option><option value="standard">标准多空</option></select></label>
+<label>模拟策略净值（美元） <input id="etfCapital" type="number" min="1" step="any" placeholder="输入金额"></label></div>
+<p class="muted">等金额版：每只有效方向按完整 17 只名单的 1/17 计算。柱长表示名义仓位，多空分别标示。若有数据缺口，已核验部分保持同一分母。研究按 10% 波动缩放前的名义仓位。</p>
+<div id="etfPositionChart" aria-live="polite">正在读取月末信号。</div>
+<details><summary>查看作者的完整 ETF 名单（17 只）</summary><ul><li>美股股指：SPY 标普500、QQQ 纳斯达克100</li><li>其他股票市场：IWM 美国小盘股、EFA 美国以外发达市场、EEM 新兴市场、EWJ 日本股票</li><li>美国国债：SHY 1–3年、IEF 7–10年、TLT 20年以上</li><li>商品：GLD 黄金、SLV 白银、DBC 综合商品、USO 原油</li><li>外汇：FXE 欧元、FXY 日元、FXB 英镑、FXA 澳元</li></ul></details>
+</section>
+<section aria-labelledby="momentumTitle"><h2 id="momentumTitle">SPY 与 QQQ · 正式信号和每日预览</h2><div id="momentumDecisions" class="grid"></div></section>
 <section id="shortExecutionAudit" aria-labelledby="shortExecutionTitle">
 <h2 id="shortExecutionTitle">做空执行复算 · 2026 年 12 月样本</h2>
 <p>以 11 月 30 日月末信号为起点，按 12 月 1 日市场开盘价模拟建仓，12 月 4 日收盘估值。收益按初始做空名义金额计算，未扣佣金及滑点。</p>
@@ -35,7 +44,7 @@
 <div class="tile"><h3>05 · 估值、情绪及财务质量</h3><small>原帖 2026-11-07 ·《美股市场财务指标是否对大盘择时有指导意义》；既有平台估值指标</small><p><b>作者结论：</b>1998年以来，ROE、ROIC、净利率见底较大盘晚8—11个月；2009、2020年ROE确认见底时标普已反弹41%、47%。基本面转弱后指数仍可能上涨，分析师预期也会跟随价格。财务指标用于质量研究，不能单独预测大盘拐点。</p><p><b>平台指标：</b>普通PE、CAPE、VIX、252日夏普及历史分位为独立观察项；作者未提供这些指标统一最优买点，平台不杜撰阈值。</p><div id="authorValue" class="muted">等待数据</div></div>
 <div class="tile"><h3>06 · 历史相似行情</h3><small>原帖 2026-11-25 · 回撤速度与波动率匹配图</small><p><b>作者方法：</b>以一年高点起算，按回撤、所历交易日和21日年化实现波动匹配历史，每段首次进入条件区间。标普原图锚点：33日回撤−11.6%、波动25.6%；匹配区间−9.1%至−14.1%、28—38日、20.6%—30.6%。1950—2025年11个标普样本，60日内10个再创新低；纳指9个为放宽条件的样本。匹配区间不是永久固定的买卖线。</p><div id="authorAnalog" class="muted">等待数据</div><p class="muted">平台按各指数当前状态匹配，容差为回撤 ±2.5 个百分点、距高点 ±5 个交易日、波动率 ±5 个百分点；同一高点只取首次匹配，且样本的后续 60 日须在当前回撤开始前结束。</p></div>
 <div class="tile"><h3>07 · 行业轮动与相对强弱</h3><small>原帖 2026-11-18 · 科技走弱后的行业承接</small><p><b>作者方法：</b>科技相对能源、消费、医疗、金融地产等权组合从36个月高点回落≥15%，高点时科技须是过去36个月相对收益第一。事后36个月内第一个持续≥12个月的领先方用于分类（不可提前知道）。已完成7次：通胀加速4次换手、减速3次科技重新领先。通胀指标为CPI同比的一年变化。只是相对收益、小样本关系，不保证绝对上涨。</p><p class="muted">待接入Ken French行业收益、CPI公布时点与行业实时相对强弱，不生成当前轮动判断。</p></div>
-<div class="tile"><h3>08 · 危机保护：时序动量</h3><small>原帖 2026-11-26 ·《时序动量的危机保护》第4—6章</small><p><b>作者较优保护口径：</b>17只ETF，月末看3个月超额收益正负定多空，次日生效，持1个月，组合缩放至10%年化波动；比较等金额与逆波动率。3个月等金额版8段回撤中6段盈利，回撤期年化+13.5%，平时0%；按波动率版5/8，+14.8%，平时+0.8%。12个月版危机保护较弱。原报告的70% SPY＋30%时序动量示例将夏普0.48提高至0.59、最大回撤−55%收窄至−36%，不代表推荐个人仓位。</p><p class="muted">首页已展示 SPY、QQQ 的月末信号和日常预览，另有一段执行成本复算。17 只 ETF 完整组合净值与逐日融券成本仍待接入。短促下跌时未必有效，期货论文表现不能直接套给ETF。</p></div>
+<div class="tile"><h3>08 · 危机保护：时序动量</h3><small>原帖 2026-11-26 ·《时序动量的危机保护》第4—6章</small><p><b>作者较优保护口径：</b>17只ETF，月末看3个月超额收益正负定多空，次日生效，持1个月，组合缩放至10%年化波动；比较等金额与逆波动率。3个月等金额版8段回撤中6段盈利，回撤期年化+13.5%，平时0%；按波动率版5/8，+14.8%，平时+0.8%。12个月版危机保护较弱。原报告的70% SPY＋30%时序动量示例将夏普0.48提高至0.59、最大回撤−55%收窄至−36%，不代表推荐个人仓位。</p><p class="muted">首页已展示 SPY、QQQ 的月末信号和日常预览，另有一段执行成本复算。17 只 ETF 的信号与等金额仓位见上方图表；完整组合净值及逐日融券成本仍待接入。短促下跌时未必有效，期货论文表现不能直接套给ETF。</p></div>
 <div class="tile"><h3>09 · 长期定投与等待抄底的机会成本</h3><small>原帖 2026-10-03、2026-11-18 ·《道指标普纳指哪个更适合定投》《美股抄底，是非常愚蠢的策略》</small><p><b>作者观点：</b>持续市场暴露与择时是不同策略，不能把短期反弹研究当作长期全仓空仓指令。1971—2026年价格指数研究，十年定投亏损起点比例：标普4.2%、道指4.6%、纳指2.6%；最深账户浮亏中位数：标普−10%、道指−9%、纳指−16%。原作者认为长期选择须重视浮亏承受力，不能只看年化；价格指数不含股息。</p><p class="muted">定投及仓位情景回测待接入，不由平台自动推荐个人仓位。</p></div></section><section><h2>规则及使用边界</h2><div class="scroll"><table><thead><tr><th>观察状态</th><th>判断条件</th></tr></thead><tbody><tr><td>持有观察</td><td>收盘高于MA200（趋势模型）</td></tr><tr><td>买入观察</td><td>纳指普通偏离≤−10%，MA200高于20个交易日前；仅新条件候选</td></tr><tr><td>持币等待</td><td>收盘低于MA200且没有新深跌候选</td></tr><tr><td>标普深跌研究</td><td>对数偏离≤−10%、−15%、−20%；独立统计观察，不直接套用纳指规则</td></tr></tbody></table></div><p>纳指原研究另外规定固定持有20个交易日、退出后偏离再下降5个百分点才允许再次抄底。首页的长期深跌持仓由后台历史复算，短期模型按报告的收盘成交假设复算持仓。标普与纳指信号不一致时分开显示，不合成无依据的概率。原研究历史结果不代表未来。</p><p>原始资料：用户提供的《纳斯达克200日均线策略》《标普500偏离度分析》及美债利率研究。指数价格源沿用原股票池；历史跨度以实际缓存为准。本站刷新重新读取已发布数据，不等同于实时交易行情或强制执行后台采集。</p></section>
 <footer>非自动交易平台 · 数据来源及日期逐项保留 · 不提供个性化仓位指令。</footer>
 </main><script>
@@ -136,6 +145,35 @@ function trendHeadline(model, replay, asof, valid) {
  return {title:"方案②｜"+state[0],tone:above?"good":"warn",detail:evidence+state[1]+
    (sameDay ? "" : "方案③等待同日后台复算。")};
 }
+const etfGroups=[["美股股指",[["SPY","标普500"],["QQQ","纳斯达克100"]]],["其他股票市场",[["IWM","美国小盘股"],["EFA","美国以外发达市场"],["EEM","新兴市场"],["EWJ","日本股票"]]],["美国国债",[["SHY","1–3年"],["IEF","7–10年"],["TLT","20年以上"]]],["商品",[["GLD","黄金"],["SLV","白银"],["DBC","综合商品"],["USO","原油"]]],["外汇",[["FXE","欧元"],["FXY","日元"],["FXB","英镑"],["FXA","澳元"]]]];
+function renderEtfPositions(momentum, isCurrent) {
+ const assets=momentum?.assets||{};
+ const candidates=etfGroups.flatMap(([,items])=>items.map(([ticker])=>assets[ticker]?.official?.date)).filter(Boolean);
+ const latest=candidates.sort().at(-1);
+ const strict=$("etfRule").value==="shortOnly";
+ const capital=$("etfCapital").valueAsNumber;
+ const weight=1/17;
+ const money=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
+ const observed=[], missing=[];
+ let flat=0;
+ const panels=etfGroups.map(([group,items],index)=>{
+   const cards=items.map(([ticker,name])=>{
+     const asset=assets[ticker], signal=asset?.official;
+     if (!isCurrent || !latest || signal?.date!==latest || !Number.isFinite(signal.excess)) {
+       missing.push(ticker);return "";
+     }
+     observed.push(signal);
+     const direction=signal.excess<0?"short":signal.excess>0 && (!strict || index>=2)?"long":"cash";
+     if(direction==="cash"){flat++;return "";}
+     const amount=Number.isFinite(capital)&&capital>0?" · "+money.format(capital*weight):"";
+     const sign=direction==="short"?"−":"+";
+     return '<div class="etf-row"><strong>'+esc(ticker+" "+name+" · "+(direction==="short"?"做空":"做多")+" "+sign+f(weight*100)+"%"+amount)+'</strong><div class="etf-bar" aria-hidden="true"><i class="'+direction+'" style="width:'+weight*100+'%"></i></div><small>'+esc("3个月超额收益 "+pct(signal.excess*100)+" · "+(asset.source||"") )+'</small></div>';
+   }).join("");
+   return cards?'<section><h3>'+esc(group)+'</h3>'+cards+'</section>':"";
+ }).join("");
+ const status=observed.length?"正式信号 "+latest+" · 下一交易日生效 "+(observed[0].effective||"待确认")+" · 已核验 "+observed.length+"/17 · "+flat+" 只空仓（已隐藏）":"暂无经过日期校验的正式信号。";
+ $("etfPositionChart").innerHTML='<p>'+esc(status)+'</p>'+(missing.length?'<p class="muted">'+esc("缺少同月正式信号："+missing.join("、"))+'</p>':"")+(panels?'<div class="etf-groups">'+panels+'</div>':"");
+}
 function renderDecisions(d, valid) {
  const nasdaq = d.indices?.nasdaq, model = models.nasdaq, replay = nasdaq?.decisions;
  const available = valid && model;
@@ -216,6 +254,8 @@ function renderDecisions(d, valid) {
    tile("纳斯达克综合指数 · 方案② 均线基础仓位", exit) +
    tile("纳斯达克综合指数 · 方案③ 深跌观察", longDetails);
  $("momentumDecisions").innerHTML=shortTiles.join("");
+ const refreshEtf=()=>renderEtfPositions(momentum, d.status==="ok" && !d.indices?.sp500?.stale && !!momentum?.asof && momentum.asof===d.indices?.sp500?.asof && Math.abs(Date.now()-Date.parse(momentum.asof))<=5*864e5);
+ $("etfRule").onchange=refreshEtf;$("etfCapital").oninput=refreshEtf;refreshEtf();
 }
 function render(d){
  const a=d.indices||{},r=d.riskMonitor||{};models={};let errors=[];
@@ -234,7 +274,7 @@ function render(d){
  $("risk").innerHTML=[["vix","VIX恐慌指数",""],["treasury","10年期美债收益率","%"],["cape","席勒PE","倍"],["pe","普通PE（TTM）","倍"],["sharpe","标普252日滚动夏普",""],["real10","10年TIPS实际利率","%"],["breakeven10","10年通胀补偿","%"],["nfci","NFCI金融条件",""]].map(([k,name,u])=>{const x=risks[k];if(!x)return '<div class="tile">'+name+'：暂无</div>';const est=x.estimate, val=est?.v??x.value, day=est?.d??x.asof, p=est?rank(x.history,val):x.percentile??rank(x.history,val);return '<div class="tile"><small>'+name+'</small><div class="big">'+f(val)+' '+u+'</div><p>'+esc(day)+(est?' · 估算（基准 '+esc(est.baseMonth)+'）':"")+(day<date?' · 滞后于指数':"")+(x.stale?" · 旧缓存":"")+'</p><small>'+ (ok(p)?'历史分位 '+f(p,1)+'%':'分位暂无')+'</small>'+(ok(p)?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,p))+'%"></i></div>':'')+'<small>'+esc(x.source||"原股票池数据")+'</small></div>'}).join("")+'<div class="tile"><small>高收益债信用利差</small><p>再发布许可待核实 · 不参与信号</p><a href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2">FRED原始指标</a></div>';
  renderDecisions(d,valid);renderCharts();riskChart();authorSignals(d,valid);
 }
-async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
+async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("etfPositionChart").textContent="刷新失败，暂停显示仓位。";$("etfRule").onchange=null;$("etfCapital").oninput=null;$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
 [0,1].forEach(i=>{$("openChartPlan"+i).onclick=()=>$("chartPlan"+i).showModal();});
 $("refresh").onclick=load;$("which").onchange=renderCharts;$("riskwhich").onchange=riskChart;load();
 </script></body></html>

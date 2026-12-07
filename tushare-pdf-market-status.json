@@ -1,6 +1,6 @@
 {
-  "sessions": 2409,
-  "asOf": "2026-12-04",
+  "sessions": 2410,
+  "asOf": "2026-12-07",
   "simulatedMemberships": true,
   "memberSnapshots": {
     "chinext100": 12,
@@ -9,11 +9,11 @@
   "missingMarkets": [],
   "lowConstituentCoverage": [],
   "brokenBaskets": {},
-  "industryCoverage": 0.9961377036000829,
+  "industryCoverage": 0.9961397415665235,
   "industryLatestCoverage": 1.0,
   "industrySeries": 31,
-  "industryMedian": -2.132753078354687,
-  "industryBelowEMA20": 25,
+  "industryMedian": -1.129310182048402,
+  "industryBelowEMA20": 24,
   "fullPDFVerified": false,
   "basketPriceRepair": {
     "verifiedSuspensionMarks": 147,
@@ -99,187 +99,187 @@
   },
   "industryLocalSeries": {
     "交通运输": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 71
     },
     "传媒": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 67
     },
     "公用事业": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 73
     },
     "农林牧渔": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 54
     },
     "医药生物": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 175
     },
     "商贸零售": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 68
     },
     "国防军工": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 43
     },
     "基础化工": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 167
     },
     "家用电器": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 41
     },
     "建筑材料": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 47
     },
     "建筑装饰": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 77
     },
     "房地产": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 84
     },
     "有色金属": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 66
     },
     "机械设备": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 207
     },
     "汽车": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 93
     },
     "煤炭": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 21
     },
     "环保": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 35
     },
     "电力设备": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 97
     },
     "电子": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 103
     },
     "石油石化": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 25
     },
     "社会服务": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 28
     },
     "纺织服饰": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 61
     },
     "综合": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 14
     },
     "美容护理": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 5
     },
     "计算机": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 121
     },
     "轻工制造": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 54
     },
     "通信": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 37
     },
     "钢铁": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 23
     },
     "银行": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 21
     },
     "非银金融": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 34
     },
     "食品饮料": {
-      "sessionsWithMembers": 2289,
+      "sessionsWithMembers": 2290,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 64
@@ -287,7 +287,7 @@
   },
   "industryLocalCoverageIdentifiable": false,
   "industryOverallThresholdMet": true,
-  "generatedAt": "2026-12-07T11:45:02.510410+08:00",
+  "generatedAt": "2026-12-07T19:45:14.467160+08:00",
   "state": "partial_pdf_model",
   "moduleAcceptance": {
     "marketAggregates": [

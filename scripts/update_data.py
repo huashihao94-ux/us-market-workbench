@@ -326,7 +326,7 @@ def collect_equity_momentum(asof):
     import exchange_calendars
 
     calendar = exchange_calendars.get_calendar("XNYS", start="1998-01-01")
-    days = calendar.sessions_in_range("1998-01-01", calendar.session_offset(
+    days = calendar.sessions_in_range(calendar.first_session, calendar.session_offset(
         calendar.date_to_session(asof), 5
     ))
     sessions = [d.date().isoformat() for d in days]

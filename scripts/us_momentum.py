@@ -59,3 +59,19 @@ def equity_momentum(prices, cash_rates, sessions, month_ends, asof):
             triggered = end
         previous = official["position"]
     return {"official": official, "preview": preview, "triggered": triggered}
+
+
+def reinvested_closes(rows, distributions):
+    """Build a dividend-reinvested series scaled to the last unadjusted close."""
+    adjusted = {}
+    previous = None
+    value = None
+    for day, close in rows:
+        if close <= 0 or (previous is not None and not 0.65 <= close / previous <= 1.35):
+            raise ValueError("Unresolved split or invalid ETF close")
+        value = close if previous is None else value * (close + distributions.get(day, 0)) / previous
+        adjusted[day] = value
+        previous = close
+    if value is None:
+        raise ValueError("Missing ETF closes")
+    return {day: level * previous / value for day, level in adjusted.items()}

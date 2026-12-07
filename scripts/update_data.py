@@ -8,14 +8,14 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 import requests
 
 from us_decisions import nasdaq_decisions
-from us_momentum import equity_momentum
+from us_momentum import equity_momentum, reinvested_closes
 from us_risk_monitor import monitor
 from shiller_cape import cape_data
 
@@ -322,6 +322,62 @@ def make_index(spec, rows, source):
         "recent": [{"d": dates[i], "v": round(closes[i],2)} for i in range(max(0,n-260),n)]
     }
 
+def exchange_etf_history(ticker, asof):
+    """Recover recent total returns from exchange closes and cash distributions."""
+    headers = {**UA, "Accept": "application/json", "Origin": "https://www.nasdaq.com",
+               "Referer": "https://www.nasdaq.com/"}
+    route = f"https://api.nasdaq.com/api/quote/{ticker}"
+    recent = (date.fromisoformat(asof) - timedelta(days=420)).isoformat()
+    response = requests.get(route + "/historical", params={
+        "assetclass": "etf", "fromdate": recent, "todate": asof, "limit": 500,
+    }, headers=headers, timeout=20)
+    response.raise_for_status()
+    payload = response.json()["data"]
+    entries = payload["tradesTable"]["rows"]
+    if len(entries) != int(payload["totalRecords"]) or len(entries) < 100:
+        raise ValueError("ETF history incomplete")
+    rows = sorted((datetime.strptime(row["date"], "%m/%d/%Y").date().isoformat(),
+                   float(row["close"].replace("$", "").replace(",", ""))) for row in entries)
+    dividends = {}
+    if ticker == "SPY":
+        from openpyxl import load_workbook
+        data = requests.get(
+            "https://www.ssga.com/library-content/products/fund-data/etfs/us/"
+            "spdr-etf-historical-distributions.xlsx", headers=UA, timeout=30,
+        )
+        data.raise_for_status()
+        workbook = load_workbook(io.BytesIO(data.content), read_only=True, data_only=True)
+        try:
+            for row in workbook["dividend"].iter_rows(min_row=2, values_only=True):
+                if row[1] == ticker:
+                    ex = row[3]
+                    day = ex.date().isoformat() if isinstance(ex, datetime) else (
+                        ex.isoformat() if isinstance(ex, date)
+                        else datetime.strptime(ex, "%m/%d/%Y").date().isoformat()
+                    )
+                    for amount in row[6:9]:
+                        if amount not in (None, "", "-", "—", "N/A"):
+                            dividends[day] = dividends.get(day, 0) + float(amount)
+        finally:
+            workbook.close()
+        source = "Nasdaq 收盘价 / State Street 分配记录"
+    else:
+        data = requests.get(route + "/dividends", params={"assetclass": "etf"},
+                            headers=headers, timeout=20)
+        data.raise_for_status()
+        for row in data.json()["data"]["dividends"]["rows"]:
+            day = datetime.strptime(row["exOrEffDate"], "%m/%d/%Y").date().isoformat()
+            dividends[day] = dividends.get(day, 0) + float(row["amount"].replace("$", ""))
+        source = "Nasdaq 收盘价及现金股息"
+    settled_dividends = {d: value for d, value in dividends.items() if rows[0][0] <= d <= asof}
+    coverage = [rows[0][0], *sorted(settled_dividends), asof]
+    if (not settled_dividends or any(
+        (date.fromisoformat(b) - date.fromisoformat(a)).days > 110 for a, b in zip(coverage, coverage[1:])
+    ) or set(settled_dividends) - dict(rows).keys()):
+        raise ValueError("ETF distribution history incomplete")
+    return list(reinvested_closes(rows, settled_dividends).items()), source + "（股息再投资）"
+
+
 def collect_equity_momentum(asof):
     import exchange_calendars
 
@@ -332,8 +388,8 @@ def collect_equity_momentum(asof):
     sessions = [d.date().isoformat() for d in days]
     month_ends = {a for a, b in zip(sessions, sessions[1:]) if a[:7] != b[:7]}
     response = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",
-                            params={"id": "DTB3", "cosd": "1998-01-01"},
-                            headers=UA, timeout=15)
+                            params={"id": "DTB3"},
+                            headers=UA, timeout=30)
     response.raise_for_status()
     rates = {row.get("observation_date") or row["DATE"]: float(row["DTB3"])
              for row in csv.DictReader(io.StringIO(response.text))
@@ -341,7 +397,13 @@ def collect_equity_momentum(asof):
     output = {"asof": asof, "cashAsOf": max(rates), "assets": {}, "errors": {}}
     for ticker in ("SPY", "QQQ"):
         try:
-            rows, source = yahoo(ticker, adjusted=True)
+            try:
+                rows, source = exchange_etf_history(ticker, asof)
+            except Exception as primary:
+                try:
+                    rows, source = yahoo(ticker, adjusted=True)
+                except Exception as fallback:
+                    raise RuntimeError(f"Exchange: {primary}; Yahoo: {fallback}") from fallback
             output["assets"][ticker] = {
                 **equity_momentum(dict(rows), rates, sessions, month_ends, asof),
                 "source": source, "asof": rows[-1][0],

@@ -2,7 +2,7 @@ import unittest
 from datetime import date, timedelta
 
 from us_decisions import nasdaq_decisions
-from us_momentum import equity_momentum
+from us_momentum import equity_momentum, reinvested_closes
 
 
 class DecisionTests(unittest.TestCase):
@@ -46,6 +46,14 @@ class DecisionTests(unittest.TestCase):
 
 
 class MomentumTests(unittest.TestCase):
+    def test_reinvests_distribution_on_ex_date(self):
+        rows = [("2024-01-02", 100), ("2024-01-03", 98), ("2024-01-04", 99)]
+        adjusted = reinvested_closes(rows, {"2024-01-03": 2})
+        self.assertAlmostEqual(adjusted["2024-01-02"], adjusted["2024-01-03"])
+        self.assertEqual(adjusted["2024-01-04"], 99)
+        with self.assertRaises(ValueError):
+            reinvested_closes([("2024-01-02", 100), ("2024-01-03", 50)], {})
+
     def test_official_month_end_separate_from_daily_preview(self):
         start = date(2024, 1, 1)
         sessions = [(start + timedelta(days=i)).isoformat() for i in range(153)]

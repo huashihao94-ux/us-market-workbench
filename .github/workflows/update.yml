@@ -1,6 +1,14 @@
 name: Update index data
 
 on:
+  pull_request:
+    paths:
+      - 'us-investment-center.html'
+      - 'scripts/us_decisions.py'
+      - 'scripts/us_momentum.py'
+      - 'scripts/test_us_decisions.py'
+      - 'scripts/update_data.py'
+      - '.github/workflows/update.yml'
   workflow_dispatch:
   push:
     branches: [main]
@@ -17,14 +25,26 @@ on:
     - cron: '27 0 * * 2-6'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: market-data
   cancel-in-progress: false
 
 jobs:
+  strategy-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s scripts -p test_us_decisions.py
   update:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    needs: strategy-tests
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -35,11 +55,10 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install dependency
-        run: python -m pip install "requests>=2.31,<3" "xlrd>=2.0,<3" "exchange-calendars>=4.8,<5"
+        run: python -m pip install "requests>=2.31,<3" "xlrd>=2.0,<3" "exchange-calendars>=4.8,<5" "openpyxl>=3.1,<4"
       - name: Fetch market history and compute metrics
         run: |
           python -m py_compile scripts/us_risk_monitor.py scripts/update_data.py
-          python -m unittest discover -s scripts -p test_us_decisions.py
           python scripts/update_data.py
       - name: Publish computed data
         run: |

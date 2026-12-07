@@ -7,7 +7,7 @@
 </style></head><body><main>
 <header><div><h1>美股投资决策中心</h1><p class="muted">市场趋势 · 入场观察 · 风险与估值 <span class="tag">V1.1 · 作者研究规则</span></p></div><div><a href="workbench.html">原股票池</a>　<button id="refresh">刷新最新数据</button></div></header>
 <p id="updated" role="status">正在读取数据…</p>
-<section aria-live="polite"><h2>今日策略观察</h2><div id="signal" class="status muted">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">仅显示指数模型条件，不是个股交易指令，也不代表个人适合清仓或加仓。</p></section>
+<section aria-live="polite"><h2>今日策略观察</h2><div id="signal" class="status muted">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">纳指综合每个交易日收盘判断，下一交易日执行。日更的是信号，规则和参数固定。这里显示模型动作和目标仓位；技术风险等级单独展示。</p></section>
 <section><h2>首页策略决策</h2><div id="decisions" class="grid" aria-live="polite">等待真实行情</div></section>
 <section id="shortExecutionAudit" aria-labelledby="shortExecutionTitle">
 <h2 id="shortExecutionTitle">做空执行复算 · 2026 年 12 月样本</h2>
@@ -104,24 +104,36 @@ function authorSignals(d,valid){
  }).join(""));
 }
 function trendHeadline(model, replay, asof, valid) {
- const paused = {title:"数据不足，暂停判断", tone:"warn", detail:"请查看行情日期与数据来源。"};
- if (!valid || !model) return paused;
- const above = model.price > model.m;
- const sameDay = replay?.asof === asof;
- const base = above ? "持有" : model.price < model.m ? "持币等待" : "均线边界，等待确认";
- const plan2 = "方案②｜" + base;
- if (sameDay && replay.deepEvent === "entry" && replay.deepSignalDate === asof && replay.target === "long") {
-   return {title:"方案③｜深跌买入已触发", tone:"warn",
-     detail:plan2+"。当日收盘满足深跌、均线上行及冷却规则，下一交易日执行，计划固定持有 20 个交易日。信号日 "+asof+"。"};
+ if (!valid || !model) return {title:"数据不足，暂停判断",tone:"warn",detail:"请查看行情日期与数据来源。"};
+ const above=model.price>model.m, below=model.price<model.m;
+ const prev=model.series?.at(-2);
+ const known=prev && Number.isFinite(prev.ma);
+ const wasAbove=known && prev.price>prev.ma, wasBelow=known && prev.price<prev.ma;
+ const sameDay=replay?.asof===asof;
+ const evidence=asof+" 收盘 "+f(model.price)+"，MA200 "+f(model.m)+"，偏离 "+pct(model.dev)+"。";
+ if (sameDay && replay.deepEvent==="entry" && replay.deepSignalDate===asof && replay.target==="long") {
+   return {title:"方案③｜深跌买入已触发",tone:"warn",detail:evidence+
+     "收盘达到深跌线，MA200 较 20 个交易日前上行，且满足冷却规则。下一交易日买入，计划持有 20 个交易日。"};
  }
- if (sameDay && replay.target === "long" && replay.deepSignalDate && replay.deepSessionsRemaining > 0) {
-   return {title:"方案③｜深跌持有期", tone:"warn",
-     detail:plan2+"。深跌信号日 "+replay.deepSignalDate+"，距持有期结束 "+replay.deepSessionsRemaining+" 个交易日。"};
+ if (sameDay && replay.target==="long" && replay.deepSignalDate && replay.deepSessionsRemaining>0) {
+   return {title:"方案③｜继续持有",tone:"warn",detail:evidence+
+     "深跌信号日 "+replay.deepSignalDate+"；距持有期结束 "+replay.deepSessionsRemaining+" 个交易日。"};
  }
- return {title:plan2, tone:above?"good":"warn",
-   detail:"纳斯达克综合指数按当日收盘与 MA200 比较，下一交易日执行。"+
-     (sameDay && replay.deepEvent === "expiry" ? "方案③持有期已结束，回到方案②。" :
-      sameDay ? "" : "方案③等待同日后台复算。")};
+ if (sameDay && replay.deepEvent==="expiry" && below) {
+   return {title:"方案③到期｜卖出，转为空仓",tone:"warn",detail:evidence+
+     "20 个交易日持有期已结束，收盘仍在均线下方。下一交易日卖出，回到方案②等待。"};
+ }
+ if (sameDay && replay.deepEvent==="expiry" && above) {
+   return {title:"方案②｜继续持有",tone:"good",detail:evidence+
+     "方案③持有期已结束，收盘高于均线，转回基础均线持有。"};
+ }
+ const state=above ? (wasBelow ? ["买入／恢复持有","从上一交易日收盘低于均线转为高于均线，下一交易日买入或恢复持有。"] :
+   ["持有","收盘高于均线，下一交易日维持多头目标。"]) : below ?
+   (wasAbove ? ["卖出，转为空仓","从上一交易日收盘高于均线转为低于均线，下一交易日卖出。"] :
+   ["空仓等待","收盘低于均线，下一交易日目标为空仓。"]) :
+   ["均线边界，等待确认","收盘等于均线，页面暂停发出新的基础买卖提示。"];
+ return {title:"方案②｜"+state[0],tone:above?"good":"warn",detail:evidence+state[1]+
+   (sameDay ? "" : "方案③等待同日后台复算。")};
 }
 function renderDecisions(d, valid) {
  const nasdaq = d.indices?.nasdaq, model = models.nasdaq, replay = nasdaq?.decisions;

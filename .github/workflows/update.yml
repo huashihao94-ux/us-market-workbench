@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - 'scripts/update_data.py'
+      - 'scripts/us_decisions.py'
+      - 'scripts/test_us_decisions.py'
       - 'scripts/shiller_cape.py'
       - 'scripts/us_risk_monitor.py'
       - '.github/workflows/update.yml'
@@ -36,6 +38,7 @@ jobs:
       - name: Fetch market history and compute metrics
         run: |
           python -m py_compile scripts/us_risk_monitor.py scripts/update_data.py
+          python -m unittest discover -s scripts -p test_us_decisions.py
           python scripts/update_data.py
       - name: Publish computed data
         run: |

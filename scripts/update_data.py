@@ -13,6 +13,8 @@ from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 import requests
+
+from us_decisions import nasdaq_decisions
 from us_risk_monitor import monitor
 from shiller_cape import cape_data
 
@@ -297,6 +299,7 @@ def make_index(spec, rows, source):
                          "bottomX": idx-peak, "points": line})
 
     return {
+        "decisions": nasdaq_decisions(rows, ma200) if spec["ticker"] == "^IXIC" else None,
         "name": spec["name"], "ticker": spec["ticker"], "source": source,
         "asof": dates[-1], "price": round(closes[-1], 2),
         "ma200": round(ma200[-1], 2),

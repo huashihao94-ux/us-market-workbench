@@ -12,7 +12,7 @@
 <section aria-labelledby="longStrategyTitle"><h2 id="longStrategyTitle">长线持仓策略</h2><div id="signal" class="status muted" role="status">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">纳指综合每个交易日收盘判断，下一交易日执行。方案②是基础持仓规则，方案③仅在符合深跌条件时介入。</p><div id="decisions" class="grid"></div></section>
 <section aria-labelledby="shortStrategyTitle"><h2 id="shortStrategyTitle">短线反弹策略</h2><div id="shortStrategyStatus" class="status muted" role="status">尚无有效数据</div><p class="muted">急跌与深跌共用一笔仓位。原研究采用信号日收盘成交假设。</p><div id="shortStrategy" class="grid"></div></section>
 <section id="etfPositions" aria-labelledby="etfPositionsTitle">
-<div class="etf-title-row"><h2 id="etfPositionsTitle">17 只 ETF · 月末时序动量仓位</h2><strong id="etfCurrentBias" class="etf-bias" role="status">等待正式月末信号</strong></div>
+<div class="etf-title-row"><h2 id="etfPositionsTitle">17 只 ETF · 月末仓位（波动率版）</h2><strong id="etfCurrentBias" class="etf-bias" role="status">等待正式月末信号</strong></div>
 <p class="muted" id="etfDecisionBasis"><strong>判断依据</strong>：对每只 ETF，取月末收盘时过去 3 个月的复权总收益减同期国库券收益。负值做空；正值在标准多空下做多，在股指仅做空模式下，股指 ETF 空仓。平台将零值显示为空仓。下一交易日生效；每日预览不改变正式仓位。</p>
 <div class="etf-controls"><label>股指规则 <select id="etfRule"><option value="shortOnly">股指仅做空</option><option value="standard">标准多空</option></select></label>
 <label>模拟策略净值（美元） <input id="etfCapital" type="number" min="1" step="any" placeholder="输入金额"></label></div>
@@ -180,7 +180,7 @@ function renderEtfPositions(momentum, isCurrent) {
      if(weight===null){missingWeights.push(ticker);return "";}
      const amount=Number.isFinite(capital)&&capital>0?" · "+money.format(capital*weight):"";
      const sign=direction==="short"?"−":"+";
-     return '<div class="etf-row"><strong>'+esc(ticker+" "+name+" · "+(direction==="short"?"做空":"做多")+" "+sign+f(weight*100)+"%"+amount)+'</strong><div class="etf-bar" aria-hidden="true"><i class="'+direction+'" style="width:'+100*weight/maxWeight+'%"></i></div><small>'+esc("月末年化波动 "+f(signal.annualizedVolatility*100)+"% · 3个月超额收益 "+pct(signal.excess*100)+" · "+(asset.source||""))+'</small></div>';
+     return '<div class="etf-row"><strong>'+esc(ticker+" "+name+" · "+(direction==="short"?"做空":"做多")+" · 名义仓位 "+sign+f(weight*100)+"%"+amount)+'</strong><div class="etf-bar" aria-hidden="true"><i class="'+direction+'" style="width:'+100*weight/maxWeight+'%"></i></div><small>'+esc("月末年化波动 "+f(signal.annualizedVolatility*100)+"% · 3个月超额收益 "+pct(signal.excess*100)+" · "+(asset.source||""))+'</small></div>';
    }).join("");
    return cards?'<section><h3>'+esc(group)+'</h3>'+cards+'</section>':"";
  }).join("");

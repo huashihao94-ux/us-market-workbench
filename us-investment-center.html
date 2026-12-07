@@ -7,6 +7,19 @@
 <p id="updated" role="status">正在读取数据…</p>
 <section aria-live="polite"><h2>今日策略观察</h2><div id="signal" class="status muted">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">仅显示指数模型条件，不是个股交易指令，也不代表个人适合清仓或加仓。</p></section>
 <section><h2>首页策略决策</h2><div id="decisions" class="grid" aria-live="polite">等待真实行情</div></section>
+<section id="shortExecutionAudit" aria-labelledby="shortExecutionTitle">
+<h2 id="shortExecutionTitle">做空执行复算 · 2026 年 12 月样本</h2>
+<p>以 11 月 30 日月末信号为起点，按 12 月 1 日市场开盘价模拟建仓，12 月 4 日收盘估值。收益按初始做空名义金额计算，未扣佣金及滑点。</p>
+<div class="scroll"><table>
+<thead><tr><th scope="col">ETF</th><th scope="col">模拟开仓价</th><th scope="col">期末收盘价</th><th scope="col">价格收益</th><th scope="col">估算借券费／股</th><th scope="col">扣借券费后收益</th></tr></thead>
+<tbody>
+<tr><th scope="row">SPY</th><td>735.52 美元</td><td>728.08 美元</td><td>+1.0115%</td><td>费率覆盖不足</td><td>暂无</td></tr>
+<tr><th scope="row">QQQ</th><td>661.38 美元</td><td>654.41 美元</td><td>+1.0539%</td><td>0.0283 美元</td><td>+1.0496%</td></tr>
+</tbody>
+</table></div>
+<p>QQQ 用 12 月 1–4 日每天最后一笔公开 IBKR 指示费率，按当日收盘名义价值和 360 天计息估算。SPY 缺少完整的同期费率。此表为固定历史样本，行情刷新会更新上方信号。</p>
+<p><a href="https://www.nasdaq.com/market-activity/etf/spy/historical">SPY 行情</a> · <a href="https://www.nasdaq.com/market-activity/etf/qqq/historical">QQQ 行情</a> · <a href="https://chartexchange.com/symbol/nasdaq-qqq/borrow-fee/?source=ib">QQQ 借券费记录</a></p>
+</section>
 <section><h2>纳斯达克综合指数 · 历史危机回测</h2><div id="crisisBacktest">等待历史数据。</div></section>
 <section><h2>两大指数 · 关键参考线</h2><div id="indices" class="grid"></div></section>
 <section><h2>200日均线及偏离曲线</h2><label>指数 <select id="which"><option value="sp500">标普500</option><option value="nasdaq">纳斯达克综合指数</option></select></label><p class="muted" id="chartnote"></p><div id="priceChart"></div><div id="devChart"></div></section>

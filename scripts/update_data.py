@@ -387,10 +387,15 @@ def collect_equity_momentum(asof):
     ))
     sessions = [d.date().isoformat() for d in days]
     month_ends = {a for a, b in zip(sessions, sessions[1:]) if a[:7] != b[:7]}
-    response = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",
-                            params={"id": "DTB3"},
-                            headers=UA, timeout=30)
-    response.raise_for_status()
+    rate_url = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3"
+    for attempt in range(2):
+        try:
+            response = requests.get(rate_url, timeout=18)
+            response.raise_for_status()
+            break
+        except requests.RequestException:
+            if attempt == 1:
+                raise
     rates = {row.get("observation_date") or row["DATE"]: float(row["DTB3"])
              for row in csv.DictReader(io.StringIO(response.text))
              if row.get("DTB3") not in (None, "", ".")}

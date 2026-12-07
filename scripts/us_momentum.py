@@ -2,7 +2,7 @@
 from bisect import bisect_right
 from calendar import monthrange
 from datetime import date
-from math import prod
+from math import fsum, isfinite, prod, sqrt
 
 
 def three_month_signal(day, prices, cash_rates, sessions, month_ends):
@@ -39,6 +39,35 @@ def three_month_signal(day, prices, cash_rates, sessions, month_ends):
     }
 
 
+def annualized_excess_volatility(day, prices, cash_rates, sessions):
+    """Bias-corrected exponentially weighted volatility, center of mass 60."""
+    end = bisect_right(sessions, day) - 1
+    rate_dates = sorted(cash_rates)
+    observations = []
+    for i in range(end, 0, -1):
+        previous, current = sessions[i - 1], sessions[i]
+        before, after = prices.get(previous), prices.get(current)
+        rate_index = bisect_right(rate_dates, previous) - 1
+        if not before or not after or rate_index < 0:
+            break
+        rate_day = rate_dates[rate_index]
+        if (date.fromisoformat(current) - date.fromisoformat(rate_day)).days > 7:
+            break
+        excess = after / before - 1 - cash_rates[rate_day] / 100 / 261
+        if not isfinite(excess):
+            break
+        observations.append(excess)
+    if len(observations) < 60:
+        return None
+    weights = [(60 / 61) ** i for i in range(len(observations))]
+    total = fsum(weights)
+    mean = fsum(w * x for w, x in zip(weights, observations)) / total
+    variance = fsum(w * (x - mean) ** 2 for w, x in zip(weights, observations))
+    correction = total - fsum(w * w for w in weights) / total
+    volatility = sqrt(261 * variance / correction)
+    return volatility if volatility > 0 and isfinite(volatility) else None
+
+
 def equity_momentum(prices, cash_rates, sessions, month_ends, asof):
     eligible = [d for d in sessions if d <= asof]
     if not eligible:
@@ -58,6 +87,10 @@ def equity_momentum(prices, cash_rates, sessions, month_ends, asof):
         elif previous == "cash":
             triggered = end
         previous = official["position"]
+    if official is not None:
+        official["annualizedVolatility"] = annualized_excess_volatility(
+            official["date"], prices, cash_rates, sessions
+        )
     return {"official": official, "preview": preview, "triggered": triggered}
 
 

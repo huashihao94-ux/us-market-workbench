@@ -9,6 +9,7 @@ import os
 import sys
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from math import log, sqrt
 from statistics import median, stdev
 from datetime import date, datetime, timedelta, timezone
@@ -35,7 +36,7 @@ def yahoo(symbol, *, adjusted=False):
     for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
         try:
             url = "https://" + host + "/v8/finance/chart/" + quote(symbol, safe="")
-            res = requests.get(url, params={"range": "max", "interval": "1d"}, headers=UA, timeout=28)
+            res = requests.get(url, params={"range": "2y" if adjusted else "max", "interval": "1d"}, headers=UA, timeout=28)
             res.raise_for_status()
             payload = res.json()["chart"]
             if payload.get("error"):
@@ -54,7 +55,7 @@ def yahoo(symbol, *, adjusted=False):
                         continue
                     if date >= "1999-01-01":
                         rows[date] = round(float(close), 4)
-            if len(rows) < 2000:
+            if len(rows) < (100 if adjusted else 2000):
                 raise ValueError("Not enough data for historical comparisons")
             return sorted(rows.items()), "Yahoo Finance（复权收盘价）" if adjusted else "Yahoo Finance（日收盘价）"
         except Exception as exc:
@@ -407,6 +408,8 @@ def exchange_etf_history(ticker, asof):
         finally:
             workbook.close()
         source = "Nasdaq 收盘价 / State Street 分配记录"
+    elif ticker in {"GLD", "SLV"}:
+        return rows, "Nasdaq 收盘价（基金发行方披露无定期分配）"
     else:
         data = requests.get(route + "/dividends", params={"assetclass": "etf"},
                             headers=headers, timeout=20)
@@ -417,11 +420,19 @@ def exchange_etf_history(ticker, asof):
         source = "Nasdaq 收盘价及现金股息"
     settled_dividends = {d: value for d, value in dividends.items() if rows[0][0] <= d <= asof}
     coverage = [rows[0][0], *sorted(settled_dividends), asof]
-    if (not settled_dividends or any(
+    quarter_gap = any(
         (date.fromisoformat(b) - date.fromisoformat(a)).days > 110 for a, b in zip(coverage, coverage[1:])
-    ) or set(settled_dividends) - dict(rows).keys()):
+    )
+    if (not dividends or (ticker in {"SPY", "QQQ"} and (not settled_dividends or quarter_gap))
+            or set(settled_dividends) - dict(rows).keys()):
         raise ValueError("ETF distribution history incomplete")
     return list(reinvested_closes(rows, settled_dividends).items()), source + "（股息再投资）"
+
+
+MOMENTUM_TICKERS = (
+    "SPY", "QQQ", "IWM", "EFA", "EEM", "EWJ", "SHY", "IEF", "TLT",
+    "GLD", "SLV", "DBC", "USO", "FXE", "FXY", "FXB", "FXA",
+)
 
 
 def collect_equity_momentum(asof):
@@ -446,21 +457,26 @@ def collect_equity_momentum(asof):
              for row in csv.DictReader(io.StringIO(response.text))
              if row.get("DTB3") not in (None, "", ".")}
     output = {"asof": asof, "cashAsOf": max(rates), "assets": {}, "errors": {}}
-    for ticker in ("SPY", "QQQ"):
+    def collect(ticker):
         try:
+            rows, source = exchange_etf_history(ticker, asof)
+        except Exception as primary:
             try:
-                rows, source = exchange_etf_history(ticker, asof)
-            except Exception as primary:
-                try:
-                    rows, source = yahoo(ticker, adjusted=True)
-                except Exception as fallback:
-                    raise RuntimeError(f"Exchange: {primary}; Yahoo: {fallback}") from fallback
-            output["assets"][ticker] = {
-                **equity_momentum(dict(rows), rates, sessions, month_ends, asof),
-                "source": source, "asof": rows[-1][0],
-            }
-        except Exception as exc:
-            output["errors"][ticker] = str(exc)[:180]
+                rows, source = yahoo(ticker, adjusted=True)
+            except Exception as fallback:
+                raise RuntimeError(f"Exchange: {primary}; Yahoo: {fallback}") from fallback
+        return {
+            **equity_momentum(dict(rows), rates, sessions, month_ends, asof),
+            "source": source, "asof": rows[-1][0],
+        }
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        tasks = {ticker: pool.submit(collect, ticker) for ticker in MOMENTUM_TICKERS}
+        for ticker, task in tasks.items():
+            try:
+                output["assets"][ticker] = task.result()
+            except Exception as exc:
+                output["errors"][ticker] = str(exc)[:180]
     return output
 
 

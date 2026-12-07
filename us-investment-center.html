@@ -16,7 +16,7 @@
 <p class="muted" id="etfDecisionBasis"><strong>判断依据</strong>：对每只 ETF，取月末收盘时过去 3 个月的复权总收益减同期国库券收益。负值做空；正值在标准多空下做多，在股指仅做空模式下，股指 ETF 空仓。平台将零值显示为空仓。下一交易日生效；每日预览不改变正式仓位。</p>
 <div class="etf-controls"><label>股指规则 <select id="etfRule"><option value="shortOnly">股指仅做空</option><option value="standard">标准多空</option></select></label>
 <label>模拟策略净值（美元） <input id="etfCapital" type="number" min="1" step="any" placeholder="输入金额"></label></div>
-<p class="muted">等金额版：每只有效方向按完整 17 只名单的 1/17 计算。柱长表示名义仓位，多空分别标示。若有数据缺口，已核验部分保持同一分母。研究按 10% 波动缩放前的名义仓位。</p>
+<p class="muted">按波动率配仓：每只名义仓位绝对值＝40% ÷ 月末年化波动率 ÷ 17。波动率用日超额收益的指数加权标准差（重心 60 个交易日）计算。柱长以本期最大仓位为满格。图中是组合按 10% 年化波动率缩放前的权重，单只可能超过净值的 100%。</p>
 <div id="etfPositionChart" aria-live="polite">正在读取月末信号。</div>
 <details><summary>查看作者的完整 ETF 名单（17 只）</summary><ul><li>美股股指：SPY 标普500、QQQ 纳斯达克100</li><li>其他股票市场：IWM 美国小盘股、EFA 美国以外发达市场、EEM 新兴市场、EWJ 日本股票</li><li>美国国债：SHY 1–3年、IEF 7–10年、TLT 20年以上</li><li>商品：GLD 黄金、SLV 白银、DBC 综合商品、USO 原油</li><li>外汇：FXE 欧元、FXY 日元、FXB 英镑、FXA 澳元</li></ul></details>
 </section>
@@ -46,7 +46,7 @@
 <div class="tile"><h3>05 · 估值、情绪及财务质量</h3><small>原帖 2026-11-07 ·《美股市场财务指标是否对大盘择时有指导意义》；既有平台估值指标</small><p><b>作者结论：</b>1998年以来，ROE、ROIC、净利率见底较大盘晚8—11个月；2009、2020年ROE确认见底时标普已反弹41%、47%。基本面转弱后指数仍可能上涨，分析师预期也会跟随价格。财务指标用于质量研究，不能单独预测大盘拐点。</p><p><b>平台指标：</b>普通PE、CAPE、VIX、252日夏普及历史分位为独立观察项；作者未提供这些指标统一最优买点，平台不杜撰阈值。</p><div id="authorValue" class="muted">等待数据</div></div>
 <div class="tile"><h3>06 · 历史相似行情</h3><small>原帖 2026-11-25 · 回撤速度与波动率匹配图</small><p><b>作者方法：</b>以一年高点起算，按回撤、所历交易日和21日年化实现波动匹配历史，每段首次进入条件区间。标普原图锚点：33日回撤−11.6%、波动25.6%；匹配区间−9.1%至−14.1%、28—38日、20.6%—30.6%。1950—2025年11个标普样本，60日内10个再创新低；纳指9个为放宽条件的样本。匹配区间不是永久固定的买卖线。</p><div id="authorAnalog" class="muted">等待数据</div><p class="muted">平台按各指数当前状态匹配，容差为回撤 ±2.5 个百分点、距高点 ±5 个交易日、波动率 ±5 个百分点；同一高点只取首次匹配，且样本的后续 60 日须在当前回撤开始前结束。</p></div>
 <div class="tile"><h3>07 · 行业轮动与相对强弱</h3><small>原帖 2026-11-18 · 科技走弱后的行业承接</small><p><b>作者方法：</b>科技相对能源、消费、医疗、金融地产等权组合从36个月高点回落≥15%，高点时科技须是过去36个月相对收益第一。事后36个月内第一个持续≥12个月的领先方用于分类（不可提前知道）。已完成7次：通胀加速4次换手、减速3次科技重新领先。通胀指标为CPI同比的一年变化。只是相对收益、小样本关系，不保证绝对上涨。</p><p class="muted">待接入Ken French行业收益、CPI公布时点与行业实时相对强弱，不生成当前轮动判断。</p></div>
-<div class="tile"><h3>08 · 危机保护：时序动量</h3><small>原帖 2026-11-26 ·《时序动量的危机保护》第4—6章</small><p><b>作者较优保护口径：</b>17只ETF，月末看3个月超额收益正负定多空，次日生效，持1个月，组合缩放至10%年化波动；比较等金额与逆波动率。3个月等金额版8段回撤中6段盈利，回撤期年化+13.5%，平时0%；按波动率版5/8，+14.8%，平时+0.8%。12个月版危机保护较弱。原报告的70% SPY＋30%时序动量示例将夏普0.48提高至0.59、最大回撤−55%收窄至−36%，不代表推荐个人仓位。</p><p class="muted">首页已展示 SPY、QQQ 的月末信号和日常预览，另有一段执行成本复算。17 只 ETF 的信号与等金额仓位见上方图表；完整组合净值及逐日融券成本仍待接入。短促下跌时未必有效，期货论文表现不能直接套给ETF。</p></div>
+<div class="tile"><h3>08 · 危机保护：时序动量</h3><small>原帖 2026-11-26 ·《时序动量的危机保护》第4—6章</small><p><b>作者较优保护口径：</b>17只ETF，月末看3个月超额收益正负定多空，次日生效，持1个月，组合缩放至10%年化波动；比较等金额与逆波动率。3个月等金额版8段回撤中6段盈利，回撤期年化+13.5%，平时0%；按波动率版5/8，+14.8%，平时+0.8%。12个月版危机保护较弱。原报告的70% SPY＋30%时序动量示例将夏普0.48提高至0.59、最大回撤−55%收窄至−36%，不代表推荐个人仓位。</p><p class="muted">首页已展示 SPY、QQQ 的月末信号和日常预览，另有一段执行成本复算。17 只 ETF 的信号与按波动率计算的仓位见上方图表；完整组合净值及逐日融券成本仍待接入。短促下跌时未必有效，期货论文表现不能直接套给ETF。</p></div>
 <div class="tile"><h3>09 · 长期定投与等待抄底的机会成本</h3><small>原帖 2026-10-03、2026-11-18 ·《道指标普纳指哪个更适合定投》《美股抄底，是非常愚蠢的策略》</small><p><b>作者观点：</b>持续市场暴露与择时是不同策略，不能把短期反弹研究当作长期全仓空仓指令。1971—2026年价格指数研究，十年定投亏损起点比例：标普4.2%、道指4.6%、纳指2.6%；最深账户浮亏中位数：标普−10%、道指−9%、纳指−16%。原作者认为长期选择须重视浮亏承受力，不能只看年化；价格指数不含股息。</p><p class="muted">定投及仓位情景回测待接入，不由平台自动推荐个人仓位。</p></div></section><section><h2>规则及使用边界</h2><div class="scroll"><table><thead><tr><th>观察状态</th><th>判断条件</th></tr></thead><tbody><tr><td>持有观察</td><td>收盘高于MA200（趋势模型）</td></tr><tr><td>买入观察</td><td>纳指普通偏离≤−10%，MA200高于20个交易日前；仅新条件候选</td></tr><tr><td>持币等待</td><td>收盘低于MA200且没有新深跌候选</td></tr><tr><td>标普深跌研究</td><td>对数偏离≤−10%、−15%、−20%；独立统计观察，不直接套用纳指规则</td></tr></tbody></table></div><p>纳指原研究另外规定固定持有20个交易日、退出后偏离再下降5个百分点才允许再次抄底。首页的长期深跌持仓由后台历史复算，短期模型按报告的收盘成交假设复算持仓。标普与纳指信号不一致时分开显示，不合成无依据的概率。原研究历史结果不代表未来。</p><p>原始资料：用户提供的《纳斯达克200日均线策略》《标普500偏离度分析》及美债利率研究。指数价格源沿用原股票池；历史跨度以实际缓存为准。本站刷新重新读取已发布数据，不等同于实时交易行情或强制执行后台采集。</p></section>
 <footer>非自动交易平台 · 数据来源及日期逐项保留 · 不提供个性化仓位指令。</footer>
 </main><script>
@@ -154,7 +154,15 @@ function renderEtfPositions(momentum, isCurrent) {
  const latest=candidates.sort().at(-1);
  const strict=$("etfRule").value==="shortOnly";
  const capital=$("etfCapital").valueAsNumber;
- const weight=1/17;
+ const weightFor=signal=>Number.isFinite(signal?.annualizedVolatility) && signal.annualizedVolatility>0
+   ? .40/signal.annualizedVolatility/17:null;
+ const directionFor=(signal,index)=>signal.excess<0?"short":signal.excess>0&&(!strict||index>=2)?"long":"cash";
+ const maxWeight=Math.max(0,...etfGroups.flatMap(([,items],index)=>items.map(([ticker])=>{
+   const signal=assets[ticker]?.official;
+   return signal && signal.date===latest && Number.isFinite(signal.excess) && directionFor(signal,index)!=="cash"
+     ? weightFor(signal)||0:0;
+ })));
+ const missingWeights=[];
  const money=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
  const observed=[], missing=[];
  let flat=0, longs=0, shorts=0;
@@ -165,12 +173,14 @@ function renderEtfPositions(momentum, isCurrent) {
        missing.push(ticker);return "";
      }
      observed.push(signal);
-     const direction=signal.excess<0?"short":signal.excess>0 && (!strict || index>=2)?"long":"cash";
+     const direction=directionFor(signal,index);
      if(direction==="cash"){flat++;return "";}
      if(direction==="short")shorts++;else longs++;
+     const weight=weightFor(signal);
+     if(weight===null){missingWeights.push(ticker);return "";}
      const amount=Number.isFinite(capital)&&capital>0?" · "+money.format(capital*weight):"";
      const sign=direction==="short"?"−":"+";
-     return '<div class="etf-row"><strong>'+esc(ticker+" "+name+" · "+(direction==="short"?"做空":"做多")+" "+sign+f(weight*100)+"%"+amount)+'</strong><div class="etf-bar" aria-hidden="true"><i class="'+direction+'" style="width:'+weight*100+'%"></i></div><small>'+esc("3个月超额收益 "+pct(signal.excess*100)+" · "+(asset.source||"") )+'</small></div>';
+     return '<div class="etf-row"><strong>'+esc(ticker+" "+name+" · "+(direction==="short"?"做空":"做多")+" "+sign+f(weight*100)+"%"+amount)+'</strong><div class="etf-bar" aria-hidden="true"><i class="'+direction+'" style="width:'+100*weight/maxWeight+'%"></i></div><small>'+esc("月末年化波动 "+f(signal.annualizedVolatility*100)+"% · 3个月超额收益 "+pct(signal.excess*100)+" · "+(asset.source||""))+'</small></div>';
    }).join("");
    return cards?'<section><h3>'+esc(group)+'</h3>'+cards+'</section>':"";
  }).join("");
@@ -180,7 +190,7 @@ function renderEtfPositions(momentum, isCurrent) {
    (observed.length===17?"本期":"已核验部分")+lead+"（"+shorts+" 做空／"+longs+" 做多／"+flat+" 空仓）":
    "暂无正式仓位判断";
  const status=observed.length?"正式信号 "+latest+" · 下一交易日生效 "+(observed[0].effective||"待确认")+" · 已核验 "+observed.length+"/17 · "+flat+" 只空仓（已隐藏）":"暂无经过日期校验的正式信号。";
- $("etfPositionChart").innerHTML='<p>'+esc(status)+'</p>'+(missing.length?'<p class="muted">'+esc("缺少同月正式信号："+missing.join("、"))+'</p>':"")+(panels?'<div class="etf-groups">'+panels+'</div>':"");
+ $("etfPositionChart").innerHTML='<p>'+esc(status)+'</p>'+(missing.length?'<p class="muted">'+esc("缺少同月正式信号："+missing.join("、"))+'</p>':"")+(missingWeights.length?'<p class="muted">'+esc("缺少月末波动率，暂不计算仓位："+missingWeights.join("、"))+'</p>':"")+(panels?'<div class="etf-groups">'+panels+'</div>':"");
 }
 function renderDecisions(d, valid) {
  const nasdaq = d.indices?.nasdaq, model = models.nasdaq, replay = nasdaq?.decisions;

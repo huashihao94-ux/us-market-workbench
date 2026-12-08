@@ -11,7 +11,16 @@
 <header><div><h1>美股投资决策中心</h1><p class="muted">市场趋势 · 入场观察 · 风险与估值 <span class="tag">V1.1 · 作者研究规则</span></p></div><nav class="center-nav" aria-label="工作台入口"><a href="workbench.html">美股股票池</a><a href="smallcap-observer.html">A 股小盘股分析</a><button id="refresh">刷新最新数据</button></nav></header>
 <p id="updated" role="status">正在读取数据…</p>
 <section aria-labelledby="longStrategyTitle"><h2 id="longStrategyTitle">长线持仓策略</h2><div id="signal" class="status muted" role="status">尚无有效数据</div><p id="reason">等待数据验证。</p><p class="muted">纳指综合每个交易日收盘判断，下一交易日执行。方案②是基础持仓规则，方案③仅在符合深跌条件时介入。</p><div id="decisions" class="grid"></div></section>
-<section aria-labelledby="shortStrategyTitle"><h2 id="shortStrategyTitle">短线反弹策略</h2><div id="shortStrategyStatus" class="status muted" role="status">尚无有效数据</div><p class="muted">急跌与深跌共用一笔仓位。原研究采用信号日收盘成交假设。</p><div id="shortStrategy" class="grid"></div></section>
+<section aria-labelledby="shortStrategyTitle"><h2 id="shortStrategyTitle">短线反弹策略</h2><div id="shortStrategyStatus" class="status muted" role="status">尚无有效数据</div><p class="muted">急跌与深跌共用一笔仓位。原研究采用信号日收盘成交假设。</p><div id="shortStrategy" class="grid"></div><details id="shortStrategyRules"><summary>查看短线反弹的历史依据与买卖规则</summary>
+<h3>急跌为什么值得观察</h3>
+<p>作者用 1990 年以来纳斯达克综合指数的历史收盘价，逐轮取首次触发，比较信号后第 N 日累计收益与同样持有天数的全样本平均。均线上方急跌组第 2 日约多涨 0.9 个百分点，第 20 日约多涨 0.6 个百分点；均线上行的深跌组第 20 日约多涨 8.5 个百分点。这是历史事件研究，快速下跌是情绪冲击的代理指标。</p>
+<div class="scroll"><table><thead><tr><th>规则</th><th>收盘买入条件</th><th>卖出与冷却</th></tr></thead><tbody>
+<tr><th>急跌反弹</th><td>收盘高于 MA200，MA200 高于 20 个交易日前，且 5 日累计跌幅超过近 60 个交易日日收益标准差 × √5 × 2。</td><td>从买入后的下一交易日起检查，收盘站上 MA5、较买入价下跌至少 15%，或持满 20 个交易日，最先满足的一项触发卖出。</td></tr>
+<tr><th>深跌反弹</th><td>收盘不高于 0.9 × MA200，且 MA200 高于 20 个交易日前，并符合再入场条件。</td><td>第 20 个交易日收盘卖出；再次入场须先站回 MA200 上方，或收盘相对均线的偏离比上次深跌退出日再低至少 5 个百分点。</td></tr>
+</tbody></table></div>
+<p>均线下方不足 10% 的区域等待。同一时间只持有一笔。报告采用信号日收盘成交假设；QQQ 急跌改为次日开盘买卖时，赔率由 1.17 降至 0.80。</p>
+<p>纳指综合回测扣除每笔 0.1% 往返成本，急跌 62 笔、平均 +1.36%；深跌 9 笔、平均 +9.14%。来源：《美股短期择时：牛市里的情绪错杀与深跌反弹》第 1–3 章。</p>
+</details></section>
 <section id="etfPositions" aria-labelledby="etfPositionsTitle">
 <div class="etf-title-row"><h2 id="etfPositionsTitle">17 只 ETF · 月末仓位（波动率版）</h2><strong id="etfCurrentBias" class="etf-bias" role="status">等待正式月末信号</strong></div>
 <p class="muted" id="etfDecisionBasis"><strong>判断依据</strong>：对每只 ETF，取月末收盘时过去 3 个月的复权总收益减同期国库券收益。负值做空；正值在标准多空下做多，在股指仅做空模式下，股指 ETF 空仓。平台将零值显示为空仓。下一交易日生效；每日预览不改变正式仓位。</p>
@@ -39,6 +48,16 @@
 <section><h2>两大指数 · 关键参考线</h2><div id="indices" class="grid"></div></section>
 <section><h2>200日均线及偏离曲线</h2><label>指数 <select id="which"><option value="sp500">标普500</option><option value="nasdaq">纳斯达克综合指数</option></select></label><p class="muted" id="chartnote"></p><div class="chart-plan-layout"><div class="chart-plan-plots"><div id="priceChart"></div><div id="devChart"></div></div><aside class="chart-plan-panel" aria-label="纳指综合策略"><h3>纳指综合策略</h3><button type="button" id="openChartPlan0" aria-haspopup="dialog" aria-controls="chartPlan0"><strong>方案 1</strong><span>基础 · 200 日均线</span></button><button type="button" id="openChartPlan1" aria-haspopup="dialog" aria-controls="chartPlan1"><strong>方案 2</strong><span>辅助 · 深跌例外</span></button></aside></div></section><dialog class="chart-plan-dialog" id="chartPlan0" aria-labelledby="chartPlanTitle0"><form method="dialog"><button type="submit" aria-label="关闭方案 1">关闭</button></form><h2 id="chartPlanTitle0">方案 1 · 基础 · 200 日均线</h2><p>作者方案② · 纳斯达克综合指数</p><h3>策略规则</h3><p>高于 MA200 持有或恢复持有，低于 MA200 空仓；收盘判断，下一交易日执行。</p><h3>所用指标</h3><p>纳指综合收盘价、200 日均线、收盘相对均线的偏离率。</p><p class="muted">作者主回测年化 11.1%，最大回撤 −48.7%。价格指数不含股息，空仓按零收益，未扣交易成本。</p></dialog><dialog class="chart-plan-dialog" id="chartPlan1" aria-labelledby="chartPlanTitle1"><form method="dialog"><button type="submit" aria-label="关闭方案 2">关闭</button></form><h2 id="chartPlanTitle1">方案 2 · 辅助 · 深跌例外</h2><p>作者方案③ · 纳斯达克综合指数</p><h3>策略规则</h3><p>收盘不高于 0.9 × MA200，且均线上行、符合冷却规则，才在下一交易日买入。持有 20 个交易日，到期按基础方案判断；若仍在均线下方而退出，再入场要求偏离比退出日再低 5 个百分点，重新站上均线可解除冷却。</p><h3>所用指标</h3><p>纳指综合收盘价、MA200、20 个交易日前的 MA200、偏离率及冷却阈值。</p><p class="muted">作者主回测年化 12.5%，最大回撤 −44.8%。价格指数不含股息，空仓按零收益，未扣交易成本。</p></dialog>
 <section><h2>情绪、估值与利率</h2><div class="grid" id="risk"></div><p class="muted">不同指标按其实际观测日显示；估值日度推算不是正式当日财报估值。若日期早于指数收盘日，标注滞后。实际利率、通胀补偿与NFCI读取新增公共数据字段；未发布或滞后时标注。信用利差授权待确认，不把缺失视为安全。</p><label>历史曲线 <select id="riskwhich"><option value="treasury">10年美债收益率</option><option value="real10">10年实际利率</option><option value="breakeven10">10年通胀补偿</option><option value="nfci">NFCI金融条件</option><option value="cape">席勒PE（月度）</option><option value="pe">普通PE（月度）</option><option value="sharpe">标普252日夏普</option><option value="vix">VIX（现有缓存）</option></select></label><div id="riskChart"></div></section>
+<section id="yieldCurve" aria-labelledby="yieldCurveTitle"><h2 id="yieldCurveTitle">美债收益率曲线 · 倒挂观察</h2>
+<div class="grid" id="yieldCurveReadings" aria-live="polite">正在读取期限利差。</div>
+<p id="yieldCurveDriver" class="muted"></p><div id="yieldCurveChart"></div>
+<details><summary>查看作者的历史对照</summary>
+<ul>
+<li>报告定义倒挂为利差小于零，并用 10 年减 2 年低于 0.25 个百分点筛选接近倒挂的轮次。该阈值用于风险观察。</li>
+<li>1976 年以来 8 轮 10 年减 2 年倒挂中，6 轮出现衰退，首倒到衰退为 7–25 个月，中位数 16 个月。报告将倒挂期间或结束后两年内启动的衰退计入。</li>
+<li>首次倒挂后一年，标普 500 价格收益中位数 +14%，平时 +12%；8 轮中有 6 轮后续低点低于倒挂当日。</li>
+<li>首次倒挂后一年的 10 年期美债估算回报中位数，政策利率上升组 −1.8%，下降组 +13.2%，各 4 轮。</li>
+</ul><p class="muted">来源：《如果美债收益率曲线倒挂》数据简报，历史样本截至 2026-12-04。此区用于宏观观察，长线和短线的买卖由各自策略判断。</p></details></section>
 <section id="rateShock" aria-labelledby="rateShockTitle">
 <h2 id="rateShockTitle">美债利率急升与美股</h2>
 <div id="rateShockStatus" class="status muted" role="status">正在读取 10 年期美债收益率</div>
@@ -127,6 +146,36 @@ function rateShockState(rows) {
  const sd=Math.sqrt(sample.reduce((sum,x)=>sum+(x-avg)**2,0)/(sample.length-1));
  return {state:active?"急升进行中":lastEvent?.state||"未识别到急升事件",
    event:active||lastEvent,change:changes[last],threshold:Math.max(60,1.5*sd)};
+}
+function renderYieldCurve(d){
+ const r=d.riskMonitor||{}, series=[r.curve2y,r.curve3m];
+ const labels=["10 年减 2 年","10 年减 3 个月"];
+ const fresh=x=>x && !x.stale && ok(x.value) && (Date.now()-Date.parse(x.asof))/864e5<=7 && (Date.now()-Date.parse(x.asof))/864e5>=-1;
+ $("yieldCurveReadings").innerHTML=series.map((x,i)=>{
+   if(!fresh(x))return '<div class="tile"><h3>'+labels[i]+'</h3><p>暂无有效读数；末次观测 '+esc(x?.asof||"未知")+'</p></div>';
+   const state=x.value<0?"已倒挂":x.value===0?"触及零线":i===0&&x.value<.25?"接近倒挂":"未倒挂";
+   return '<div class="tile"><h3>'+labels[i]+'</h3><div class="big">'+esc(f(x.value*100,0))+' bp</div><p>'+state+' · '+esc(x.asof)+' · '+esc(x.source)+'</p></div>';
+ }).join("");
+ const nominal=r.treasury, short=r.treasury2y;
+ const daily=new Map((short?.history||[]).filter(z=>ok(z.v)).map(z=>[z.d,z.v]));
+ const aligned=(nominal?.history||[]).filter(z=>ok(z.v)&&daily.has(z.d));
+ const first=aligned.at(-21), last=aligned.at(-1);
+ const good=fresh(nominal)&&fresh(short)&&first&&last&&last.d===nominal.asof&&last.d===short.asof;
+ if(good){
+   const a=(last.v-first.v)*100,b=(daily.get(last.d)-daily.get(first.d))*100;
+   const narrowed=b-a>0.01;
+   const label=narrowed?(b>0&&a>=0?"短端上升更快":a<0&&b<=0?"长端下降更快":"长端下行、短端上行，共同使利差收窄"):"近 20 个共同观测日未见明显收窄";
+   $("yieldCurveDriver").textContent=last.d+" · 近 20 个共同观测日：10 年期 "+f(a,0)+" bp，2 年期 "+f(b,0)+" bp。"+label+"。";
+ }else{$("yieldCurveDriver").textContent="10 年期与 2 年期缺少同日最新数据，暂停归因。";}
+ const packed=new Map();
+ series.forEach((x,i)=>{if(!fresh(x))return;for(const z of (x.history||[]).slice(-260)){
+   if(!ok(z.v))continue;
+   const point=packed.get(z.d)||{d:z.d,zero:0};
+   point["curve"+i]=z.v;packed.set(z.d,point);
+ }});
+ chart("yieldCurveChart",[...packed.values()].sort((a,b)=>a.d.localeCompare(b.d)),[
+   {k:"curve0",name:"10年减2年",color:"#27668e"},{k:"curve1",name:"10年减3个月",color:"#976825"},{k:"zero",name:"倒挂零线",color:"#8291a0",dash:true}
+ ]," 个百分点");
 }
 function renderRateShock(d) {
  const r=d.riskMonitor||{}, treasury=r.treasury;
@@ -346,9 +395,9 @@ function render(d){
  return '<div class="tile"><h3>'+esc(x.name)+'</h3><div class="big">'+f(m.price)+'</div><p class="'+(m.state==="持有观察"?"good":"warn")+'">'+(valid?esc(m.state):"数据待核验")+'</p><table><tr><td>200日均线</td><td>'+f(m.m)+'</td></tr><tr><td>普通偏离</td><td>'+pct(m.dev)+'</td></tr><tr><td>对数偏离</td><td>'+pct(m.log)+'</td></tr><tr><td>均线较20日前</td><td>'+pct(m.slope)+'</td></tr><tr><td>距252日高点</td><td>'+pct(m.dd)+'</td></tr><tr><td>21日年化波动</td><td>'+f(m.vol)+'%</td></tr><tr><td>−10%参考点位（按当日均线）</td><td>'+f(threshold)+'</td></tr></table><p>'+esc(k==="sp500"?"标普对数深跌观察："+(m.log<=-10?"达到":"未达到"):"纳指深跌候选："+(m.deep?"达到":"未达到"))+'</p><small>'+esc(x.asof+" · "+x.source)+'</small></div>'}).join("");
  risks={treasury:r.treasury,cape:r.cape,pe:r.cape?.trailingPE,sharpe:r.sharpe?.sp500,vix:r.vix,real10:r.real10,breakeven10:r.breakeven10,nfci:r.nfci};
  $("risk").innerHTML=[["vix","VIX恐慌指数",""],["treasury","10年期美债收益率","%"],["cape","席勒PE","倍"],["pe","普通PE（TTM）","倍"],["sharpe","标普252日滚动夏普",""],["real10","10年TIPS实际利率","%"],["breakeven10","10年通胀补偿","%"],["nfci","NFCI金融条件",""]].map(([k,name,u])=>{const x=risks[k];if(!x)return '<div class="tile">'+name+'：暂无</div>';const est=x.estimate, val=est?.v??x.value, day=est?.d??x.asof, p=est?rank(x.history,val):x.percentile??rank(x.history,val);return '<div class="tile"><small>'+name+'</small><div class="big">'+f(val)+' '+u+'</div><p>'+esc(day)+(est?' · 估算（基准 '+esc(est.baseMonth)+'）':"")+(day<date?' · 滞后于指数':"")+(x.stale?" · 旧缓存":"")+'</p><small>'+ (ok(p)?'历史分位 '+f(p,1)+'%':'分位暂无')+'</small>'+(ok(p)?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,p))+'%"></i></div>':'')+'<small>'+esc(x.source||"原股票池数据")+'</small></div>'}).join("")+'<div class="tile"><small>高收益债信用利差</small><p>再发布许可待核实 · 不参与信号</p><a href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2">FRED原始指标</a></div>';
- renderDecisions(d,valid);renderRateShock(d);renderCharts();riskChart();authorSignals(d,valid);
+ renderDecisions(d,valid);renderRateShock(d);renderYieldCurve(d);renderCharts();riskChart();authorSignals(d,valid);
 }
-async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("etfPositionChart").textContent="刷新失败，暂停显示仓位。";$("rateShockStatus").textContent="刷新失败，暂停判断";$("rateShockEvidence").textContent="";$("rateShockDrivers").textContent="";$("etfCurrentBias").textContent="刷新失败，暂停判断";$("etfRule").onchange=null;$("etfCapital").oninput=null;$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
+async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("etfPositionChart").textContent="刷新失败，暂停显示仓位。";$("rateShockStatus").textContent="刷新失败，暂停判断";$("rateShockEvidence").textContent="";$("rateShockDrivers").textContent="";$("yieldCurveReadings").textContent="刷新失败，暂停判断。";$("yieldCurveDriver").textContent="";$("yieldCurveChart").textContent="";$("etfCurrentBias").textContent="刷新失败，暂停判断";$("etfRule").onchange=null;$("etfCapital").oninput=null;$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
 [0,1].forEach(i=>{$("openChartPlan"+i).onclick=()=>$("chartPlan"+i).showModal();});
 $("refresh").onclick=load;$("which").onchange=renderCharts;$("riskwhich").onchange=riskChart;load();
 </script></body></html>

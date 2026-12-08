@@ -105,6 +105,9 @@ def monitor(histories,prior=None):
     safe("real10",lambda:macro("DFII10","Federal Reserve H.15 / FRED DFII10","daily"))
     safe("breakeven10",lambda:macro("T10YIE","FRED T10YIE (inflation compensation, not pure expectations)","daily"))
     safe("nfci",lambda:macro("NFCI","Federal Reserve Bank of Chicago / FRED NFCI","weekly"))
+    safe("curve2y",lambda:macro("T10Y2Y","FRED T10Y2Y","daily"))
+    safe("curve3m",lambda:macro("T10Y3M","FRED T10Y3M","daily"))
+    safe("treasury2y",lambda:macro("DGS2","Federal Reserve H.15 / FRED DGS2","daily"))
     try:rf=fred_series("DGS3MO")
     except Exception as e:
         result["errors"].append("risk-free: "+str(e)[:160]);rf=[]

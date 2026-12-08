@@ -9,7 +9,7 @@
   "missingMarkets": [],
   "lowConstituentCoverage": [],
   "brokenBaskets": {},
-  "industryCoverage": 0.992771242550358,
+  "industryCoverage": 0.9961417773834051,
   "industryLatestCoverage": 1.0,
   "industrySeries": 31,
   "industryMedian": 0.5935365882053315,
@@ -20,60 +20,35 @@
     "verifiedSuspensionMarketCap": 1
   },
   "industrySupplementLookup": {
-    "officialSourceFailure": "ReadTimeout"
+    "officialArchiveVerified": true,
+    "officialArchiveSHA256": "7cf486a6e6de70b2d014f5b17c4dff8afeb0eebb6731dcbacb3de8b2700b70a7",
+    "officialRows": 11803,
+    "officialStocks": 5161,
+    "officialSourceCutoff": "20220929",
+    "officialFilledObservations": 31930
   },
-  "industryMissingObservations": 68480,
-  "industryMissingStockCount": 1144,
+  "industryMissingObservations": 36550,
+  "industryMissingStockCount": 606,
   "industryAmbiguousObservations": 0,
   "industryGapLargestCounts": [
     1848,
     1382,
-    1234,
-    1232,
-    1222,
-    1207,
-    1161,
-    995,
-    995,
-    994
+    994,
+    993,
+    993,
+    993,
+    993,
+    993,
+    992,
+    990
   ],
   "industryDateCoverage": {
-    "daysBelow995": 997,
+    "daysBelow995": 996,
     "worstDates": [
       {
         "date": "2021-07-29",
-        "known": 3405,
+        "known": 3728,
         "eligible": 3957
-      },
-      {
-        "date": "2022-07-28",
-        "known": 4198,
-        "eligible": 4433
-      },
-      {
-        "date": "2019-07-23",
-        "known": 3277,
-        "eligible": 3422
-      },
-      {
-        "date": "2018-07-12",
-        "known": 3071,
-        "eligible": 3198
-      },
-      {
-        "date": "2018-06-15",
-        "known": 3037,
-        "eligible": 3120
-      },
-      {
-        "date": "2017-09-21",
-        "known": 2611,
-        "eligible": 2678
-      },
-      {
-        "date": "2017-09-22",
-        "known": 2621,
-        "eligible": 2687
       },
       {
         "date": "2024-07-29",
@@ -81,14 +56,44 @@
         "eligible": 4929
       },
       {
+        "date": "2019-07-23",
+        "known": 3353,
+        "eligible": 3422
+      },
+      {
+        "date": "2018-07-12",
+        "known": 3145,
+        "eligible": 3198
+      },
+      {
+        "date": "2023-07-03",
+        "known": 4663,
+        "eligible": 4741
+      },
+      {
+        "date": "2026-06-30",
+        "known": 4873,
+        "eligible": 4939
+      },
+      {
+        "date": "2018-04-19",
+        "known": 3011,
+        "eligible": 3050
+      },
+      {
         "date": "2017-10-20",
-        "known": 2704,
+        "known": 2736,
         "eligible": 2771
       },
       {
         "date": "2017-10-23",
-        "known": 2705,
+        "known": 2737,
         "eligible": 2772
+      },
+      {
+        "date": "2017-10-24",
+        "known": 2749,
+        "eligible": 2784
       }
     ]
   },
@@ -109,19 +114,19 @@
       "sessionsWithMembers": 2291,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 72
+      "minimumKnownMembers": 73
     },
     "农林牧渔": {
       "sessionsWithMembers": 2291,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 53
+      "minimumKnownMembers": 54
     },
     "医药生物": {
       "sessionsWithMembers": 2291,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 169
+      "minimumKnownMembers": 175
     },
     "商贸零售": {
       "sessionsWithMembers": 2291,
@@ -145,19 +150,19 @@
       "sessionsWithMembers": 2291,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 40
+      "minimumKnownMembers": 41
     },
     "建筑材料": {
       "sessionsWithMembers": 2291,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 45
+      "minimumKnownMembers": 47
     },
     "建筑装饰": {
       "sessionsWithMembers": 2291,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 75
+      "minimumKnownMembers": 77
     },
     "房地产": {
       "sessionsWithMembers": 2291,
@@ -169,13 +174,13 @@
       "sessionsWithMembers": 2291,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 62
+      "minimumKnownMembers": 66
     },
     "机械设备": {
       "sessionsWithMembers": 2291,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 205
+      "minimumKnownMembers": 207
     },
     "汽车": {
       "sessionsWithMembers": 2291,
@@ -205,7 +210,7 @@
       "sessionsWithMembers": 2291,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 100
+      "minimumKnownMembers": 103
     },
     "石油石化": {
       "sessionsWithMembers": 2291,
@@ -281,8 +286,8 @@
     }
   },
   "industryLocalCoverageIdentifiable": false,
-  "industryOverallThresholdMet": false,
-  "generatedAt": "2026-12-08T19:41:54.755404+08:00",
+  "industryOverallThresholdMet": true,
+  "generatedAt": "2026-12-08T20:22:39.967742+08:00",
   "state": "partial_pdf_model",
   "moduleAcceptance": {
     "marketAggregates": [
@@ -290,7 +295,7 @@
       "chinext",
       "star"
     ],
-    "industryBias": false,
+    "industryBias": true,
     "officialIndexMembershipHistory": false
   }
 }

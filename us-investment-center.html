@@ -7,7 +7,8 @@
 .etf-controls{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}.etf-controls input{width:10rem;padding:7px;border:1px solid #b7ccdf;border-radius:6px;font:inherit}.etf-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:10px}.etf-groups section{padding:10px;margin:4px 0;border:1px solid #dbe6ef;border-radius:9px}.etf-groups h3{margin:0 0 6px}.etf-row{margin:.6rem 0}.etf-row strong,.etf-row small{display:block}.etf-bar{height:8px;background:#edf2f7;border-radius:5px;overflow:hidden}.etf-bar i{display:block;height:100%;background:#16746b}.etf-bar i.short{background:#9b3c4a}#etfPositions details{margin-top:12px}
 .etf-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-bottom:7px}.etf-title-row h2{margin:0}.etf-bias{display:inline-block;background:#19354e;color:#fff;border-radius:9px;padding:7px 11px;font-size:.88rem;line-height:1.35}#etfDecisionBasis{margin:0 0 9px}
 .rate-context{margin-top:12px}.rate-compare{display:grid;grid-template-columns:minmax(120px,170px) minmax(0,1fr);gap:7px;align-items:center;max-width:550px}.rate-compare div{height:10px;background:#edf2f7;border-radius:8px}.rate-compare i{display:block;height:100%;background:#27668e;border-radius:8px}.center-nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.center-nav a{display:inline-flex;align-items:center;min-height:34px;padding:5px 10px;color:#204c70;background:#eef5fb;border:1px solid #bed2e3;border-radius:8px;text-decoration:none;font-weight:600}.center-nav a:hover,.center-nav a:focus-visible{background:#e1eef8;border-color:#27668e}
-#yieldCurveRanges{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}#yieldCurveRanges button[aria-pressed="true"]{background:#e6f1f8;border-color:var(--blue);font-weight:650}#yieldCurveChart svg{cursor:crosshair}#yieldCurvePoint{min-height:1.65em;font-variant-numeric:tabular-nums}
+#yieldCurveRanges{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}#yieldCurveRanges button[aria-pressed="true"]{background:#e6f1f8;border-color:var(--blue);font-weight:650}.chart-plot{position:relative}.chart-plot svg{cursor:crosshair}.chart-tooltip{position:absolute;z-index:2;pointer-events:none;max-width:100%;padding:8px 11px;border-radius:8px;background:#183048;color:white;font-size:13px;line-height:1.45;font-variant-numeric:tabular-nums;white-space:pre-line;overflow-wrap:anywhere}.chart-help{font-size:13px}
+#authorResearch summary{display:flex;align-items:center;gap:.5em;width:fit-content;cursor:pointer;list-style:none}#authorResearch summary::-webkit-details-marker{display:none}#authorResearch summary h2{margin:0}#authorResearch summary::after{content:"▸";color:var(--blue)}#authorResearch details[open]>summary::after{content:"▾"}
 </style></head><body><main>
 <header><div><h1>美股投资决策中心</h1><p class="muted">市场趋势 · 入场观察 · 风险与估值 <span class="tag">V1.1 · 作者研究规则</span></p></div><nav class="center-nav" aria-label="工作台入口"><a href="workbench.html">美股股票池</a><a href="smallcap-observer.html">A 股小盘股分析</a><button id="refresh">刷新最新数据</button></nav></header>
 <p id="updated" role="status">正在读取数据…</p>
@@ -58,7 +59,6 @@
 <button type="button" data-years="5" aria-pressed="false">过去 5 年</button>
 </div>
 <p id="yieldCurveCoverage" class="muted"></p>
-<p id="yieldCurvePoint" role="status"></p>
 <div id="yieldCurveChart"></div>
 <details><summary>查看作者的历史对照</summary>
 <ul>
@@ -79,7 +79,7 @@
 <p>急升门槛：60 个观察日净升幅至少 60 个基点，且达到过去 756 个观察日的 60 日变化标准差的 1.5 倍。回落确认：距事件峰值至少 10 个观察日且回落至少 25 个基点。走平确认：至少 40 个观察日未创新高且 20 日变化绝对值不超过 10 个基点。页面在结束后等待触发条件解除，再识别新事件。</p>
 <small>来源：作者《美债利率急升与美股：历史影响与结束机制》，2026-09-30 修订，历史统计截至 2026-09-28。</small>
 </details></section>
-<section id="authorResearch"><h2>作者研究规则与当前观察</h2><p class="muted">原帖日期按上传截图；研究结果为原作者报告所载，并非平台独立复算。无明确最优阈值的研究不强行生成买卖规则。以下为研究摘要，不是个人投资建议。</p>
+<section id="authorResearch"><details><summary><h2>作者研究规则与当前观察</h2></summary><p class="muted">原帖日期按上传截图；研究结果为原作者报告所载，并非平台独立复算。无明确最优阈值的研究不强行生成买卖规则。以下为研究摘要，不是个人投资建议。</p>
 <div class="tile"><h3>01 · 纳指200日均线：长期趋势与条件深跌</h3><small>原帖 2026-11-08 ·《纳斯达克200日均线策略》第一章、第八章</small><p><b>作者规则：</b>收盘高于MA200，下一交易日持有；低于则空仓。普通偏离≤−10%且MA200高于20个交易日前，触发20交易日例外持有；到期在均线上方恢复趋势持有，否则退出，下一次深跌须比退出日偏离再低5个百分点。</p><p><b>原报告：</b>1971年以来买入持有、均线择时、均线加深跌的年化为10.4%、11.1%、12.5%，最大回撤−77.9%、−48.7%、−44.8%。原主回测不含现金利息、交易成本、股息；不能保证未来。作者另有成本与利息敏感性研究。</p><div id="authorTrend" class="muted">等待数据</div></div>
 <div class="tile"><h3>02 · 短期择时：牛市急跌与深跌</h3><small>原帖 2026-11-10 ·《美股短期择时_牛市里的情绪错杀与深跌反弹》第二、三章</small><p><b>急跌：</b>价格高于MA200、MA200较20日前上行，5日累计跌幅超过过去60个交易日日收益标准差×√5×2。次日起首次收盘高于MA5、较买入价跌15%或持满20日，任一条件退出。</p><p><b>深跌：</b>普通偏离≤−10%、均线上行，持20日；退出后偏离再低5个百分点或先回均线上方才重新允许入场。两规则互斥持仓，不叠加。原报告按信号日收盘成交，不应误当可保证成交。</p><p><b>原报告：</b>纳指1990—2026年急跌62笔，胜率77%、平均+1.36%；深跌9笔，胜率78%、平均+9.14%；合计71笔，胜率77%、赔率1.65，扣0.1%往返成本。均线下方0至−10%不参与该短期策略；作者不建议将其作为主要投资方式（约4%时间持仓）。</p><div id="authorShort" class="muted">等待数据</div></div>
 <div class="tile"><h3>03 · 标普500深跌：长期胜率与再跌风险</h3><small>原帖 2026-11-16 · 标普500偏离度研究及四张图</small><p><b>指标：</b>100×ln(收盘价/MA200)，不同于纳指的普通百分比偏离。−10%、−15%、−20%、−25%、−30%各档；原热力图信号最小间隔20交易日，独立轮次则要求此前250交易日未跌破阈值，不能混用样本数。</p><p><b>原报告：</b>−10%后持有约一年，1928年以来胜率68%（任意日69.5%），1940年以来82%（高8个百分点），2015年以来11次全部盈利但仅5轮下跌；−15%在1940年以来优势为14个百分点。全样本−10%信号后再跌中位数11%、到250日内最低点中位数66交易日。不是底部确认。</p><div id="authorSP" class="muted">等待数据</div></div>
@@ -88,7 +88,7 @@
 <div class="tile"><h3>06 · 历史相似行情</h3><small>原帖 2026-11-25 · 回撤速度与波动率匹配图</small><p><b>作者方法：</b>以一年高点起算，按回撤、所历交易日和21日年化实现波动匹配历史，每段首次进入条件区间。标普原图锚点：33日回撤−11.6%、波动25.6%；匹配区间−9.1%至−14.1%、28—38日、20.6%—30.6%。1950—2025年11个标普样本，60日内10个再创新低；纳指9个为放宽条件的样本。匹配区间不是永久固定的买卖线。</p><div id="authorAnalog" class="muted">等待数据</div><p class="muted">平台按各指数当前状态匹配，容差为回撤 ±2.5 个百分点、距高点 ±5 个交易日、波动率 ±5 个百分点；同一高点只取首次匹配，且样本的后续 60 日须在当前回撤开始前结束。</p></div>
 <div class="tile"><h3>07 · 行业轮动与相对强弱</h3><small>原帖 2026-11-18 · 科技走弱后的行业承接</small><p><b>作者方法：</b>科技相对能源、消费、医疗、金融地产等权组合从36个月高点回落≥15%，高点时科技须是过去36个月相对收益第一。事后36个月内第一个持续≥12个月的领先方用于分类（不可提前知道）。已完成7次：通胀加速4次换手、减速3次科技重新领先。通胀指标为CPI同比的一年变化。只是相对收益、小样本关系，不保证绝对上涨。</p><p class="muted">待接入Ken French行业收益、CPI公布时点与行业实时相对强弱，不生成当前轮动判断。</p></div>
 <div class="tile"><h3>08 · 危机保护：时序动量</h3><small>原帖 2026-11-26 ·《时序动量的危机保护》第4—6章</small><p><b>作者较优保护口径：</b>17只ETF，月末看3个月超额收益正负定多空，次日生效，持1个月，组合缩放至10%年化波动；比较等金额与逆波动率。3个月等金额版8段回撤中6段盈利，回撤期年化+13.5%，平时0%；按波动率版5/8，+14.8%，平时+0.8%。12个月版危机保护较弱。原报告的70% SPY＋30%时序动量示例将夏普0.48提高至0.59、最大回撤−55%收窄至−36%，不代表推荐个人仓位。</p><p class="muted">首页已展示 SPY、QQQ 的月末信号和日常预览，另有一段执行成本复算。17 只 ETF 的信号与按波动率计算的仓位见上方图表；完整组合净值及逐日融券成本仍待接入。短促下跌时未必有效，期货论文表现不能直接套给ETF。</p></div>
-<div class="tile"><h3>09 · 长期定投与等待抄底的机会成本</h3><small>原帖 2026-10-03、2026-11-18 ·《道指标普纳指哪个更适合定投》《美股抄底，是非常愚蠢的策略》</small><p><b>作者观点：</b>持续市场暴露与择时是不同策略，不能把短期反弹研究当作长期全仓空仓指令。1971—2026年价格指数研究，十年定投亏损起点比例：标普4.2%、道指4.6%、纳指2.6%；最深账户浮亏中位数：标普−10%、道指−9%、纳指−16%。原作者认为长期选择须重视浮亏承受力，不能只看年化；价格指数不含股息。</p><p class="muted">定投及仓位情景回测待接入，不由平台自动推荐个人仓位。</p></div></section><section><h2>规则及使用边界</h2><div class="scroll"><table><thead><tr><th>观察状态</th><th>判断条件</th></tr></thead><tbody><tr><td>持有观察</td><td>收盘高于MA200（趋势模型）</td></tr><tr><td>买入观察</td><td>纳指普通偏离≤−10%，MA200高于20个交易日前；仅新条件候选</td></tr><tr><td>持币等待</td><td>收盘低于MA200且没有新深跌候选</td></tr><tr><td>标普深跌研究</td><td>对数偏离≤−10%、−15%、−20%；独立统计观察，不直接套用纳指规则</td></tr></tbody></table></div><p>纳指原研究另外规定固定持有20个交易日、退出后偏离再下降5个百分点才允许再次抄底。首页的长期深跌持仓由后台历史复算，短期模型按报告的收盘成交假设复算持仓。标普与纳指信号不一致时分开显示，不合成无依据的概率。原研究历史结果不代表未来。</p><p>原始资料：用户提供的《纳斯达克200日均线策略》《标普500偏离度分析》及美债利率研究。指数价格源沿用原股票池；历史跨度以实际缓存为准。本站刷新重新读取已发布数据，不等同于实时交易行情或强制执行后台采集。</p></section>
+<div class="tile"><h3>09 · 长期定投与等待抄底的机会成本</h3><small>原帖 2026-10-03、2026-11-18 ·《道指标普纳指哪个更适合定投》《美股抄底，是非常愚蠢的策略》</small><p><b>作者观点：</b>持续市场暴露与择时是不同策略，不能把短期反弹研究当作长期全仓空仓指令。1971—2026年价格指数研究，十年定投亏损起点比例：标普4.2%、道指4.6%、纳指2.6%；最深账户浮亏中位数：标普−10%、道指−9%、纳指−16%。原作者认为长期选择须重视浮亏承受力，不能只看年化；价格指数不含股息。</p><p class="muted">定投及仓位情景回测待接入，不由平台自动推荐个人仓位。</p></div></details></section><section><h2>规则及使用边界</h2><div class="scroll"><table><thead><tr><th>观察状态</th><th>判断条件</th></tr></thead><tbody><tr><td>持有观察</td><td>收盘高于MA200（趋势模型）</td></tr><tr><td>买入观察</td><td>纳指普通偏离≤−10%，MA200高于20个交易日前；仅新条件候选</td></tr><tr><td>持币等待</td><td>收盘低于MA200且没有新深跌候选</td></tr><tr><td>标普深跌研究</td><td>对数偏离≤−10%、−15%、−20%；独立统计观察，不直接套用纳指规则</td></tr></tbody></table></div><p>纳指原研究另外规定固定持有20个交易日、退出后偏离再下降5个百分点才允许再次抄底。首页的长期深跌持仓由后台历史复算，短期模型按报告的收盘成交假设复算持仓。标普与纳指信号不一致时分开显示，不合成无依据的概率。原研究历史结果不代表未来。</p><p>原始资料：用户提供的《纳斯达克200日均线策略》《标普500偏离度分析》及美债利率研究。指数价格源沿用原股票池；历史跨度以实际缓存为准。本站刷新重新读取已发布数据，不等同于实时交易行情或强制执行后台采集。</p></section>
 <footer>非自动交易平台 · 数据来源及日期逐项保留 · 不提供个性化仓位指令。</footer>
 </main><script>
 "use strict";
@@ -106,35 +106,50 @@ function calculate(x){
  return {price,m,prev,dev,log,slope,up,deep,dd,vol,series,state:price>m?"持有观察":price<m?"持币等待":"均线边界观察"};
 }
 function rank(rows,val){return rows?.length&&ok(val)?100*(rows.filter(r=>r.v<val).length+.5*rows.filter(r=>r.v===val).length)/rows.length:null}
-function chart(id,rows,sets,unit="",readout=null){
+function chart(id,rows,sets,unit="",formatValue=v=>f(v,2)+unit,extraValue=null){
  const pts=rows.filter(r=>sets.some(s=>ok(r[s.k])));if(!pts.length){$(id).textContent="历史数据不足";return}
  const W=760,H=236,L=60,R=18,T=16,B=35, all=pts.flatMap(r=>sets.map(s=>r[s.k])).filter(ok),lo=Math.min(...all),hi=Math.max(...all),pad=(hi-lo||1)*.08,y0=lo-pad,y1=hi+pad;
  const X=i=>L+i/(Math.max(1,pts.length-1))*(W-L-R),Y=v=>T+(y1-v)/(y1-y0)*(H-T-B);
- const interaction=readout?' tabindex="0" aria-describedby="yieldCurvePoint"':'';
- let svg='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="历史曲线"'+interaction+'>';
+ const points=sets.filter(s=>!s.dash);
+ let svg='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="历史曲线" tabindex="0" aria-describedby="'+id+'Help">';
  for(let j=0;j<5;j++){const val=y0+(y1-y0)*j/4,y=Y(val);svg+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" stroke="#dce4ec"/><text x="'+(L-5)+'" y="'+(y+4)+'" text-anchor="end" font-size="11" fill="#64748b">'+esc(f(val,1)+unit)+'</text>'}
  for(let j=0;j<4;j++){const i=Math.round(j*(pts.length-1)/3);svg+='<text x="'+X(i)+'" y="'+(H-10)+'" text-anchor="'+(j===0?"start":j===3?"end":"middle")+'" fill="#64748b" font-size="11">'+esc(pts[i].d)+'</text>'}
  for(const s of sets){let path="",open=false;pts.forEach((r,i)=>{if(!ok(r[s.k])){open=false;return}path+=(open?"L":"M")+X(i).toFixed(2)+" "+Y(r[s.k]).toFixed(2)+" ";open=true});svg+='<path d="'+path+'" stroke="'+s.color+'" fill="none" stroke-width="1.8" '+(s.dash?'stroke-dasharray="5 4"':"")+'/>'}
- if(readout){
-   svg+='<line data-guide visibility="hidden" y1="'+T+'" y2="'+(H-B)+'" stroke="#64748b" stroke-dasharray="3 3"/>';
- }
- $(id).innerHTML='<p class="muted">'+sets.map(s=>'<span style="color:'+s.color+'">● '+esc(s.name)+'</span>').join("　")+'</p>'+svg+'</svg>';
- if(!readout)return;
- const plot=$(id).querySelector("svg"),guide=plot.querySelector("[data-guide]");
+ svg+='<g data-selection visibility="hidden" pointer-events="none"><line y1="'+T+'" y2="'+(H-B)+'" stroke="#64748b" stroke-dasharray="3 3"/>'+
+   points.map(s=>'<circle r="4" fill="'+s.color+'" stroke="white" stroke-width="1.5"/>').join("")+'</g></svg>';
+ const panel=$(id);
+ panel.innerHTML='<p class="muted">'+sets.map(s=>'<span style="color:'+s.color+'">● '+esc(s.name)+'</span>').join("　")+
+   '</p><div class="chart-plot">'+svg+'<div class="chart-tooltip" role="status" hidden></div></div>'+
+   '<p class="muted chart-help" id="'+id+'Help">悬停或轻点曲线查看日期和数值，键盘可用左右方向键。</p>';
+ const plot=panel.querySelector("svg"),tooltip=panel.querySelector(".chart-tooltip");
+ const selection=plot.querySelector("[data-selection]"),guide=selection.querySelector("line"),markers=selection.querySelectorAll("circle");
  let selected=pts.length-1;
- const show=index=>{
+ const show=(index,pointerY)=>{
    selected=Math.max(0,Math.min(index,pts.length-1));
    const row=pts[selected],x=X(selected);
-   guide.setAttribute("x1",x);guide.setAttribute("x2",x);guide.setAttribute("visibility","visible");
-   const values=sets.filter(s=>!s.dash).map(s=>s.name+" "+(ok(row[s.k])?f(row[s.k]*100,0)+" bp":"缺少数据"));
-   readout.textContent=row.d+" · "+values.join(" · ");
+   guide.setAttribute("x1",x);guide.setAttribute("x2",x);selection.setAttribute("visibility","visible");
+   const lines=points.map((s,i)=>{
+     const value=row[s.k],valid=ok(value),marker=markers[i];
+     marker.setAttribute("visibility",valid?"visible":"hidden");
+     if(valid){marker.setAttribute("cx",x);marker.setAttribute("cy",Y(value));}
+     return s.name+"  "+(valid?formatValue(value):"缺少数据");
+   });
+   const extra=extraValue?.(row);
+   if(extra)lines.push(extra);
+   const label=[row.d,...lines].join("\n");
+   if(tooltip.textContent!==label)tooltip.textContent=label;
+   tooltip.hidden=false;
+   const width=plot.clientWidth,height=plot.clientHeight,anchor=x*width/W;
+   const left=anchor+12+tooltip.offsetWidth<=width?anchor+12:anchor-12-tooltip.offsetWidth;
+   tooltip.style.left=Math.max(0,left)+"px";
+   tooltip.style.top=Math.max(0,Math.min((pointerY??12)+10,height-tooltip.offsetHeight))+"px";
  };
- const reset=()=>{guide.setAttribute("visibility","hidden");readout.textContent="将鼠标移到图中或轻点曲线查看日期，键盘可用左右方向键。";};
+ const reset=()=>{selection.setAttribute("visibility","hidden");tooltip.hidden=true;};
  const track=event=>{
    const bounds=plot.getBoundingClientRect();
    if(!bounds.width)return;
    const x=(event.clientX-bounds.left)*W/bounds.width;
-   show(Math.round((x-L)/(W-L-R)*(pts.length-1)));
+   show(Math.round((x-L)/(W-L-R)*(pts.length-1)),event.clientY-bounds.top);
  };
  plot.addEventListener("pointermove",track);
  plot.addEventListener("pointerdown",track);
@@ -142,14 +157,14 @@ function chart(id,rows,sets,unit="",readout=null){
  plot.addEventListener("focus",()=>show(selected));
  plot.addEventListener("blur",reset);
  plot.addEventListener("keydown",event=>{
+   if(event.key==="Escape"){reset();return;}
    if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight")return;
    event.preventDefault();
    show(selected+(event.key==="ArrowLeft"?-1:1));
  });
- reset();
 }
-function renderCharts(){const k=$("which").value,m=models[k];if(!m)return;$("chartnote").textContent="可用日线："+m.series[0].d+" 至 "+m.series.at(-1).d+"；MA200需200条记录预热。";chart("priceChart",m.series,[{k:"price",name:"指数收盘",color:"#27668e"},{k:"ma",name:"200日均线",color:"#ad7835"}]);const a=m.series.filter(r=>ok(r.dev)).map(r=>({...r,zero:0,deep:-10}));chart("devChart",a,[{k:"dev",name:"普通偏离",color:"#27668e"},{k:"log",name:"对数偏离",color:"#76578f"},{k:"zero",name:"零线",color:"#777777",dash:true},{k:"deep",name:"−10%参考线",color:"#b04742",dash:true}],"%")}
-function riskChart(){const x=risks[$("riskwhich").value];if(!x?.history?.length){$("riskChart").textContent="暂无历史";return}const a=x.history;chart("riskChart",a,[{k:"v",name:$("riskwhich").selectedOptions[0].text,color:"#27668e"}]);}
+function renderCharts(){const k=$("which").value,m=models[k];if(!m)return;$("chartnote").textContent="可用日线："+m.series[0].d+" 至 "+m.series.at(-1).d+"；MA200需200条记录预热。";chart("priceChart",m.series,[{k:"price",name:"指数收盘",color:"#27668e"},{k:"ma",name:"200日均线",color:"#ad7835"}],"",v=>f(v,2),r=>ok(r.price)&&ok(r.ma)?"收盘 − MA200  "+f(r.price-r.ma,2)+" 点":"");const a=m.series.filter(r=>ok(r.dev)).map(r=>({...r,zero:0,deep:-10}));chart("devChart",a,[{k:"dev",name:"普通偏离",color:"#27668e"},{k:"log",name:"对数偏离",color:"#76578f"},{k:"zero",name:"零线",color:"#777777",dash:true},{k:"deep",name:"−10%参考线",color:"#b04742",dash:true}],"%")}
+function riskChart(){const key=$("riskwhich").value,x=risks[key];if(!x?.history?.length){$("riskChart").textContent="暂无历史";return}const a=x.history;chart("riskChart",a,[{k:"v",name:$("riskwhich").selectedOptions[0].text,color:"#27668e"}],["treasury","real10","breakeven10"].includes(key)?"%":"");}
 function macroAttribution(d){
  const r=d.riskMonitor||{},series=[r.treasury,r.real10,r.breakeven10];
  const maps=series.map(x=>new Map((x?.history||[]).filter(z=>ok(z.v)).map(z=>[z.d,z.v])));
@@ -226,10 +241,9 @@ function renderYieldCurveHistory(series){
    }});
    const rows=[...packed.values()].sort((a,b)=>a.d.localeCompare(b.d));
    $("yieldCurveCoverage").textContent=rows.length?"数据范围 "+rows[0].d+" 至 "+rows.at(-1).d:"所选范围内暂无有效日线";
-   $("yieldCurvePoint").textContent="";
    chart("yieldCurveChart",rows,[
      {k:"curve0",name:"10年减2年",color:"#27668e"},{k:"curve1",name:"10年减3个月",color:"#976825"},{k:"zero",name:"倒挂零线",color:"#8291a0",dash:true}
-   ]," 个百分点",$("yieldCurvePoint"));
+   ]," 个百分点",v=>f(v*100,0)+" bp");
  };
  buttons.forEach(button=>{button.onclick=()=>renderRange(button);});
  renderRange(buttons.find(button=>button.getAttribute("aria-pressed")==="true")||buttons[0]);

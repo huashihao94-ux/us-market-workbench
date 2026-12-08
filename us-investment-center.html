@@ -7,6 +7,7 @@
 .etf-controls{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}.etf-controls input{width:10rem;padding:7px;border:1px solid #b7ccdf;border-radius:6px;font:inherit}.etf-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:10px}.etf-groups section{padding:10px;margin:4px 0;border:1px solid #dbe6ef;border-radius:9px}.etf-groups h3{margin:0 0 6px}.etf-row{margin:.6rem 0}.etf-row strong,.etf-row small{display:block}.etf-bar{height:8px;background:#edf2f7;border-radius:5px;overflow:hidden}.etf-bar i{display:block;height:100%;background:#16746b}.etf-bar i.short{background:#9b3c4a}#etfPositions details{margin-top:12px}
 .etf-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-bottom:7px}.etf-title-row h2{margin:0}.etf-bias{display:inline-block;background:#19354e;color:#fff;border-radius:9px;padding:7px 11px;font-size:.88rem;line-height:1.35}#etfDecisionBasis{margin:0 0 9px}
 .rate-context{margin-top:12px}.rate-compare{display:grid;grid-template-columns:minmax(120px,170px) minmax(0,1fr);gap:7px;align-items:center;max-width:550px}.rate-compare div{height:10px;background:#edf2f7;border-radius:8px}.rate-compare i{display:block;height:100%;background:#27668e;border-radius:8px}.center-nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.center-nav a{display:inline-flex;align-items:center;min-height:34px;padding:5px 10px;color:#204c70;background:#eef5fb;border:1px solid #bed2e3;border-radius:8px;text-decoration:none;font-weight:600}.center-nav a:hover,.center-nav a:focus-visible{background:#e1eef8;border-color:#27668e}
+#yieldCurveRanges{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}#yieldCurveRanges button[aria-pressed="true"]{background:#e6f1f8;border-color:var(--blue);font-weight:650}#yieldCurveChart svg{cursor:crosshair}#yieldCurvePoint{min-height:1.65em;font-variant-numeric:tabular-nums}
 </style></head><body><main>
 <header><div><h1>美股投资决策中心</h1><p class="muted">市场趋势 · 入场观察 · 风险与估值 <span class="tag">V1.1 · 作者研究规则</span></p></div><nav class="center-nav" aria-label="工作台入口"><a href="workbench.html">美股股票池</a><a href="smallcap-observer.html">A 股小盘股分析</a><button id="refresh">刷新最新数据</button></nav></header>
 <p id="updated" role="status">正在读取数据…</p>
@@ -50,7 +51,15 @@
 <section><h2>情绪、估值与利率</h2><div class="grid" id="risk"></div><p class="muted">不同指标按其实际观测日显示；估值日度推算不是正式当日财报估值。若日期早于指数收盘日，标注滞后。实际利率、通胀补偿与NFCI读取新增公共数据字段；未发布或滞后时标注。信用利差授权待确认，不把缺失视为安全。</p><label>历史曲线 <select id="riskwhich"><option value="treasury">10年美债收益率</option><option value="real10">10年实际利率</option><option value="breakeven10">10年通胀补偿</option><option value="nfci">NFCI金融条件</option><option value="cape">席勒PE（月度）</option><option value="pe">普通PE（月度）</option><option value="sharpe">标普252日夏普</option><option value="vix">VIX（现有缓存）</option></select></label><div id="riskChart"></div></section>
 <section id="yieldCurve" aria-labelledby="yieldCurveTitle"><h2 id="yieldCurveTitle">美债收益率曲线 · 倒挂观察</h2>
 <div class="grid" id="yieldCurveReadings" aria-live="polite">正在读取期限利差。</div>
-<p id="yieldCurveDriver" class="muted"></p><div id="yieldCurveChart"></div>
+<p id="yieldCurveDriver" class="muted"></p>
+<div id="yieldCurveRanges" role="group" aria-label="利差图时间范围">
+<button type="button" data-years="0" aria-pressed="true">今年</button>
+<button type="button" data-years="3" aria-pressed="false">过去 3 年</button>
+<button type="button" data-years="5" aria-pressed="false">过去 5 年</button>
+</div>
+<p id="yieldCurveCoverage" class="muted"></p>
+<p id="yieldCurvePoint" role="status"></p>
+<div id="yieldCurveChart"></div>
 <details><summary>查看作者的历史对照</summary>
 <ul>
 <li>报告定义倒挂为利差小于零，并用 10 年减 2 年低于 0.25 个百分点筛选接近倒挂的轮次。该阈值用于风险观察。</li>
@@ -97,15 +106,47 @@ function calculate(x){
  return {price,m,prev,dev,log,slope,up,deep,dd,vol,series,state:price>m?"持有观察":price<m?"持币等待":"均线边界观察"};
 }
 function rank(rows,val){return rows?.length&&ok(val)?100*(rows.filter(r=>r.v<val).length+.5*rows.filter(r=>r.v===val).length)/rows.length:null}
-function chart(id,rows,sets,unit=""){
+function chart(id,rows,sets,unit="",readout=null){
  const pts=rows.filter(r=>sets.some(s=>ok(r[s.k])));if(!pts.length){$(id).textContent="历史数据不足";return}
  const W=760,H=236,L=60,R=18,T=16,B=35, all=pts.flatMap(r=>sets.map(s=>r[s.k])).filter(ok),lo=Math.min(...all),hi=Math.max(...all),pad=(hi-lo||1)*.08,y0=lo-pad,y1=hi+pad;
  const X=i=>L+i/(Math.max(1,pts.length-1))*(W-L-R),Y=v=>T+(y1-v)/(y1-y0)*(H-T-B);
- let svg='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="历史曲线">';
+ const interaction=readout?' tabindex="0" aria-describedby="yieldCurvePoint"':'';
+ let svg='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="历史曲线"'+interaction+'>';
  for(let j=0;j<5;j++){const val=y0+(y1-y0)*j/4,y=Y(val);svg+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" stroke="#dce4ec"/><text x="'+(L-5)+'" y="'+(y+4)+'" text-anchor="end" font-size="11" fill="#64748b">'+esc(f(val,1)+unit)+'</text>'}
  for(let j=0;j<4;j++){const i=Math.round(j*(pts.length-1)/3);svg+='<text x="'+X(i)+'" y="'+(H-10)+'" text-anchor="'+(j===0?"start":j===3?"end":"middle")+'" fill="#64748b" font-size="11">'+esc(pts[i].d)+'</text>'}
  for(const s of sets){let path="",open=false;pts.forEach((r,i)=>{if(!ok(r[s.k])){open=false;return}path+=(open?"L":"M")+X(i).toFixed(2)+" "+Y(r[s.k]).toFixed(2)+" ";open=true});svg+='<path d="'+path+'" stroke="'+s.color+'" fill="none" stroke-width="1.8" '+(s.dash?'stroke-dasharray="5 4"':"")+'/>'}
+ if(readout){
+   svg+='<line data-guide visibility="hidden" y1="'+T+'" y2="'+(H-B)+'" stroke="#64748b" stroke-dasharray="3 3"/>';
+ }
  $(id).innerHTML='<p class="muted">'+sets.map(s=>'<span style="color:'+s.color+'">● '+esc(s.name)+'</span>').join("　")+'</p>'+svg+'</svg>';
+ if(!readout)return;
+ const plot=$(id).querySelector("svg"),guide=plot.querySelector("[data-guide]");
+ let selected=pts.length-1;
+ const show=index=>{
+   selected=Math.max(0,Math.min(index,pts.length-1));
+   const row=pts[selected],x=X(selected);
+   guide.setAttribute("x1",x);guide.setAttribute("x2",x);guide.setAttribute("visibility","visible");
+   const values=sets.filter(s=>!s.dash).map(s=>s.name+" "+(ok(row[s.k])?f(row[s.k]*100,0)+" bp":"缺少数据"));
+   readout.textContent=row.d+" · "+values.join(" · ");
+ };
+ const reset=()=>{guide.setAttribute("visibility","hidden");readout.textContent="将鼠标移到图中或轻点曲线查看日期，键盘可用左右方向键。";};
+ const track=event=>{
+   const bounds=plot.getBoundingClientRect();
+   if(!bounds.width)return;
+   const x=(event.clientX-bounds.left)*W/bounds.width;
+   show(Math.round((x-L)/(W-L-R)*(pts.length-1)));
+ };
+ plot.addEventListener("pointermove",track);
+ plot.addEventListener("pointerdown",track);
+ plot.addEventListener("pointerleave",event=>{if(event.pointerType==="mouse")reset();});
+ plot.addEventListener("focus",()=>show(selected));
+ plot.addEventListener("blur",reset);
+ plot.addEventListener("keydown",event=>{
+   if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight")return;
+   event.preventDefault();
+   show(selected+(event.key==="ArrowLeft"?-1:1));
+ });
+ reset();
 }
 function renderCharts(){const k=$("which").value,m=models[k];if(!m)return;$("chartnote").textContent="可用日线："+m.series[0].d+" 至 "+m.series.at(-1).d+"；MA200需200条记录预热。";chart("priceChart",m.series,[{k:"price",name:"指数收盘",color:"#27668e"},{k:"ma",name:"200日均线",color:"#ad7835"}]);const a=m.series.filter(r=>ok(r.dev)).map(r=>({...r,zero:0,deep:-10}));chart("devChart",a,[{k:"dev",name:"普通偏离",color:"#27668e"},{k:"log",name:"对数偏离",color:"#76578f"},{k:"zero",name:"零线",color:"#777777",dash:true},{k:"deep",name:"−10%参考线",color:"#b04742",dash:true}],"%")}
 function riskChart(){const x=risks[$("riskwhich").value];if(!x?.history?.length){$("riskChart").textContent="暂无历史";return}const a=x.history;chart("riskChart",a,[{k:"v",name:$("riskwhich").selectedOptions[0].text,color:"#27668e"}]);}
@@ -167,15 +208,31 @@ function renderYieldCurve(d){
    const label=narrowed?(b>0&&a>=0?"短端上升更快":a<0&&b<=0?"长端下降更快":"长端下行、短端上行，共同使利差收窄"):"近 20 个共同观测日未见明显收窄";
    $("yieldCurveDriver").textContent=last.d+" · 近 20 个共同观测日：10 年期 "+f(a,0)+" bp，2 年期 "+f(b,0)+" bp。"+label+"。";
  }else{$("yieldCurveDriver").textContent="10 年期与 2 年期缺少同日最新数据，暂停归因。";}
- const packed=new Map();
- series.forEach((x,i)=>{if(!fresh(x))return;for(const z of (x.history||[]).slice(-260)){
-   if(!ok(z.v))continue;
-   const point=packed.get(z.d)||{d:z.d,zero:0};
-   point["curve"+i]=z.v;packed.set(z.d,point);
- }});
- chart("yieldCurveChart",[...packed.values()].sort((a,b)=>a.d.localeCompare(b.d)),[
-   {k:"curve0",name:"10年减2年",color:"#27668e"},{k:"curve1",name:"10年减3个月",color:"#976825"},{k:"zero",name:"倒挂零线",color:"#8291a0",dash:true}
- ]," 个百分点");
+ renderYieldCurveHistory(series.map(x=>fresh(x)?x:null));
+}
+function renderYieldCurveHistory(series){
+ const buttons=[...$("yieldCurveRanges").querySelectorAll("button")];
+ const renderRange=active=>{
+   buttons.forEach(button=>button.setAttribute("aria-pressed",String(button===active)));
+   const years=Number(active.dataset.years);
+   const latest=series.map(x=>x?.asof).filter(Boolean).sort().at(-1);
+   const anchor=latest?new Date(latest+"T00:00:00Z"):new Date();
+   const cutoff=years?new Date(Date.UTC(anchor.getUTCFullYear()-years,anchor.getUTCMonth(),anchor.getUTCDate())).toISOString().slice(0,10):anchor.getUTCFullYear()+"-01-01";
+   const packed=new Map();
+   series.forEach((x,i)=>{for(const z of (x?.history||[])){
+     if(z.d<cutoff||!ok(z.v))continue;
+     const point=packed.get(z.d)||{d:z.d,zero:0};
+     point["curve"+i]=z.v;packed.set(z.d,point);
+   }});
+   const rows=[...packed.values()].sort((a,b)=>a.d.localeCompare(b.d));
+   $("yieldCurveCoverage").textContent=rows.length?"数据范围 "+rows[0].d+" 至 "+rows.at(-1).d:"所选范围内暂无有效日线";
+   $("yieldCurvePoint").textContent="";
+   chart("yieldCurveChart",rows,[
+     {k:"curve0",name:"10年减2年",color:"#27668e"},{k:"curve1",name:"10年减3个月",color:"#976825"},{k:"zero",name:"倒挂零线",color:"#8291a0",dash:true}
+   ]," 个百分点",$("yieldCurvePoint"));
+ };
+ buttons.forEach(button=>{button.onclick=()=>renderRange(button);});
+ renderRange(buttons.find(button=>button.getAttribute("aria-pressed")==="true")||buttons[0]);
 }
 function renderRateShock(d) {
  const r=d.riskMonitor||{}, treasury=r.treasury;
@@ -397,7 +454,7 @@ function render(d){
  $("risk").innerHTML=[["vix","VIX恐慌指数",""],["treasury","10年期美债收益率","%"],["cape","席勒PE","倍"],["pe","普通PE（TTM）","倍"],["sharpe","标普252日滚动夏普",""],["real10","10年TIPS实际利率","%"],["breakeven10","10年通胀补偿","%"],["nfci","NFCI金融条件",""]].map(([k,name,u])=>{const x=risks[k];if(!x)return '<div class="tile">'+name+'：暂无</div>';const est=x.estimate, val=est?.v??x.value, day=est?.d??x.asof, p=est?rank(x.history,val):x.percentile??rank(x.history,val);return '<div class="tile"><small>'+name+'</small><div class="big">'+f(val)+' '+u+'</div><p>'+esc(day)+(est?' · 估算（基准 '+esc(est.baseMonth)+'）':"")+(day<date?' · 滞后于指数':"")+(x.stale?" · 旧缓存":"")+'</p><small>'+ (ok(p)?'历史分位 '+f(p,1)+'%':'分位暂无')+'</small>'+(ok(p)?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,p))+'%"></i></div>':'')+'<small>'+esc(x.source||"原股票池数据")+'</small></div>'}).join("")+'<div class="tile"><small>高收益债信用利差</small><p>再发布许可待核实 · 不参与信号</p><a href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2">FRED原始指标</a></div>';
  renderDecisions(d,valid);renderRateShock(d);renderYieldCurve(d);renderCharts();riskChart();authorSignals(d,valid);
 }
-async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("etfPositionChart").textContent="刷新失败，暂停显示仓位。";$("rateShockStatus").textContent="刷新失败，暂停判断";$("rateShockEvidence").textContent="";$("rateShockDrivers").textContent="";$("yieldCurveReadings").textContent="刷新失败，暂停判断。";$("yieldCurveDriver").textContent="";$("yieldCurveChart").textContent="";$("etfCurrentBias").textContent="刷新失败，暂停判断";$("etfRule").onchange=null;$("etfCapital").oninput=null;$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
+async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("etfPositionChart").textContent="刷新失败，暂停显示仓位。";$("rateShockStatus").textContent="刷新失败，暂停判断";$("rateShockEvidence").textContent="";$("rateShockDrivers").textContent="";$("yieldCurveReadings").textContent="刷新失败，暂停判断。";$("yieldCurveDriver").textContent="";renderYieldCurveHistory([]);$("etfCurrentBias").textContent="刷新失败，暂停判断";$("etfRule").onchange=null;$("etfCapital").oninput=null;$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
 [0,1].forEach(i=>{$("openChartPlan"+i).onclick=()=>$("chartPlan"+i).showModal();});
 $("refresh").onclick=load;$("which").onchange=renderCharts;$("riskwhich").onchange=riskChart;load();
 </script></body></html>

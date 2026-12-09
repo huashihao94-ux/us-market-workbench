@@ -1,0 +1,131 @@
+{
+  "checkedAt": "2026-12-09T04:37:09.474444+00:00",
+  "state": "sample_failed",
+  "checks": {
+    "A_catalog": {
+      "state": "pass",
+      "rows": 2155
+    },
+    "A_calendar": {
+      "state": "pass",
+      "rows": 2026
+    },
+    "A_512890.SH_price": {
+      "state": "pass",
+      "rows": 1911,
+      "firstDate": "20190118",
+      "lastDate": "20261208",
+      "distinctDates": 1911
+    },
+    "A_512890.SH_factor": {
+      "state": "pass",
+      "rows": 1912,
+      "firstDate": "20190118",
+      "lastDate": "20261208",
+      "distinctDates": 1912,
+      "positiveFactors": 1912
+    },
+    "A_512890.SH_join": {
+      "state": "pass",
+      "priceRows": 1911,
+      "matchedRows": 1911
+    },
+    "A_510300.SH_price": {
+      "state": "pass",
+      "rows": 2026,
+      "firstDate": "20180801",
+      "lastDate": "20261208",
+      "distinctDates": 2026
+    },
+    "A_510300.SH_factor": {
+      "state": "pass",
+      "rows": 2026,
+      "firstDate": "20180801",
+      "lastDate": "20261208",
+      "distinctDates": 2026,
+      "positiveFactors": 2026
+    },
+    "A_510300.SH_join": {
+      "state": "pass",
+      "priceRows": 2026,
+      "matchedRows": 2026
+    },
+    "A_510210.SH_price": {
+      "state": "pass",
+      "rows": 2025,
+      "firstDate": "20180801",
+      "lastDate": "20261208",
+      "distinctDates": 2025
+    },
+    "A_510210.SH_factor": {
+      "state": "pass",
+      "rows": 2026,
+      "firstDate": "20180801",
+      "lastDate": "20261208",
+      "distinctDates": 2026,
+      "positiveFactors": 2026
+    },
+    "A_510210.SH_join": {
+      "state": "pass",
+      "priceRows": 2025,
+      "matchedRows": 2025
+    },
+    "A_159915.SZ_price": {
+      "state": "pass",
+      "rows": 2025,
+      "firstDate": "20180801",
+      "lastDate": "20261208",
+      "distinctDates": 2025
+    },
+    "A_159915.SZ_factor": {
+      "state": "pass",
+      "rows": 2026,
+      "firstDate": "20180801",
+      "lastDate": "20261208",
+      "distinctDates": 2026,
+      "positiveFactors": 2026
+    },
+    "A_159915.SZ_join": {
+      "state": "pass",
+      "priceRows": 2025,
+      "matchedRows": 2025
+    },
+    "US_catalog": {
+      "state": "pass",
+      "rows": 4880
+    },
+    "US_calendar": {
+      "state": "pass",
+      "rows": 2749
+    },
+    "US_SPY_price": {
+      "state": "pass",
+      "rows": 2749,
+      "firstDate": "20160104",
+      "lastDate": "20261208",
+      "distinctDates": 2749
+    },
+    "US_SPY_adjusted": {
+      "state": "fail",
+      "category": "permission"
+    },
+    "US_BIL_price": {
+      "state": "fail",
+      "category": "rate_limit"
+    },
+    "US_BIL_adjusted": {
+      "state": "fail",
+      "category": "permission"
+    },
+    "US_AGG_price": {
+      "state": "fail",
+      "category": "rate_limit"
+    },
+    "US_AGG_adjusted": {
+      "state": "fail",
+      "category": "permission"
+    }
+  },
+  "historicalDatabaseBuilt": false,
+  "rawDataPublished": false
+}

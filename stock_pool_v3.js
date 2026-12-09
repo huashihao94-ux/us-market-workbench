@@ -984,7 +984,7 @@ async function loadOnDemand(ticker,force=false){
  const exists=stocks.get(ticker);
  const history=exists?.annualHistory;
  const hasHistory=history?.revenue?.length&&(history.eps?.length||history.reportedEPS?.length);
- if(!force&&exists?.price>0&&hasHistory)return;
+ if(!force&&exists?.price>0&&hasHistory&&(BACKEND_ONLY.has(ticker)||(history?.cfo?.length&&history?.capex?.length)))return;
  if(queryPromises.has(ticker))return queryPromises.get(ticker);
  const promise=(async()=>{
   $("dataStatus").textContent="正在查询 "+ticker+" 最新可取得的收盘价与财报…";

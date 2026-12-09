@@ -120,7 +120,9 @@ def a_batch(start="20180801",limit=300):
     pending=[d for d in reversed(days) if d not in done]
     # Once the historical date sweep is finished, revisit the last five sessions
     # for late provider corrections. Older revisions require an explicit rebuild.
-    queue=pending if pending else list(reversed(days[-5:]))
+    db.execute("CREATE TABLE IF NOT EXISTS etf_batch_retry(d TEXT PRIMARY KEY, attempts INTEGER NOT NULL)")
+    retries=dict(db.execute("SELECT d,attempts FROM etf_batch_retry"))
+    queue=sorted(pending,key=lambda d:retries.get(d,0)) if pending else list(reversed(days[-5:]))
     errors={}
     started=time.monotonic()
     n=0
@@ -166,11 +168,18 @@ def a_batch(start="20180801",limit=300):
             with db:
                 db.executemany("INSERT OR REPLACE INTO daily VALUES(?,?,?,?,?,?)",data)
                 db.execute("INSERT OR REPLACE INTO etf_batch_dates VALUES('A',?,?,?)",(day,len(data),dt.datetime.now(dt.timezone.utc).isoformat()))
+            with db:
+                db.execute("DELETE FROM etf_batch_retry WHERE d=?",(day,))
             n+=1
             if n%25==0:print("A ETF verified sessions this run:",n,flush=True)
         except Exception as e:
             cat=safe(e);errors[cat]=errors.get(cat,0)+1
-            print("A ETF session not accepted:",day,cat,flush=True)
+            reason=str(e)
+            allowed={"empty or possible price truncation","factor pagination repeated rows","factor pagination bound","empty factors","wrong day or duplicate","missing ETF adjustment","empty valid join","missing baseline","regression","schema"}
+            print("A ETF session not accepted:",day,cat,reason if reason in allowed else type(e).__name__,flush=True)
+            if cat=="missing_or_invalid_data":
+                with db:
+                    db.execute("INSERT INTO etf_batch_retry VALUES(?,1) ON CONFLICT(d) DO UPDATE SET attempts=attempts+1",(day,))
             if cat in ("permission","rate_limit") or sum(errors.values())>=5:break
     # SQL aggregation is linear in stored rows; coverage checks use the true
     # calendar and actual listing date, never infer a missing observation.

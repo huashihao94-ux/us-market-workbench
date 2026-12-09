@@ -80,16 +80,31 @@ jobs:
           PY
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add etf-history-status.json
-          if ! git diff --cached --quiet; then
+          cp etf-history-status.json "$RUNNER_TEMP/etf-status-candidate.json"
+          for n in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            python - <<'PY'
+          import json, os, pathlib
+          p=pathlib.Path("etf-history-status.json")
+          candidate=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"etf-status-candidate.json").read_text())
+          old=json.loads(p.read_text()) if p.exists() else {}
+          if old.get("checkedAt","") > candidate.get("checkedAt",""):
+              raise SystemExit("Refusing to replace newer coverage")
+          for market, previous in old.get("markets",{}).items():
+              current=candidate.get("markets",{}).get(market,{})
+              for field in ("priceRows","verifiedBatchSessions"):
+                  if current.get(field,0)<previous.get(field,0):
+                      raise SystemExit("Refusing coverage regression: "+market+" "+field)
+          p.write_text(json.dumps(candidate,ensure_ascii=False,indent=2))
+          PY
+            git add etf-history-status.json
+            if git diff --cached --quiet; then exit 0; fi
             git commit -m 'Record encrypted ETF acquisition coverage'
-            for n in 1 2 3; do
-              if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
-              git rebase --abort || true
-              sleep 3
-            done
-            exit 1
-          fi
+            if git push origin HEAD:main; then exit 0; fi
+            sleep "$((n*3))"
+          done
+          exit 1
       - name: Remove plaintext files
         if: always()
         run: rm -f "$RUNNER_TEMP"/etf-history.sqlite*

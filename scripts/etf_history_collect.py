@@ -21,7 +21,7 @@ def safe(e):
     s=str(e).lower()
     return "permission" if any(k in s for k in ["权限","积分","permission"]) else "rate_limit" if "频次" in s or "rate limit" in s else "missing_or_invalid_data"
 def query(endpoint,fields,**kw):
-    time.sleep(1.2)
+    time.sleep(2.1)
     f=api.query(endpoint,fields=fields,**kw)
     if f is None or not set(fields.split(",")).issubset(f.columns):raise ValueError("schema")
     return f
@@ -90,16 +90,126 @@ def market(m,start,endpoint,fields,cal_endpoint,zone,required,limit):
       "productsThroughLatest":sum(r[2]==end for r in rows),"completeCalendarProducts":sum(r[2]==end and r[4]=="complete" for r in rows),
       "priceRows":sum(r[3] for r in rows),"calendarSessions":len(days),"errors":errors,
       "benchmarks":[{"code":c,"status":next(({"first":r[1],"last":r[2],"rows":r[3],"state":r[4]} for r in rows if r[0]==c),None)} for c in required]}
+def a_batch(start="20180801",limit=300):
+    """Fetch one exchange session at a time, paging factor rows.
+    Never mark a date complete on truncated, mismatched or empty inputs.
+    Preserve previously collected rows and commit each checked session.
+    """
+    import math
+    db.execute("CREATE TABLE IF NOT EXISTS etf_batch_dates(m TEXT,d TEXT,rows INTEGER,updated TEXT,PRIMARY KEY(m,d))")
+    now=dt.datetime.now(ZoneInfo("Asia/Shanghai"))
+    cutoff=(now.date() if (now.hour,now.minute)>=(20,42) else now.date()-dt.timedelta(days=1)).strftime("%Y%m%d")
+    fields="ts_code,csname,extname,cname,index_code,index_name,list_date,list_status,exchange"
+    info=query("etf_basic",fields,list_status="L")
+    if info.empty or len(info)>=5000 or info.ts_code.duplicated().any():raise ValueError("catalog")
+    info=info[info.exchange.isin(["SH","SZ"]) & (info.list_date.astype(str)<=cutoff)]
+    codes=set(info.ts_code.astype(str))
+    required=["512890.SH","510300.SH","510210.SH","159915.SZ"]
+    if not set(required).issubset(codes):raise ValueError("missing benchmarks")
+    cal=query("trade_cal","cal_date,is_open",exchange="SSE",start_date=start,end_date=cutoff,is_open="1")
+    days=sorted(set(cal.cal_date.astype(str)))
+    if not days or days[0]!=start or len(days)<2000:raise ValueError("calendar")
+    end=days[-1]
+    listed=dict(zip(info.ts_code.astype(str),info.list_date.astype(str)))
+    with db:
+        db.execute("DELETE FROM catalog WHERE m='A'")
+        db.executemany("INSERT INTO catalog VALUES(?,?,?)",[("A",str(r["ts_code"]),json.dumps(r,ensure_ascii=False,default=str)) for r in info.fillna("").to_dict("records")])
+        db.execute("DELETE FROM calendar WHERE m='A'")
+        db.executemany("INSERT INTO calendar VALUES(?,?)",[("A",d) for d in days])
+    done={d for (d,) in db.execute("SELECT d FROM etf_batch_dates WHERE m='A'")}
+    pending=[d for d in reversed(days) if d not in done]
+    # Once the historical date sweep is finished, revisit the last five sessions
+    # for late provider corrections. Older revisions require an explicit rebuild.
+    queue=pending if pending else list(reversed(days[-5:]))
+    errors={}
+    started=time.monotonic()
+    n=0
+    for day in queue[:limit]:
+        if time.monotonic()-started>2450:break
+        try:
+            p=query("fund_daily","ts_code,trade_date,close,amount",trade_date=day)
+            if p.empty or len(p)>=5000:raise ValueError("empty or possible price truncation")
+            parts=[]
+            seen=set()
+            for offset in range(0,20000,2000):
+                f=query("fund_adj","ts_code,trade_date,adj_factor",trade_date=day,limit=2000,offset=offset)
+                if f.empty:break
+                ids=set(zip(f.ts_code.astype(str),f.trade_date.astype(str)))
+                if len(ids)!=len(f) or ids&seen:raise ValueError("factor pagination repeated rows")
+                seen.update(ids);parts.append(f)
+                if len(f)<2000:break
+            else:raise ValueError("factor pagination bound")
+            if not parts:raise ValueError("empty factors")
+            a=pd.concat(parts,ignore_index=True)
+            for f in (p,a):
+                f["trade_date"]=f.trade_date.astype(str)
+                if not (f.trade_date==day).all() or f.duplicated(["ts_code","trade_date"]).any():raise ValueError("wrong day or duplicate")
+            # Keep all exchange-listed ETF records, including former members, so
+            # a later catalog change cannot silently discard old observations.
+            p=p[p.ts_code.astype(str).str.endswith((".SH",".SZ"))]
+            j=p.merge(a,on=["ts_code","trade_date"],how="left",validate="one_to_one")
+            for c in ["close","amount","adj_factor"]:j[c]=pd.to_numeric(j[c],errors="coerce")
+            # Reject missing adjustments for in-scope products. Non-ETF rows
+            # returned by the general fund endpoint must not block ETF ingestion.
+            relevant=j[j.ts_code.isin(codes)]
+            valid=(j.close>0)&(j.adj_factor>0)&(j.amount>=0)&j[["close","amount","adj_factor"]].apply(lambda x:x.map(math.isfinite)).all(axis=1)
+            if not valid.loc[relevant.index].all():raise ValueError("missing ETF adjustment")
+            j=j[valid]
+            if j.empty:raise ValueError("empty valid join")
+            have=set(j.ts_code.astype(str))
+            if not {c for c in required if listed[c]<=day}.issubset(have):raise ValueError("missing baseline")
+            # Guard against a silently partial provider result by comparing with
+            # every previously saved in-scope row for the same session.
+            previous={t for (t,) in db.execute("SELECT t FROM daily WHERE m='A' AND d=?",(day,))}
+            if (previous&codes)-have:raise ValueError("regression")
+            data=[("A",str(r.ts_code),day,float(r.close),float(r.amount)*1000,float(r.adj_factor)) for r in j.itertuples()]
+            with db:
+                db.executemany("INSERT OR REPLACE INTO daily VALUES(?,?,?,?,?,?)",data)
+                db.execute("INSERT OR REPLACE INTO etf_batch_dates VALUES('A',?,?,?)",(day,len(data),dt.datetime.now(dt.timezone.utc).isoformat()))
+            n+=1
+            if n%25==0:print("A ETF verified sessions this run:",n,flush=True)
+        except Exception as e:
+            cat=safe(e);errors[cat]=errors.get(cat,0)+1
+            print("A ETF session not accepted:",day,cat,flush=True)
+            if cat in ("permission","rate_limit") or sum(errors.values())>=5:break
+    # SQL aggregation is linear in stored rows; coverage checks use the true
+    # calendar and actual listing date, never infer a missing observation.
+    import bisect
+    grouped={t:(first,last,rows) for t,first,last,rows in db.execute("SELECT t,MIN(d),MAX(d),COUNT(*) FROM daily WHERE m='A' GROUP BY t") if t in codes}
+    out=[]
+    for t,(first,last,rows) in grouped.items():
+        expected=len(days)-bisect.bisect_left(days,max(start,listed[t]))
+        state="complete" if first>=max(start,listed[t]) and last==end and rows==expected else "gaps"
+        out.append((t,first,last,rows,state))
+    with db:
+        db.execute("DELETE FROM coverage WHERE m='A'")
+        db.executemany("INSERT INTO coverage VALUES('A',?,?,?,?,?)",out)
+    verified={d for (d,) in db.execute("SELECT d FROM etf_batch_dates WHERE m='A'")} & set(days)
+    # Distinguish one row per product from genuine full-history coverage.
+    return {"expectedProducts":len(codes),"collectedProducts":len(out),"latestExpectedSession":end,
+      "productsThroughLatest":sum(r[2]==end for r in out),"completeCalendarProducts":sum(r[4]=="complete" for r in out),
+      "priceRows":sum(r[3] for r in out),"calendarSessions":len(days),"verifiedBatchSessions":len(verified),
+      "remainingBatchSessions":len(days)-len(verified),"newlyVerifiedSessions":n,"mode":"by_trade_date",
+      "errors":errors,"benchmarks":[{"code":c,"status":next(({"first":r[1],"last":r[2],"rows":r[3],"state":r[4]} for r in out if r[0]==c),None)} for c in required]}
+
 try:
     token=os.getenv("TUSHARE_TOKEN","").strip()
     if not token:raise RuntimeError("missing_secret")
     api=ts.pro_api(token)
-    for m,start,ep,fields,cal,zone,req in [
-      ("A","20180801","etf_basic","ts_code,csname,extname,cname,index_code,index_name,list_date,list_status,exchange","trade_cal","Asia/Shanghai",["512890.SH","510300.SH","510210.SH","159915.SZ"]),
-      ("US","20060101","us_etf_basic","ts_code,enname,list_date,list_status,exchange","us_tradecal","America/New_York",["SPY","BIL","AGG"])]:
-        try:
-            report["markets"][m]=market(m,start,ep,fields,cal,zone,req,20)
-        except Exception as e:report["markets"][m]={"error":safe(e)}
+    # A-share backfill is deliberately isolated from the blocked US source.
+    # Preserve previously reported US state; do not claim it was re-tested.
+    previous=Path("etf-history-status.json")
+    if previous.exists():
+        old=json.loads(previous.read_text())
+        if "US" in old.get("markets",{}):report["markets"]["US"]=old["markets"]["US"]
+    report["mode"]="A_batch_only"
+    try:
+        report["markets"]["A"]=a_batch(limit=int(os.getenv("ETF_BATCH_DAYS","300")))
+    except Exception as e:
+        report["markets"]["A"]={"error":safe(e)}
+        # Preserve previous counts as last known state rather than regress them.
+        if previous.exists() and old.get("markets",{}).get("A"):
+            report["markets"]["A"]={**old["markets"]["A"],"lastAttemptError":safe(e)}
     report["state"]="acquisition_partial"
 finally:
     db.commit();db.close()

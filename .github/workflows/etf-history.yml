@@ -7,7 +7,7 @@ on:
       - 'scripts/etf_history_collect.py'
       - '.github/workflows/etf-history.yml'
   schedule:
-    - cron: '23 4,12 * * 1-6'
+    - cron: '23 0,4,8,12,16,20 * * *' # six batches daily, including weekends
 permissions:
   contents: write
   actions: read
@@ -50,7 +50,8 @@ jobs:
       - name: Collect historical ETF records using existing secret
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
-        run: python scripts/etf_history_collect.py
+          ETF_BATCH_DAYS: '300'
+        run: python -u scripts/etf_history_collect.py
       - name: Encrypt private database before upload
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}

@@ -1,0 +1,28 @@
+name: ETF dual-market browser acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'etf.html'
+      - 'us-investment-center.html'
+      - 'scripts/test_etf_browser.py'
+      - '.github/workflows/etf-browser.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          pip install 'playwright>=1.51,<2'
+          python -m playwright install --with-deps chromium
+      - run: |
+          python -m http.server 8765 --bind 127.0.0.1 >/tmp/etf-http.log 2>&1 &
+          sleep 2
+          python scripts/test_etf_browser.py

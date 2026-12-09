@@ -292,6 +292,103 @@ def berkshire_shares():
     print("BRK using dated verified fallback",fallback["date"],flush=True)
     return fallback
 
+def extended_history(facts, tags, unit, forms, annual=True, cik=None, limit=11):
+    """Fiscal-period history with original source metadata; no fabricated zeros."""
+    rows={}
+    for taxonomy in ("us-gaap","ifrs-full","dei"):
+        for rank,tag in enumerate(tags):
+            node=(facts.get(taxonomy) or {}).get(tag)
+            candidates=annual_records(node,unit,forms) if annual else instant_records(node,unit)
+            for x in candidates:
+                if x.get("form") not in forms:continue
+                v=safe_num(x.get("val"))
+                if v is None:continue
+                if unit.endswith("/shares") and cik in SPLIT_EVENTS:
+                    factor=split_factor(cik,x.get("filed"))
+                    if factor is None:continue
+                    v/=factor
+                key=(x.get("start"),x["end"])
+                priority=(x.get("filed",""),-rank)
+                if key not in rows or priority>rows[key][0]:
+                    rows[key]=(priority,{"start":x.get("start"),"end":x["end"],"filed":x.get("filed",""),"tag":tag,"accn":x.get("accn"),"value":round(v if unit.endswith("/shares") else v/100_000_000,5)})
+    return [r for _,r in sorted(rows.values(),key=lambda z:(z[1]["end"],z[0]),reverse=True)[:limit]]
+
+def extended_financial_history(facts,currency,forms,cik):
+    history={}
+    specs={
+        "cfo":(["NetCashProvidedByUsedInOperatingActivities","CashFlowsFromUsedInOperatingActivities"],True),
+        "capex":(FACT_FIELDS["capex"][0]+["PurchaseOfPropertyPlantAndEquipment","PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"],True),
+        "depreciation":(FACT_FIELDS["depreciation"][0]+["DepreciationAndAmortisationExpense"],True),
+        "opIncome":(["OperatingIncomeLoss","ProfitLossFromOperatingActivities"],True),
+        "pretaxIncome":(["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest","IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments","ProfitLossBeforeTax"],True),
+        "incomeTax":(["IncomeTaxExpenseBenefit","IncomeTaxExpenseContinuingOperations"],True),
+        "equity":(["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest","StockholdersEquity","Equity"],False),
+        "cash":(["CashAndCashEquivalentsAtCarryingValue","CashAndCashEquivalents"],False),
+        "totalDebt":(["LongTermDebtAndCapitalLeaseObligations","LongTermDebt","Borrowings"],False),
+        "longDebt":(["LongTermDebtNoncurrent","LongTermDebtAndCapitalLeaseObligationsNoncurrent","NoncurrentBorrowings"],False),
+        "currentDebt":(["LongTermDebtCurrent","LongTermDebtAndCapitalLeaseObligationsCurrent","CurrentBorrowings"],False),
+        "shortDebt":(["ShortTermBorrowings","ShortTermDebtCurrent"],False),
+    }
+    for key,(tags,annual) in specs.items():
+        rows=extended_history(facts,tags,currency,forms,annual,cik,11)
+        if rows:history[key]=rows
+    def get(key,end,start=None):
+        return next((r for r in history.get(key,[]) if r["end"]==end and r.get("start")==start),None)
+    def invested(end):
+        equity,cash=get("equity",end),get("cash",end)
+        total,long,cur,short=[get(k,end) for k in ("totalDebt","longDebt","currentDebt","shortDebt")]
+        # Require explicit short borrowing and either aggregate long debt or both long/current portions.
+        if not equity or not cash or short is None:return None
+        if total is not None and total["tag"] in ("LongTermDebt","LongTermDebtAndCapitalLeaseObligations"):
+            debt=total["value"]+short["value"]
+        elif long is not None and cur is not None:
+            debt=long["value"]+cur["value"]+short["value"]
+        else:return None
+        return equity["value"]+debt-cash["value"]
+    fcf,roic=[],[]
+    for c in history.get("cfo",[]):
+        p=get("capex",c["end"],c["start"])
+        if p is not None:
+            fcf.append({"start":c["start"],"end":c["end"],"value":round(c["value"]-abs(p["value"]),5),"filed":max(c["filed"],p["filed"]),"method":"同财年CFO减资本开支"})
+    for o in history.get("opIncome",[]):
+        end,start=o["end"],o["start"]
+        p,t=get("pretaxIncome",end,start),get("incomeTax",end,start)
+        previous=(datetime.fromisoformat(start)-timedelta(days=1)).date().isoformat()
+        a,b=invested(previous),invested(end)
+        if not p or not t or p["value"]<=0 or a is None or b is None or a<=0 or b<=0:continue
+        tax=t["value"]/p["value"]
+        if not 0<=tax<=1:continue
+        roic.append({"start":start,"end":end,"value":round(o["value"]*(1-tax)/((a+b)/2)*100,4),"filed":max(o["filed"],p["filed"],t["filed"]),"method":"税后经营利润÷期初期末平均投入资本（权益+已核实有息债务-现金）；近似，不含未单列租赁及其他调整"})
+    if fcf:history["fcf"]=fcf[:10]
+    if roic:history["roic"]=roic[:10]
+    return {k:v[:10] for k,v in history.items()}
+
+def merge_history_periods(old,new):
+    merged={}
+    for key in set(old or {})|set(new or {}):
+        by_end={}
+        for row in (old or {}).get(key,[])+(new or {}).get(key,[]):
+            if not row.get("end") or safe_num(row.get("value")) is None:continue
+            prev=by_end.get(row["end"])
+            if prev is None or row.get("filed","")>=prev.get("filed",""):
+                by_end[row["end"]]=row
+        merged[key]=sorted(by_end.values(),key=lambda x:x["end"],reverse=True)[:10]
+    return merged
+
+def coverage_report(results,tickers):
+    base=("price","shares","ttmEPS","eps","roe","revenue","netIncome","cfo","capex","fcf","depreciation","opIncome","roic")
+    hist=("eps","revenue","netIncome","cfo","capex","fcf","depreciation","roic")
+    report={}
+    for ticker in tickers:
+        r=results.get(ticker,{})
+        history=r.get("annualHistory") or {}
+        report[ticker]={"missingFields":[k for k in base if safe_num(r.get(k)) is None],
+                        "historyYears":{k:len({x.get("end") for x in history.get(k,[]) if x.get("end") and safe_num(x.get("value")) is not None}) for k in hist},
+                        "priceDate":r.get("priceDate"),"filingDate":(r.get("financialMeta") or {}).get("fields",{}).get("ttmEPS",{}).get("end"),
+                        "financialError":r.get("financialError"),"priceError":r.get("priceError")}
+    return {"target":len(tickers),"fields":{k:sum(k not in r["missingFields"] for r in report.values()) for k in base},
+            "history10":{k:sum(r["historyYears"][k]>=10 for r in report.values()) for k in hist},"stocks":report}
+
 def extract_financials(cik):
     try:
         facts = latest_facts(cik)
@@ -383,13 +480,18 @@ def extract_financials(cik):
         ("revenue", REVENUE, currency, 100_000_000),
         ("eps", EPS, share_unit, 1),
     ):
-        series = annual_history(facts, tags, unit, history_forms,cik)[:6]
+        series = annual_history(facts, tags, unit, history_forms,cik)[:10]
         if series:
             history_field = "reportedEPS" if is_zepp and label == "eps" else label
             annual_data[history_field] = [
                 {"end": end, "value": round(v / divisor, 5)}
                 for end, v in series
             ]
+    annual_data.update(extended_financial_history(facts,currency,history_forms,cik))
+    if annual_data.get("roic") and annual_data["roic"][0]["end"]==found.get("opIncome",{}).get("end"):
+        row=annual_data["roic"][0]
+        out["roic"]=row["value"]
+        detail["roic"]={"end":row["end"],"filed":row["filed"],"note":row["method"]}
     if annual_data:
         out["annualHistory"] = annual_data
     if is_zepp and not annual_data:
@@ -490,7 +592,7 @@ def translate_cnq(rec):
         for k in CAD_FIELDS:
             if k in native:rec[k]=round(native[k]/rate,5)
         if native.get("annualHistory"):
-            rec["annualHistory"]={k:[{**r,"value":round(r["value"]/rate,5)} for r in rows] for k,rows in native["annualHistory"].items()}
+            rec["annualHistory"]={k:[{**r,"value":r["value"] if k=="roic" else round(r["value"]/rate,5)} for r in rows] for k,rows in native["annualHistory"].items()}
         rec["fx"]={"date":date,"CADperUSD":rate,"source":"Bank of Canada Valet FXUSDCAD","method":"统一报价日汇率折算；历史同比仍等同于加元同比"}
         rec["displayCurrency"]="USD"
     except Exception as exc:
@@ -689,6 +791,12 @@ def self_test():
     assert test["ttmEPS"]==0.0975
     test={};meta={};supplement_cnq(test,meta)
     assert test["ttmEPS"]==6.77 and test["fcf"]==84.30 and test["shares"]==20.45524
+    hist=merge_history_periods({"cfo":[{"end":"2025-12-31","value":5,"filed":"2026-02-01"}]},{"cfo":[{"end":"2025-12-31","value":3,"filed":"2025-01-01"},{"end":"2024-12-31","value":4}]})
+    assert len(hist["cfo"])==2 and hist["cfo"][0]["value"]==5
+    h=extended_financial_history(facts,USD,DOMESTIC_ANNUAL_FORMS,1)
+    assert h.get("capex") and not h.get("fcf") and not h.get("roic")
+    c=coverage_report({"KO":{"price":1,"annualHistory":hist}},["KO","MISSING"])
+    assert c["target"]==2 and c["fields"]["price"]==1 and c["stocks"]["KO"]["historyYears"]["cfo"]==2
     print("PASS exact fiscal-period capex and stale/multi-class market cap regression; verified split and CNQ native currency fixtures",flush=True)
 
 def main():
@@ -698,7 +806,7 @@ def main():
     args=parser.parse_args()
     if args.self_test:
         self_test();return
-    tickers=selected_tickers()
+    tickers=list(dict.fromkeys(selected_tickers()+list((load_file(OUT,{"stocks":{}}).get("stocks") or {}).keys())))
     if not tickers:
         raise RuntimeError("No tracked tickers")
     mapping=mappings()
@@ -730,6 +838,15 @@ def main():
                     if old_classes and financials.get("shareClasses") and old_classes.get("date","")>financials["shareClasses"]["date"]:
                         financials["shareClasses"]=old_classes
                         financials["meta"]["fields"]["shares"]={"end":old_classes["date"],"filed":old_classes["filed"],"tag":"SEC filing cover, Class A and B","source":old_classes["source"],"note":"last newer verified disclosure retained"}
+                    prior_rec=results.get(ticker,{})
+                    if financials.get("reportCurrency")=="CAD":
+                        old_history=(prior_rec.get("nativeCAD") or {}).get("annualHistory",{})
+                    else:
+                        old_history=prior_rec.get("annualHistory",{}) if prior_rec.get("reportCurrency","USD")=="USD" else {}
+                    financials["annualHistory"]=merge_history_periods(old_history,financials.get("annualHistory",{}))
+                    # An empty or partial SEC response must not replace all valid historical records.
+                    if not any(k in financials for k in ("revenue","netIncome","eps","cfo","equity")):
+                        raise ValueError("SEC response lacks core facts")
                     rec.update(financials)
                     if financials.get("reportCurrency")=="CAD":
                         rec["nativeCAD"]={k:financials[k] for k in CAD_FIELDS+("annualHistory",) if k in financials}
@@ -737,6 +854,7 @@ def main():
                     rec["_secFields"]=fields
                     rec.pop("financialError",None)
                 except Exception as exc:
+                    rec=dict(results.get(ticker) or rec)
                     rec["financialError"]=str(exc)[:170]
                     errors.append(f"{ticker} SEC: {str(exc)[:90]}")
             else:
@@ -744,7 +862,8 @@ def main():
         try:
             prices=price_for(ticker)
             rec.pop("priceWarning",None)
-            rec.update(prices)
+            if prices.get("priceDate","")>=rec.get("priceDate",""):
+                rec.update(prices)
             rec.pop("priceError",None)
         except Exception as exc:
             rec["priceError"]=str(exc)[:170]
@@ -766,6 +885,7 @@ def main():
          "mode":args.mode,"tracked":len(tickers),"stocks":results,
          "status":"ok" if not errors else "partial" if any(v.get("price") or v.get("financialMeta") for v in results.values()) else "unavailable",
          "errors":errors[:50],
+         "coverage":coverage_report(results,tickers),
          "notes":"价格是最新成功抓取的日线收盘价，可能延迟；eps为年度EPS；ttmEPS为独立计算的最新可得12个月EPS；marketCap单位亿美元；字段无值时不要假设为零。"}
     OUT.write_text(json.dumps(out,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
     countprice=sum(1 for t in tickers if results.get(t,{}).get("price"))

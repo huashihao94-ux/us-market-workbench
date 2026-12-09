@@ -25,7 +25,7 @@
     "officialRows": 11803,
     "officialStocks": 5161,
     "officialSourceCutoff": "20220929",
-    "officialFilledObservations": 31930
+    "officialFilledObservations": 31944
   },
   "industryMissingObservations": 36550,
   "industryMissingStockCount": 606,
@@ -287,7 +287,7 @@
   },
   "industryLocalCoverageIdentifiable": false,
   "industryOverallThresholdMet": true,
-  "generatedAt": "2026-12-09T20:17:03.716161+08:00",
+  "generatedAt": "2026-12-09T20:56:14.840163+08:00",
   "state": "partial_pdf_model",
   "moduleAcceptance": {
     "marketAggregates": [

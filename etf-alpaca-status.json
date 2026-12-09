@@ -1,0 +1,80 @@
+{
+  "checkedAt": "2026-12-09T05:30:07.677959+00:00",
+  "state": "sample_pass",
+  "checks": {
+    "raw": {
+      "state": "pass",
+      "pages": 9,
+      "symbols": {
+        "SPY": {
+          "rows": 2749,
+          "firstDate": "2016-01-04",
+          "lastDate": "2026-12-08"
+        },
+        "BIL": {
+          "rows": 2749,
+          "firstDate": "2016-01-04",
+          "lastDate": "2026-12-08"
+        },
+        "AGG": {
+          "rows": 2749,
+          "firstDate": "2016-01-04",
+          "lastDate": "2026-12-08"
+        }
+      }
+    },
+    "all": {
+      "state": "pass",
+      "pages": 9,
+      "symbols": {
+        "SPY": {
+          "rows": 2749,
+          "firstDate": "2016-01-04",
+          "lastDate": "2026-12-08"
+        },
+        "BIL": {
+          "rows": 2749,
+          "firstDate": "2016-01-04",
+          "lastDate": "2026-12-08"
+        },
+        "AGG": {
+          "rows": 2749,
+          "firstDate": "2016-01-04",
+          "lastDate": "2026-12-08"
+        }
+      }
+    },
+    "calendar": {
+      "state": "pass",
+      "sessions": 2749,
+      "firstDate": "2016-01-04",
+      "lastDate": "2026-12-08"
+    },
+    "matched": {
+      "SPY": {
+        "state": "pass",
+        "matchedSessions": 2749,
+        "missingCalendarSessions": 0,
+        "adjustedCloseDiffersSessions": 2692
+      },
+      "BIL": {
+        "state": "pass",
+        "matchedSessions": 2749,
+        "missingCalendarSessions": 0,
+        "adjustedCloseDiffersSessions": 2743
+      },
+      "AGG": {
+        "state": "pass",
+        "matchedSessions": 2749,
+        "missingCalendarSessions": 0,
+        "adjustedCloseDiffersSessions": 2743
+      }
+    }
+  },
+  "rawDataPublished": false,
+  "ordersSubmitted": false,
+  "start": "2016-01-01",
+  "end": "2026-12-08",
+  "feed": "sip",
+  "adjustment": "all"
+}

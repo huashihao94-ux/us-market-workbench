@@ -585,47 +585,65 @@ function companyProfile(ticker){
   (profile.business?'<p>'+esc(profile.business)+'</p>':"")+
   ([edgar,annual].some(Boolean)?'<p>'+[edgar,annual].filter(Boolean).join(" · ")+'</p>':"")+'</section>';
 }
-function intrinsicDCF(c,g,r,t,n=10){if(![c,g,r,t,n].every(Number.isFinite)||c<=0||g<=-1||t<=-1||r<=0||r<=t||n<1)return null;let cf=c,pv=0;for(let i=1;i<=n;i++){cf*=1+g;pv+=cf/(1+r)**i;}const terminal=cf*(1+t)/(r-t)/(1+r)**n;return {value:pv+terminal,terminalShare:terminal/(pv+terminal)};}
-function mungerPriceReturn(eps,g,pe,p,n=10){if(![eps,g,pe,p,n].every(Number.isFinite)||eps<=0||g<=-1||pe<=0||p<=0||n<1)return null;const exit=eps*(1+g)**n*pe;return {exit,cagr:(exit/p)**(1/n)-1};}
+function buffettDCF(c,g1,g2,r,t,n1=5,n2=5){
+ if(![c,g1,g2,r,t,n1,n2].every(Number.isFinite)||c<=0||g1<=-1||g2<=-1||t<=-1||r<=0||r<=t||!Number.isInteger(n1)||!Number.isInteger(n2)||n1<1||n2<0||n1+n2>40)return null;
+ let cf=c,pv=0;for(let i=1;i<=n1+n2;i++){cf*=1+(i<=n1?g1:g2);pv+=cf/(1+r)**i;}
+ const terminal=cf*(1+t)/(r-t)/(1+r)**(n1+n2);return {value:pv+terminal,terminalShare:terminal/(pv+terminal)};
+}
+let treasuryBenchmark=null;
+async function loadBuffettTreasury(){
+ const valid=(v,date)=>Number.isFinite(v)&&v>0&&v<25&&/^\d{4}-\d{2}-\d{2}$/.test(date||"")&&(Date.now()-Date.parse(date))/86400000>=-1&&(Date.now()-Date.parse(date))/86400000<=10;
+ try{
+  const res=await fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS30&cosd="+new Date(Date.now()-21*86400000).toISOString().slice(0,10),{cache:"no-store",signal:AbortSignal.timeout?.(6000)});
+  if(res.ok){const rows=(await res.text()).trim().split(/\r?\n/).slice(1).map(x=>x.split(",")).filter(x=>valid(Number(x[1]),x[0])).sort((a,b)=>b[0].localeCompare(a[0]));if(rows.length){treasuryBenchmark={rate:Number(rows[0][1]),date:rows[0][0],source:"FRED DGS30 · 30年美国国债"};renderDetails();return;}}
+ }catch{}
+ try{const data=await getData("data.json");for(const [key,label] of [["treasury30","30年美国国债"],["treasury","10年美国国债（替代参考，非30年）"]]){const x=data.riskMonitor?.[key];if(x&&!x.stale&&valid(value(x.value),x.asof)){treasuryBenchmark={rate:value(x.value),date:x.asof,source:"原指数缓存 · "+label};renderDetails();return;}}}catch{}
+ treasuryBenchmark=null;renderDetails();
+}
 function intrinsicPanel(s,f){
- const r=f.r||{},m=r.financialMeta?.fields||{},fmt=(v,d=2)=>Number.isFinite(v)?amount(v,d):"—";
- const pct=v=>Number.isFinite(v)?fmt(v,1)+"%":"—";
- const validDate=x=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x);
- const annual=(a,b)=>validDate(a?.start)&&validDate(a?.end)&&a.start===b?.start&&a.end===b?.end&&(Date.parse(a.end)-Date.parse(a.start))/86400000>=320&&(Date.parse(a.end)-Date.parse(a.start))/86400000<=410;
- const input=(key,def,min,max)=>{const v=value(s.inputs?.[key]);return v!==null&&v>=min&&v<=max?v:def};
- const field=(label,key,v,min,max)=>'<label class="field"><span>'+esc(label)+'</span><input type="number" step="any" min="'+min+'" max="'+max+'" data-field="'+key+'" value="'+esc(v??"")+'" placeholder="暂无可靠默认值"></label>';
- const e=annualRows(s,"eps"), series=e.slice(0,6);
- const contiguous=series.length>=4&&series.every((x,i)=>x.amount>0&&(!i||((Date.parse(series[i-1].end)-Date.parse(x.end))/86400000>=320&&(Date.parse(series[i-1].end)-Date.parse(x.end))/86400000<=410)));
- const epsGrowth=contiguous?(Math.pow(series[0].amount/series.at(-1).amount,1/(series.length-1))-1)*100:null;
- const autoG=epsGrowth===null?null:Math.max(-5,Math.min(10,epsGrowth));
- const g=input("intrinsicGrowth",autoG,-50,50),d=input("intrinsicDiscount",10,1,40),t=input("intrinsicTerminal",2.5,-5,5),margin=input("intrinsicMargin",25,0,80),exitPE=input("intrinsicExitPE",20,1,100);
- const rawFcf=annual(m.cfo,m.capex)?verifiedFCF(r):null;
- // CFO less total capex is an explicitly labeled proxy, not reported owner earnings or exact FCFE.
- const cf=rawFcf!==null&&rawFcf>0&&f.shares>0?rawFcf/f.shares:null;
- const scenarios=g===null?[null,null,null]:[Math.max(-50,g-3),g,Math.min(50,g+3)];
- const results=scenarios.map(x=>x===null||cf===null?null:intrinsicDCF(cf,x/100,d/100,t/100));
- const mid=results[1]?.value??null;
- let roic=null,roicNote="缺少同财年税后经营利润及平均投入资本；不以ROE冒充ROIC。";
- const direct=value(r.roic);
- if(direct!==null&&validDate(m.roic?.end)&&m.roic?.note&&/平均投入资本|average invested capital/i.test(m.roic.note)){roic=direct;roicNote="后台口径："+m.roic.note+"；"+m.roic.end;}
- const roe=value(r.roe);
- const re=input("intrinsicReinvest",50,0,100);
- const growthFromCapital=roic===null?null:roic*re/100;
- const eps=f.annualEPS>0&&validDate(m.eps?.end)?f.annualEPS:null;
- const mr=g===null||eps===null?null:mungerPriceReturn(eps,g/100,exitPE,f.p);
- const ref=eps!==null&&g!==null?eps*(1+g/100)**10*exitPE/(1+d/100)**10:null;
- const epsRows=series.map(x=>'<tr><td>'+esc(x.end)+'</td><td>'+fmt(x.amount)+'</td></tr>').join("");
- return '<section class="company-profile"><h3>巴菲特式内在价值｜现金流折现</h3><p class="small muted">研究模型，并非巴菲特公开的固定参数。股东盈余 = 净利润＋适当非现金费用－维持性资本支出－必要新增营运资金。财报通常不单列维持性支出，因此当前只用同财年 CFO－全部已核实资本开支作为近似，不等同股东盈余或完整股权自由现金流。金融、保险、周期性及特殊股权结构须另行分析。</p>'+
- '<div class="metrics">'+cell("同财年FCF近似",rawFcf,"亿美元",m.cfo?.end||"缺少期间核验")+cell("FCF近似/股",cf,"美元",m.shares?.end||"缺少已核实股数")+cell("历史EPS复合增速",epsGrowth,"%",series.length+"个财年；连续正盈利才计算")+'</div>'+
- '<p class="small muted">默认预测增长参考历史EPS复合增速并限制在−5%至10%，仅为现金流情景假设；不是实际预测。缺少历史则不自动估算，可自行输入。增长情景为中性±3个百分点，10年后进入长期增长。</p><div class="editor">'+field("中性增长率 %","intrinsicGrowth",g,-50,50)+field("折现率 %","intrinsicDiscount",d,1,40)+field("长期增长率 %","intrinsicTerminal",t,-5,5)+field("安全边际 %","intrinsicMargin",margin,0,80)+'</div>'+
- '<div class="metrics">'+cell("悲观参考价值",results[0]?.value,"美元/股","10年模型")+cell("中性参考价值",mid,"美元/股","10年模型")+cell("乐观参考价值",results[2]?.value,"美元/股","10年模型")+cell("安全边际参考价",mid===null?null:mid*(1-margin/100),"美元/股",margin+"%折价假设")+cell("现价相对中性价值折价",mid>0&&f.p>0?(1-f.p/mid)*100:null,"%",r.priceDate||"行情未知")+cell("终值贡献",results[1]?results[1].terminalShare*100:null,"%", "过高时对假设敏感")+'</div>'+
- '<p class="small muted">'+esc(rawFcf===null?"FCF期间或资本开支未核实，停止自动估值。":rawFcf<=0?"现金流不为正，简单永续模型不适用。":cf===null?"股数未核实，停止每股估值。":g===null?"历史增长基数不足，等待增长率假设。":d<=t?"折现率必须大于长期增长率。":"此模型未单独调整未来净借款、额外现金、净债务及稀释，不能当作精确股权价值。")+'</p></section>'+
- '<section class="company-profile"><h3>芒格式长期复利｜资本效率与价格</h3><p class="small muted">ROIC关注经营资本回报，ROE关注股东权益回报；高ROE也可能来自高杠杆。芒格没有公开固定估值公式，以下为独立的EPS复利与退出估值情景，不是他的专有算法。</p>'+
- '<div class="metrics">'+cell("已核实ROIC",roic,"%",roicNote)+cell("披露/估算ROE",roe,"%",m.roe?.end||"日期未知")+cell("历史EPS复合增速",epsGrowth,"%",series.length+"个财年")+cell("资本再投资增长情景",growthFromCapital,"%", "假设增量ROIC等于当前ROIC；非预测")+'</div>'+
- '<div class="editor">'+field("再投资比例假设 %","intrinsicReinvest",re,0,100)+field("10年后退出PE假设","intrinsicExitPE",exitPE,1,100)+'</div>'+
- '<div class="metrics">'+cell("10年后EPS×退出PE",mr?.exit,"美元/股","使用最新完整财年EPS及上方增长假设")+cell("十年年化价格回报情景",mr?mr.cagr*100:null,"%", "不含股息、税费和未来稀释")+cell("目标回报率对应参考价",ref,"美元/股","目标价格回报率="+d+"%；不含股息")+'</div>'+
- '<p class="small muted">护城河、定价权、管理层资本配置、行业竞争和可再投资空间需人工研究，不能仅凭财务比率自动判定。</p>'+
- (epsRows?'<details><summary>实际EPS历史（'+series.length+'个财年）</summary><table><thead><tr><th>财年截止</th><th>EPS（美元）</th></tr></thead><tbody>'+epsRows+'</tbody></table></details>':'<p class="small muted">尚未取得历史EPS。</p>')+'</section>';
+ const r=f.r||{},m=r.financialMeta?.fields||{},date=x=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x);
+ const annual=(a,b)=>date(a?.start)&&date(a?.end)&&a.start===b?.start&&a.end===b?.end&&(Date.parse(a.end)-Date.parse(a.start))/86400000>=320&&(Date.parse(a.end)-Date.parse(a.start))/86400000<=410;
+ const num=(key,def,min,max)=>{const v=value(s.inputs?.[key]);return v===null?def:(v>=min&&v<=max?v:null)};
+ const field=(label,key,v,min,max)=>'<label class="field"><span>'+esc(label)+'</span><input type="number" step="any" min="'+min+'" max="'+max+'" data-field="'+key+'" value="'+esc(v??"")+'" placeholder="未设定"></label>';
+ const raw=annual(m.cfo,m.capex)?verifiedFCF(r):null;
+ const histories=r.annualHistory||{},capRows=Array.isArray(histories.capex)?histories.capex:[],cfoRows=Array.isArray(histories.cfo)?histories.cfo:[];
+ const h=cfoRows.flatMap(x=>{const y=capRows.find(z=>annual(x,z));const a=value(x.value),b=value(y?.value);return y&&a!==null&&b!==null?[{end:x.end,amount:a-Math.abs(b)}]:[]});
+ if(raw!==null&&!h.some(x=>x.end===m.cfo.end))h.push({end:m.cfo.end,amount:raw});
+ const sorted=[...new Map(h.map(x=>[x.end,x])).values()].sort((a,b)=>b.end.localeCompare(a.end));
+ const contiguous=arr=>arr.every((x,i)=>!i||((Date.parse(arr[i-1].end)-Date.parse(x.end))/86400000>=320&&(Date.parse(arr[i-1].end)-Date.parse(x.end))/86400000<=410));
+ const five=sorted.slice(0,5),canNormalize=five.length===5&&contiguous(five)&&raw!==null&&five[0].end===m.cfo.end;
+ const median=arr=>{const x=arr.slice().sort((a,b)=>a-b);return x[Math.floor(x.length/2)]};
+ const normal=canNormalize?median(five.map(x=>x.amount)):raw;
+ const cagr=canNormalize&&five.every(x=>x.amount>0)?(Math.pow(five[0].amount/five[4].amount,.25)-1)*100:null;
+ const e=annualRows(s,"eps"),eg=e.length>=4&&contiguous(e)&&e.every(x=>x.amount>0)?(Math.pow(e[0].amount/e.at(-1).amount,1/(e.length-1))-1)*100:null;
+ const net=value(r.netIncome),da=value(r.depreciation),maintenance=num("bfMaintenance",null,0,1e8),wc=num("bfWorkingCapital",null,0,1e8),other=num("bfOtherNoncash",0,-1e8,1e8);
+ const oe=annual(m.netIncome,m.depreciation)&&net!==null&&da!==null&&maintenance!==null&&wc!==null&&other!==null?net+da+other-maintenance-wc:null;
+ const manualBase=num("bfDistributable",null,0,1e8),base=manualBase??normal;
+ const cf=base>0&&f.shares>0?base/f.shares:null;
+ const n1=num("bfStage1Years",5,5,20),n2=num("bfStage2Years",5,0,20);
+ const g1=num("bfLower1",0,-50,50),g2=num("bfLower2",0,-50,50),u1=num("bfUpper1",null,-50,50),u2=num("bfUpper2",null,-50,50),t=num("bfTerminal",0,-5,5);
+ const rate=num("bfBenchmark",treasuryBenchmark?.rate??null,.1,30),hurdle=num("bfRequiredReturn",10,1,40),margin=num("bfMargin",25,0,80);
+ const predict=String(s.inputs?.bfPredictable||"unknown");
+ const eligible=predict!=="no"&&!["BRK-A","BRK-B"].includes(s.ticker);
+ const calc=(a,b,d)=>eligible&&[cf,a,b,d,t,n1,n2].every(Number.isFinite)?buffettDCF(cf,a/100,b/100,d/100,t/100,n1,n2):null;
+ const lower=calc(g1,g2,rate),upper=u1!==null&&u2!==null&&g1!==null&&g2!==null&&u1>=g1&&u2>=g2?calc(u1,u2,rate):null,required=calc(g1,g2,hurdle);
+ const safety=predict==="yes"&&lower&&margin!==null?lower.value*(1-margin/100):null;
+ const roic=value(r.roic),verifiedROIC=roic!==null&&date(m.roic?.end)&&/平均投入资本|average invested capital/i.test(m.roic?.note||"")?roic:null;
+ const sourceLink=(url,label)=>'<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+label+'</a>';
+ const line=(x)=>'<p class="small muted">'+esc(x)+'</p>';
+ const status=!eligible?"不适用或盈利不可预测，停止估值。":cf===null?"缺少正的、可核实的基础现金流或股数。":rate===null?"长期国债参考利率未取得；可输入经核实的利率。":!lower?"检查期限、增长率和折现率（须高于永续增速）。":predict!=="yes"?"尚未确认未来盈利可预测性：仅显示数学情景，不给安全边际参考价。":"已确认可预测性（用户判断），参考价仍取决于现金流和增长假设。";
+ return '<section class="company-profile"><h3>巴菲特｜股东盈余与内在价值（原始原则＋研究模型）</h3>'+
+ line("① 1986股东信：股东盈余为净利润加适当非现金费用，减维持竞争力所需资本支出和必要新增营运资金；② 1992股东信：增长可能损害价值；③ 1996/1998/1999股东大会：长期政府债券利率作统一比较基准，不等于愿意支付的价格；④ 2003股东大会：估值区间下限再留安全边际。")+
+ '<h3>1. 历史现金流与股东盈余</h3><div class="metrics">'+cell("最新同财年经营现金流",raw===null?null:value(r.cfo),"亿美元",m.cfo?.end||"未核实")+cell("最新同财年全部资本开支",raw===null?null:Math.abs(value(r.capex)),"亿美元",m.capex?.end||"未核实")+cell("最新FCF近似",raw,"亿美元","CFO减全部资本开支")+cell("正常化现金流参考",normal,"亿美元",canNormalize?"最近5个连续财年FCF中位数（自设方法）":"仅最新核实财年；5年历史不足")+cell("历史5财年FCF复合增速",cagr,"%","4个增长间隔；仅历史")+cell("历史EPS复合增速",eg,"%",e.length+"财年；不代替现金流预测")+cell("已核实ROIC",verifiedROIC,"%",m.roic?.end||"缺少平均投入资本口径")+cell("ROE",value(r.roe),"%",m.roe?.end||"未知")+'</div>'+
+ '<details><summary>1986股东盈余原公式（估计输入，非自动假定）</summary><div class="metrics">'+cell("同财年净利润",annual(m.netIncome,m.depreciation)?net:null,"亿美元",m.netIncome?.end||"未知")+cell("同财年折旧摊销",annual(m.netIncome,m.depreciation)?da:null,"亿美元",m.depreciation?.end||"未知")+cell("股东盈余估计",oe,"亿美元","仅在输入必要支出且财年匹配后计算")+'</div><div class="editor">'+field("维持性资本支出（亿美元）","bfMaintenance",maintenance,0,1e8)+field("必要新增营运资金（亿美元）","bfWorkingCapital",wc,0,1e8)+field("其他适当非现金调整（亿美元；默认0假设）","bfOtherNoncash",other,-1e8,1e8)+'</div>'+line("股东盈余不直接作为增长DCF现金流；实现增长的新增投资也必须扣除。FCF近似不是精确FCFE。")+'</details>'+
+ '<details><summary>历史现金流明细（'+sorted.length+'个匹配财年）</summary><table><thead><tr><th>财年截止</th><th>CFO－Capex（亿美元）</th></tr></thead><tbody>'+sorted.map(x=>'<tr><td>'+esc(x.end)+'</td><td>'+amount(x.amount)+'</td></tr>').join("")+'</tbody></table></details>'+
+ '<h3>2. 可预测性与分阶段现金流</h3>'+line("以下期限、增长、终值、回报率及安全边际均为研究者设定，不是巴菲特固定参数。默认保守增长0%仅为不增长情景，不是预测；上限需独立估计，不再自动上下浮动。")+
+ '<label class="field"><span>能否合理预测至少未来5年盈利？（需研究护城河、竞争、再投资与行业周期）</span><select data-field="bfPredictable"><option value="unknown"'+(predict==="unknown"?" selected":"")+'>尚未确认</option><option value="yes"'+(predict==="yes"?" selected":"")+'>经研究，可合理估计</option><option value="no"'+(predict==="no"?" selected":"")+'>不可合理估计 / 模型不适用</option></select></label>'+
+ '<div class="editor">'+field("手动正常化可分配现金流（亿美元，可留空）","bfDistributable",manualBase,0,1e8)+field("第一阶段年数","bfStage1Years",n1,5,20)+field("第二阶段年数（0可关闭）","bfStage2Years",n2,0,20)+field("保守增长 第一阶段 %","bfLower1",g1,-50,50)+field("保守增长 第二阶段 %","bfLower2",g2,-50,50)+field("区间上限增长 第一阶段 %","bfUpper1",u1,-50,50)+field("区间上限增长 第二阶段 %","bfUpper2",u2,-50,50)+field("长期增长 %","bfTerminal",t,-5,5)+'</div>'+
+ '<h3>3. 折现与安全边际</h3><div class="metrics">'+cell("公开国债利率参考",treasuryBenchmark?.rate,"%",treasuryBenchmark?treasuryBenchmark.source+" · "+treasuryBenchmark.date:"暂未取得有效观测；不冒充实时利率")+cell("基础现金流/股",cf,"美元",manualBase!==null?"人工假设":"财报FCF参考")+'</div><div class="editor">'+field("统一比较折现率 %（可覆盖国债参考）","bfBenchmark",rate,.1,30)+field("个人要求回报率 %（独立情景）","bfRequiredReturn",hurdle,1,40)+field("估值下限安全边际 %","bfMargin",margin,0,80)+'</div>'+
+ '<div class="metrics">'+cell("保守情景价值（区间下限参考）",lower?.value,"美元/股","统一比较折现率")+cell("区间上限情景价值",upper?.value,"美元/股","独立上限假设；不得低于保守增长")+cell("要求回报率对应保守价值",required?.value,"美元/股","独立比较，不是巴菲特固定回报率")+cell("下限再折价参考价",safety,"美元/股","须确认盈利可预测性")+cell("现价相对保守价值折价",lower&&f.p>0?(1-f.p/lower.value)*100:null,"%",r.priceDate||"行情未知")+cell("基础现金流收益率",cf>0&&f.p>0?cf/f.p*100:null,"%","现金流近似或人工假设/现价")+cell("保守情景终值占比",lower?lower.terminalShare*100:null,"%","对长期假设敏感")+'</div>'+
+ line(status)+line("金融、保险、特殊股权结构及强周期企业需要独立分析；默认禁止伯克希尔套用普通经营FCF模型。估算未单列非经营资产、未来净借款、股权稀释；并非精确股权价值。")+
+ '<details><summary>巴菲特公开原始资料（点击查阅）</summary><p>'+sourceLink("https://www.berkshirehathaway.com/letters/1986.html","1986 股东盈余")+' · '+sourceLink("https://www.berkshirehathaway.com/letters/1992.html","1992 增长与安全边际")+' · '+sourceLink("https://buffett.cnbc.com/video/1994/04/25/morning-session---1994-berkshire-hathaway-annual-meeting.html","1994 折现率背景")+' · '+sourceLink("https://buffett.cnbc.com/video/1998/05/04/afternoon-session---1998-berkshire-hathaway-annual-meeting.html","1998 净现金与国债利率")+' · '+sourceLink("https://buffett.cnbc.com/video/1999/05/03/morning-session---1999-berkshire-hathaway-annual-meeting.html","1999 分阶段DCF问答")+' · '+sourceLink("https://www.berkshirehathaway.com/2000ar/2000letter.html","2000 估值区间")+' · '+sourceLink("https://buffett.cnbc.com/video/2003/05/03/morning-session---2003-berkshire-hathaway-annual-meeting.html","2003 下限折价")+' · '+sourceLink("https://www.berkshirehathaway.com/letters/2013ltr.pdf","2013 五年以上盈利区间")+' · '+sourceLink("https://fred.stlouisfed.org/series/DGS30","FRED 30年国债")+'</p></details></section>';
 }
 function renderDetails(){
  const saved=items.find(x=>x.ticker===selected);
@@ -880,11 +898,11 @@ function annualSeriesFromFacts(facts,tags,unit,divisor=1){
    const prior=byEnd.get(e.end);
    const filed=e.filed||"";
    if(!prior||filed>prior.filed||(filed===prior.filed&&priority<prior.priority))
-    byEnd.set(e.end,{end:e.end,value:Math.round(v/divisor*100000)/100000,filed,priority});
+    byEnd.set(e.end,{start:e.start,end:e.end,value:Math.round(v/divisor*100000)/100000,filed,priority});
   }
  }
  return [...byEnd.values()].sort((a,b)=>b.end.localeCompare(a.end))
-  .slice(0,6).map(({end,value})=>({end,value}));
+  .slice(0,6).map(({start,end,value})=>({start,end,value}));
 }
 function fromSecFacts(facts,cik){
  const specs={
@@ -931,6 +949,8 @@ function fromSecFacts(facts,cik){
  const ttm=ttmFromFacts(facts);
  if(ttm){out.ttmEPS=ttm.value;meta.ttmEPS={end:ttm.end,filed:ttm.filed,method:ttm.method};}
  const annualHistory={
+  cfo:annualSeriesFromFacts(facts,["NetCashProvidedByUsedInOperatingActivities"],"USD",1e8),
+  capex:annualSeriesFromFacts(facts,["PaymentsToAcquireProductiveAssets","PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets","PaymentsToAcquirePropertyPlantAndEquipment"],"USD",1e8),
   netIncome:annualSeriesFromFacts(facts,["NetIncomeLoss","NetIncomeLossAvailableToCommonStockholdersBasic","ProfitLoss"],"USD",1e8),
   revenue:annualSeriesFromFacts(facts,["RevenueFromContractWithCustomerExcludingAssessedTax","RevenueFromContractWithCustomerIncludingAssessedTax","Revenues","SalesRevenueNet"],"USD",1e8),
   eps:annualSeriesFromFacts(facts,["EarningsPerShareDiluted","EarningsPerShareBasic"],"USD/shares")
@@ -1002,7 +1022,7 @@ async function loadOnDemand(ticker,force=false){
      }
    })());
   }
-  if(!BACKEND_ONLY.has(ticker)&&(!hasHistory||(force&&!history?.reportedEPS?.length))){
+  if(!BACKEND_ONLY.has(ticker)&&(!hasHistory||!history?.cfo?.length||!history?.capex?.length||(force&&!history?.reportedEPS?.length))){
    tasks.push((async()=>{
      const cik=sym.cik||old.financialMeta?.cik||({DXCM:1093557,ZEPP:1720446})[ticker];
      if(!cik){errors.push("SEC缺少CIK映射");return;}
@@ -1075,6 +1095,7 @@ $("importFile").addEventListener("change",async e=>{
 });
 $("newType").addEventListener("change",showSelection);
 document.addEventListener("market:refresh",async event=>{
+ loadBuffettTreasury();
  const snapshot=event.detail?.us;
  if(snapshot&&snapshot.stocks){
   applyPublishedSnapshot(snapshot);
@@ -1086,4 +1107,5 @@ document.addEventListener("market:refresh",async event=>{
 });
 companySnapshot=JSON.parse($("companySnapshot")?.textContent||'{"stocks":{},"profiles":{}}');
 init();
+loadBuffettTreasury();
 })();

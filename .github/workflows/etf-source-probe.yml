@@ -1,0 +1,50 @@
+name: ETF source permissions and historical coverage
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/etf_source_probe.py'
+      - '.github/workflows/etf-source-probe.yml'
+  schedule:
+    - cron: '43 2 * * 1-6'
+permissions:
+  contents: write
+concurrency:
+  group: etf-source-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install tushare six pandas numpy
+      - name: Check real ETF endpoints and historical date coverage
+        id: probe
+        continue-on-error: true
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: python scripts/etf_source_probe.py
+      - name: Publish only non-price diagnostics
+        if: always()
+        run: |
+          test -s etf-source-status.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add etf-source-status.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Record ETF source coverage diagnostics'
+            for n in 1 2 3; do
+              if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+              git rebase --abort || true
+              sleep 3
+            done
+            exit 1
+          fi
+      - name: Enforce actual source results
+        if: always()
+        run: python -c 'import json; d=json.load(open("etf-source-status.json")); assert d["state"]=="sample_pass", d["state"]'

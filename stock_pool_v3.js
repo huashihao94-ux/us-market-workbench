@@ -724,12 +724,17 @@ function renderDetails(){
   (r.reportCurrency==="CAD"?" 原财报币种CAD；"+(r.fx?"按 "+esc(r.fx.date)+" 央行汇率 "+esc(r.fx.CADperUSD)+" CAD/USD 统一折算美元（非美元原始财报）；TTM与年报均保留原期间。":"汇率缺失，美元财务值不展示。"):"")+
   (r.splitBasis?" EPS已按核实的拆股口径处理。":"")+
   (r.financialMeta?.fields?.companyFCF?.note?" 公司FCF口径："+esc(r.financialMeta.fields.companyFCF.note)+"。":"")+
-  (foreign?' 最新读取异常：'+esc(foreign):"")+'</div>'+growthPlot(s,f)+burryPlot(s,f)+(s.ticker==="KO"?koBuffettAudit(s,f):intrinsicPanel(s,f))+
+  (foreign?' 最新读取异常：'+esc(foreign):"")+'</div>'+growthPlot(s,f)+burryPlot(s,f)+
   '<h3>'+(s.type==="consumer"?"消费股：估值隐含增长率与ROE":"你的目标与当前比较")+'</h3><div class="compare-list">'+statuses(s,f)+'</div>'+
   (model?'<h3>你设定的预测／目标</h3><p class="small muted">未来增长率、行业估值上限等预测值不会凭空从历史报表推算。</p><div class="editor">'+model+'</div>':'')+
   (saved?'<h3>个人观察笔记</h3><textarea id="memo" rows="3" placeholder="记录你看好的原因和需要验证的风险">'+esc(s.inputs?.memo||"")+'</textarea>':"")+
-  '<div class="small muted">任何无法可靠取得的指标都会显示「—」，不会假定为0或编造数据。黄色标线和横向进度条已移除。</div>';
+  '<div class="small muted">任何无法可靠取得的指标都会显示「—」，不会假定为0或编造数据。黄色标线和横向进度条已移除。</div>'+
+  '<div id="buffettSupplement"></div>';
  $("detail").innerHTML=html;
+ // Keep original classification criteria independent of the supplemental valuation renderer.
+ try{$("buffettSupplement").innerHTML=s.ticker==="KO"?koBuffettAudit(s,f):intrinsicPanel(s,f);}
+ catch(error){$("buffettSupplement").textContent="巴菲特附加估值暂时无法显示，原有分类与达标判断不受影响："+String(error?.message||error);}
+
  $("reloadOne").addEventListener("click",()=>refreshOne(s.ticker));
  $("removeOne")?.addEventListener("click",()=>{
   items=items.filter(x=>x.ticker!==s.ticker);selected=items.find(x=>x.type===currentType)?.ticker||null;persist();render();

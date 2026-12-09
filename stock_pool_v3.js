@@ -600,6 +600,36 @@ async function loadBuffettTreasury(){
  try{const data=await getData("data.json");for(const [key,label] of [["treasury30","30年美国国债"],["treasury","10年美国国债（替代参考，非30年）"]]){const x=data.riskMonitor?.[key];if(x&&!x.stale&&valid(value(x.value),x.asof)){treasuryBenchmark={rate:value(x.value),date:x.asof,source:"原指数缓存 · "+label};renderDetails();return;}}}catch{}
  treasuryBenchmark=null;renderDetails();
 }
+const KO_BUFFETT_AUDIT={"asof":"2026-12-09","price":97.04,"priceDate":"2026-12-08","shares":43.01902335,"sharesDate":"2026-10-26","rate":5.37,"rateDate":"2026-12-07","rows":[[2016,8792,2262,6527,1787,1.49,41863,10.86],[2017,7041,1750,1248,1260,0.29,36212,2.43],[2018,7627,1548,6434,1086,1.5,34300,11.88],[2019,10471,2054,8920,1365,2.07,37266,13.48],[2020,9844,1177,7747,1536,1.79,33014,12.1],[2021,12625,1367,9771,1452,2.25,38655,13.18],[2022,11018,1484,9542,1260,2.19,43004,14.78],[2023,11599,1852,10714,1128,2.47,45754,15.89],[2024,6805,2064,10631,1075,2.46,47061,16.03],[2025,7408,2112,13107,1050,3.04,47941,16.16]],"adjustments":{"2024":6000,"2025":6100},"ytd":{"end":"2026-10-02","filed":"2026-10-28","cfo":12471,"capex":1063,"priorCfo":3652,"priorCapex":1230,"guidanceFCF":13000}};
+function koBuffettAudit(s,f){
+ if(s.ticker!=="KO")return "";
+ const k=KO_BUFFETT_AUDIT, fmt=(v,d=2)=>amount(v,d);
+ const fcfs=k.rows.map(a=>(a[1]-a[2])/100);
+ const adjusted=k.rows.map(a=>(a[1]-a[2]+(k.adjustments[a[0]]||0))/100);
+ const median=a=>{const b=[...a].sort((a,b)=>a-b);return b.length%2?b[(b.length-1)/2]:(b[b.length/2-1]+b[b.length/2])/2};
+ const raw=median(fcfs.slice(-5)), adj=median(adjusted.slice(-5)), ten=median(fcfs);
+ const ttm=(7408+12471-3652-2112-1063+1230)/100;
+ const latestROE=13107/((32169+24856)/2)*100;
+ const invested25=34275+1551+1822+42119-10270,invested24=26372+1499+648+42375-10828;
+ const roic=13762*(1-2861/15998)/((invested25+invested24)/2)*100;
+ const price=value(f.r?.price)>0&&f.r?.priceDate>=k.priceDate?value(f.r.price):k.price;
+ const priceDay=price===k.price&&!(f.r?.priceDate>k.priceDate)?k.priceDate:f.r.priceDate;
+ const shares=f.shares>0&&f.r?.financialMeta?.fields?.shares?.end>=k.sharesDate?f.shares:k.shares;
+ const rate=treasuryBenchmark?.source?.includes("30年")&&treasuryBenchmark.date>=k.rateDate?treasuryBenchmark.rate:k.rate;
+ const rateDate=rate===k.rate&&!(treasuryBenchmark?.date>k.rateDate)?k.rateDate:treasuryBenchmark?.date;
+ const lower=buffettDCF(raw/shares,.03,.02,rate/100,.02,5,5);
+ const upper=buffettDCF(adj/shares,.06,.04,rate/100,.02,5,5);
+ const required=buffettDCF(raw/shares,.03,.02,.1,.02,5,5);
+ const oeLow=(13107+1050-2112)/100,oeHigh=(13107+1050-1050)/100;
+ return '<section class="company-profile"><h3>KO 专项验收｜2016—2025完整财年 + 2026Q3</h3><p class="small muted">2026-12-09研究快照；财年历史来源为公司10-K与历史财务汇总。ROIC历史是ROIC.ai第三方计算口径，不与自算ROIC混用。新行情可更新，历史快照并非自动采集验收。</p>'+
+ '<div class="metrics">'+cell("样本价格",price,"美元",priceDay)+cell("已披露总股本",shares,"亿股",k.sharesDate+"起的已核实披露")+cell("近10年原始FCF中位数",ten,"亿美元","2016—2025")+cell("近5年原始FCF中位数",raw,"亿美元","2021—2025")+cell("近5年单项调整FCF中位数",adj,"亿美元","仅剔除IRS保证金与fairlife里程碑款")+cell("最新TTM FCF",ttm,"亿美元","2026-10-02；FY＋本年YTD−上年YTD")+cell("2026年前9个月FCF",(12471-1063)/100,"亿美元","2026-10-02")+cell("2026公司FCF指引下限",130,"亿美元","2026-10-27指引；非实际")+cell("2025 ROE（自算）",latestROE,"%","归母净利润/期初期末平均归母权益")+cell("2025 ROIC（自算近似）",roic,"%","EBIT×(1−实际税率)/平均投入资本；权益含少数股东，债务含短长借款，扣现金，不含单列经营租赁")+'</div>'+
+ '<details open><summary>10年财务历史 · 单位亿美元（EPS为美元）</summary><div style="overflow-x:auto"><table><thead><tr><th>财年</th><th>营收</th><th>净利润</th><th>EPS</th><th>折旧摊销</th><th>CFO</th><th>Capex</th><th>FCF</th><th>调整FCF</th><th>ROIC参考%</th></tr></thead><tbody>'+k.rows.map((a,i)=>'<tr><td>'+a[0]+'</td>'+[a[6]/100,a[3]/100,a[5],a[4]/100,a[1]/100,a[2]/100,fcfs[i],adjusted[i],a[7]].map(v=>'<td>'+fmt(v)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div></details>'+
+ '<p class="small muted">2024年IRS诉讼保证金60亿美元，2025年fairlife约61亿美元计入经营现金流。调整仅作分析，原始现金流不覆盖；税务争议仍有经济风险，2026年应收账款保理与营运资金时点也影响现金流。</p>'+
+ '<div class="metrics">'+cell("股东盈余演示：全资本支出",oeLow,"亿美元","2025净利润＋折旧−全部Capex；营运资金及其他调整暂假设0")+cell("股东盈余演示：折旧代理维持支出",oeHigh,"亿美元","2025维持性Capex假设等于折旧；非公司披露")+'</div>'+
+ '<p class="small muted">维持性资本支出与未来必要营运资金没有单独可靠披露，不得将上述演示当作真实股东盈余。</p>'+
+ '<h3>KO专项DCF可复算情景（非巴菲特本人估值）</h3><p class="small muted">保守：原始5年FCF中位数，前5年增3%、后5年增2%；上限：调整5年FCF中位数，前5年增6%、后5年增4%；两者长期增长2%，安全边际25%。所有增长率均为自设情景，不是公司预测。统一比较采用30年美债利率。</p><div class="metrics">'+cell("30年美债比较基准",rate,"%",rateDate)+cell("保守情景价值",lower?.value,"美元/股","含永续终值")+cell("较高情景价值",upper?.value,"美元/股","含永续终值")+cell("10%要求回报率保守情景",required?.value,"美元/股","独立数学比较")+cell("下限折价25%参考",lower?.value*.75,"美元/股","示例参数；非投资建议")+cell("保守估值终值占比",lower?.terminalShare*100,"%","高占比意味着对假设敏感")+'</div>'+
+ '<p class="small muted">来源：<a href="https://investors.coca-colacompany.com/filings-reports/all-sec-filings/content/0001628280-26-010047/ko-20251231.htm" target="_blank" rel="noopener">2025年报</a> · <a href="https://investors.coca-colacompany.com/filings-reports/all-sec-filings/content/0001628280-26-067844/ko-20261002.htm" target="_blank" rel="noopener">2026 Q3 10-Q</a> · <a href="https://investors.coca-colacompany.com/filings-reports/all-sec-filings/content/0001628280-26-067403/a2026q3earningsreleaseex-9.htm" target="_blank" rel="noopener">2026指引</a> · <a href="https://www.marketbeat.com/stocks/NYSE/KO/Financials/" target="_blank" rel="noopener">历年财务汇总</a> · <a href="https://www.roic.ai/quote/KO%3AUS/ratios" target="_blank" rel="noopener">第三方ROIC历史</a> · <a href="https://fred.stlouisfed.org/series/DGS30" target="_blank" rel="noopener">DGS30</a> · <a href="https://chartexchange.com/symbol/nyse-ko/historical/" target="_blank" rel="noopener">收盘行情</a></p></section>';
+}
 function intrinsicPanel(s,f){
  const r=f.r||{},m=r.financialMeta?.fields||{},date=x=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x);
  const annual=(a,b)=>date(a?.start)&&date(a?.end)&&a.start===b?.start&&a.end===b?.end&&(Date.parse(a.end)-Date.parse(a.start))/86400000>=320&&(Date.parse(a.end)-Date.parse(a.start))/86400000<=410;
@@ -694,7 +724,7 @@ function renderDetails(){
   (r.reportCurrency==="CAD"?" 原财报币种CAD；"+(r.fx?"按 "+esc(r.fx.date)+" 央行汇率 "+esc(r.fx.CADperUSD)+" CAD/USD 统一折算美元（非美元原始财报）；TTM与年报均保留原期间。":"汇率缺失，美元财务值不展示。"):"")+
   (r.splitBasis?" EPS已按核实的拆股口径处理。":"")+
   (r.financialMeta?.fields?.companyFCF?.note?" 公司FCF口径："+esc(r.financialMeta.fields.companyFCF.note)+"。":"")+
-  (foreign?' 最新读取异常：'+esc(foreign):"")+'</div>'+growthPlot(s,f)+burryPlot(s,f)+intrinsicPanel(s,f)+
+  (foreign?' 最新读取异常：'+esc(foreign):"")+'</div>'+growthPlot(s,f)+burryPlot(s,f)+intrinsicPanel(s,f)+koBuffettAudit(s,f)+
   '<h3>'+(s.type==="consumer"?"消费股：估值隐含增长率与ROE":"你的目标与当前比较")+'</h3><div class="compare-list">'+statuses(s,f)+'</div>'+
   (model?'<h3>你设定的预测／目标</h3><p class="small muted">未来增长率、行业估值上限等预测值不会凭空从历史报表推算。</p><div class="editor">'+model+'</div>':'')+
   (saved?'<h3>个人观察笔记</h3><textarea id="memo" rows="3" placeholder="记录你看好的原因和需要验证的风险">'+esc(s.inputs?.memo||"")+'</textarea>':"")+

@@ -30,14 +30,14 @@
     "A": {
       "expectedProducts": 2127,
       "collectedProducts": 2127,
-      "latestExpectedSession": "20261208",
-      "productsThroughLatest": 2092,
+      "latestExpectedSession": "20261209",
+      "productsThroughLatest": 2091,
       "completeCalendarProducts": 918,
-      "priceRows": 1246021,
-      "calendarSessions": 2026,
-      "verifiedBatchSessions": 819,
+      "priceRows": 1248112,
+      "calendarSessions": 2027,
+      "verifiedBatchSessions": 820,
       "remainingBatchSessions": 1207,
-      "newlyVerifiedSessions": 219,
+      "newlyVerifiedSessions": 1,
       "mode": "by_trade_date",
       "errors": {
         "missing_or_invalid_data": 5
@@ -47,8 +47,8 @@
           "code": "512890.SH",
           "status": {
             "first": "20190118",
-            "last": "20261208",
-            "rows": 1911,
+            "last": "20261209",
+            "rows": 1912,
             "state": "gaps"
           }
         },
@@ -56,8 +56,8 @@
           "code": "510300.SH",
           "status": {
             "first": "20180801",
-            "last": "20261208",
-            "rows": 2026,
+            "last": "20261209",
+            "rows": 2027,
             "state": "complete"
           }
         },
@@ -65,8 +65,8 @@
           "code": "510210.SH",
           "status": {
             "first": "20180801",
-            "last": "20261208",
-            "rows": 2025,
+            "last": "20261209",
+            "rows": 2026,
             "state": "gaps"
           }
         },
@@ -74,17 +74,17 @@
           "code": "159915.SZ",
           "status": {
             "first": "20180801",
-            "last": "20261208",
-            "rows": 2025,
+            "last": "20261209",
+            "rows": 2026,
             "state": "gaps"
           }
         }
       ]
     }
   },
-  "checkedAt": "2026-12-09T10:13:07.322266+00:00",
+  "checkedAt": "2026-12-09T14:10:24.816228+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "16271952437"
+  "archiveId": "16294561680"
 }

@@ -1,14 +1,44 @@
 {
   "state": "acquisition_partial",
   "markets": {
+    "US": {
+      "expectedProducts": 4047,
+      "collectedProducts": 0,
+      "latestExpectedSession": "20261207",
+      "productsThroughLatest": 0,
+      "completeCalendarProducts": 0,
+      "priceRows": 0,
+      "calendarSessions": 5265,
+      "errors": {
+        "rate_limit": 1
+      },
+      "benchmarks": [
+        {
+          "code": "SPY",
+          "status": null
+        },
+        {
+          "code": "BIL",
+          "status": null
+        },
+        {
+          "code": "AGG",
+          "status": null
+        }
+      ]
+    },
     "A": {
       "expectedProducts": 2127,
-      "collectedProducts": 20,
+      "collectedProducts": 2127,
       "latestExpectedSession": "20261208",
-      "productsThroughLatest": 20,
-      "completeCalendarProducts": 17,
-      "priceRows": 9061,
+      "productsThroughLatest": 2092,
+      "completeCalendarProducts": 474,
+      "priceRows": 566954,
       "calendarSessions": 2026,
+      "verifiedBatchSessions": 300,
+      "remainingBatchSessions": 1726,
+      "newlyVerifiedSessions": 300,
+      "mode": "by_trade_date",
       "errors": {},
       "benchmarks": [
         {
@@ -48,36 +78,11 @@
           }
         }
       ]
-    },
-    "US": {
-      "expectedProducts": 4047,
-      "collectedProducts": 0,
-      "latestExpectedSession": "20261207",
-      "productsThroughLatest": 0,
-      "completeCalendarProducts": 0,
-      "priceRows": 0,
-      "calendarSessions": 5265,
-      "errors": {
-        "rate_limit": 1
-      },
-      "benchmarks": [
-        {
-          "code": "SPY",
-          "status": null
-        },
-        {
-          "code": "BIL",
-          "status": null
-        },
-        {
-          "code": "AGG",
-          "status": null
-        }
-      ]
     }
   },
-  "checkedAt": "2026-12-09T04:38:52.319825+00:00",
+  "checkedAt": "2026-12-09T05:12:52.907821+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
-  "archiveId": "16249289377"
+  "mode": "A_batch_only",
+  "archiveId": "16252804560"
 }

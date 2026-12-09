@@ -585,6 +585,48 @@ function companyProfile(ticker){
   (profile.business?'<p>'+esc(profile.business)+'</p>':"")+
   ([edgar,annual].some(Boolean)?'<p>'+[edgar,annual].filter(Boolean).join(" · ")+'</p>':"")+'</section>';
 }
+function intrinsicDCF(c,g,r,t,n=10){if(![c,g,r,t,n].every(Number.isFinite)||c<=0||g<=-1||t<=-1||r<=0||r<=t||n<1)return null;let cf=c,pv=0;for(let i=1;i<=n;i++){cf*=1+g;pv+=cf/(1+r)**i;}const terminal=cf*(1+t)/(r-t)/(1+r)**n;return {value:pv+terminal,terminalShare:terminal/(pv+terminal)};}
+function mungerPriceReturn(eps,g,pe,p,n=10){if(![eps,g,pe,p,n].every(Number.isFinite)||eps<=0||g<=-1||pe<=0||p<=0||n<1)return null;const exit=eps*(1+g)**n*pe;return {exit,cagr:(exit/p)**(1/n)-1};}
+function intrinsicPanel(s,f){
+ const r=f.r||{},m=r.financialMeta?.fields||{},fmt=(v,d=2)=>Number.isFinite(v)?amount(v,d):"—";
+ const pct=v=>Number.isFinite(v)?fmt(v,1)+"%":"—";
+ const validDate=x=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x);
+ const annual=(a,b)=>validDate(a?.start)&&validDate(a?.end)&&a.start===b?.start&&a.end===b?.end&&(Date.parse(a.end)-Date.parse(a.start))/86400000>=320&&(Date.parse(a.end)-Date.parse(a.start))/86400000<=410;
+ const input=(key,def,min,max)=>{const v=value(s.inputs?.[key]);return v!==null&&v>=min&&v<=max?v:def};
+ const field=(label,key,v,min,max)=>'<label class="field"><span>'+esc(label)+'</span><input type="number" step="any" min="'+min+'" max="'+max+'" data-field="'+key+'" value="'+esc(v??"")+'" placeholder="暂无可靠默认值"></label>';
+ const e=annualRows(s,"eps"), series=e.slice(0,6);
+ const contiguous=series.length>=4&&series.every((x,i)=>x.amount>0&&(!i||((Date.parse(series[i-1].end)-Date.parse(x.end))/86400000>=320&&(Date.parse(series[i-1].end)-Date.parse(x.end))/86400000<=410)));
+ const epsGrowth=contiguous?(Math.pow(series[0].amount/series.at(-1).amount,1/(series.length-1))-1)*100:null;
+ const autoG=epsGrowth===null?null:Math.max(-5,Math.min(10,epsGrowth));
+ const g=input("intrinsicGrowth",autoG,-50,50),d=input("intrinsicDiscount",10,1,40),t=input("intrinsicTerminal",2.5,-5,5),margin=input("intrinsicMargin",25,0,80),exitPE=input("intrinsicExitPE",20,1,100);
+ const rawFcf=annual(m.cfo,m.capex)?verifiedFCF(r):null;
+ // CFO less total capex is an explicitly labeled proxy, not reported owner earnings or exact FCFE.
+ const cf=rawFcf!==null&&rawFcf>0&&f.shares>0?rawFcf/f.shares:null;
+ const scenarios=g===null?[null,null,null]:[Math.max(-50,g-3),g,Math.min(50,g+3)];
+ const results=scenarios.map(x=>x===null||cf===null?null:intrinsicDCF(cf,x/100,d/100,t/100));
+ const mid=results[1]?.value??null;
+ let roic=null,roicNote="缺少同财年税后经营利润及平均投入资本；不以ROE冒充ROIC。";
+ const direct=value(r.roic);
+ if(direct!==null&&validDate(m.roic?.end)&&m.roic?.note&&/平均投入资本|average invested capital/i.test(m.roic.note)){roic=direct;roicNote="后台口径："+m.roic.note+"；"+m.roic.end;}
+ const roe=value(r.roe);
+ const re=input("intrinsicReinvest",50,0,100);
+ const growthFromCapital=roic===null?null:roic*re/100;
+ const eps=f.annualEPS>0&&validDate(m.eps?.end)?f.annualEPS:null;
+ const mr=g===null||eps===null?null:mungerPriceReturn(eps,g/100,exitPE,f.p);
+ const ref=eps!==null&&g!==null?eps*(1+g/100)**10*exitPE/(1+d/100)**10:null;
+ const epsRows=series.map(x=>'<tr><td>'+esc(x.end)+'</td><td>'+fmt(x.amount)+'</td></tr>').join("");
+ return '<section class="company-profile"><h3>巴菲特式内在价值｜现金流折现</h3><p class="small muted">研究模型，并非巴菲特公开的固定参数。股东盈余 = 净利润＋适当非现金费用－维持性资本支出－必要新增营运资金。财报通常不单列维持性支出，因此当前只用同财年 CFO－全部已核实资本开支作为近似，不等同股东盈余或完整股权自由现金流。金融、保险、周期性及特殊股权结构须另行分析。</p>'+
+ '<div class="metrics">'+cell("同财年FCF近似",rawFcf,"亿美元",m.cfo?.end||"缺少期间核验")+cell("FCF近似/股",cf,"美元",m.shares?.end||"缺少已核实股数")+cell("历史EPS复合增速",epsGrowth,"%",series.length+"个财年；连续正盈利才计算")+'</div>'+
+ '<p class="small muted">默认预测增长参考历史EPS复合增速并限制在−5%至10%，仅为现金流情景假设；不是实际预测。缺少历史则不自动估算，可自行输入。增长情景为中性±3个百分点，10年后进入长期增长。</p><div class="editor">'+field("中性增长率 %","intrinsicGrowth",g,-50,50)+field("折现率 %","intrinsicDiscount",d,1,40)+field("长期增长率 %","intrinsicTerminal",t,-5,5)+field("安全边际 %","intrinsicMargin",margin,0,80)+'</div>'+
+ '<div class="metrics">'+cell("悲观参考价值",results[0]?.value,"美元/股","10年模型")+cell("中性参考价值",mid,"美元/股","10年模型")+cell("乐观参考价值",results[2]?.value,"美元/股","10年模型")+cell("安全边际参考价",mid===null?null:mid*(1-margin/100),"美元/股",margin+"%折价假设")+cell("现价相对中性价值折价",mid>0&&f.p>0?(1-f.p/mid)*100:null,"%",r.priceDate||"行情未知")+cell("终值贡献",results[1]?results[1].terminalShare*100:null,"%", "过高时对假设敏感")+'</div>'+
+ '<p class="small muted">'+esc(rawFcf===null?"FCF期间或资本开支未核实，停止自动估值。":rawFcf<=0?"现金流不为正，简单永续模型不适用。":cf===null?"股数未核实，停止每股估值。":g===null?"历史增长基数不足，等待增长率假设。":d<=t?"折现率必须大于长期增长率。":"此模型未单独调整未来净借款、额外现金、净债务及稀释，不能当作精确股权价值。")+'</p></section>'+
+ '<section class="company-profile"><h3>芒格式长期复利｜资本效率与价格</h3><p class="small muted">ROIC关注经营资本回报，ROE关注股东权益回报；高ROE也可能来自高杠杆。芒格没有公开固定估值公式，以下为独立的EPS复利与退出估值情景，不是他的专有算法。</p>'+
+ '<div class="metrics">'+cell("已核实ROIC",roic,"%",roicNote)+cell("披露/估算ROE",roe,"%",m.roe?.end||"日期未知")+cell("历史EPS复合增速",epsGrowth,"%",series.length+"个财年")+cell("资本再投资增长情景",growthFromCapital,"%", "假设增量ROIC等于当前ROIC；非预测")+'</div>'+
+ '<div class="editor">'+field("再投资比例假设 %","intrinsicReinvest",re,0,100)+field("10年后退出PE假设","intrinsicExitPE",exitPE,1,100)+'</div>'+
+ '<div class="metrics">'+cell("10年后EPS×退出PE",mr?.exit,"美元/股","使用最新完整财年EPS及上方增长假设")+cell("十年年化价格回报情景",mr?mr.cagr*100:null,"%", "不含股息、税费和未来稀释")+cell("目标回报率对应参考价",ref,"美元/股","目标价格回报率="+d+"%；不含股息")+'</div>'+
+ '<p class="small muted">护城河、定价权、管理层资本配置、行业竞争和可再投资空间需人工研究，不能仅凭财务比率自动判定。</p>'+
+ (epsRows?'<details><summary>实际EPS历史（'+series.length+'个财年）</summary><table><thead><tr><th>财年截止</th><th>EPS（美元）</th></tr></thead><tbody>'+epsRows+'</tbody></table></details>':'<p class="small muted">尚未取得历史EPS。</p>')+'</section>';
+}
 function renderDetails(){
  const saved=items.find(x=>x.ticker===selected);
  const profile=universe.get(selected);
@@ -634,7 +676,7 @@ function renderDetails(){
   (r.reportCurrency==="CAD"?" 原财报币种CAD；"+(r.fx?"按 "+esc(r.fx.date)+" 央行汇率 "+esc(r.fx.CADperUSD)+" CAD/USD 统一折算美元（非美元原始财报）；TTM与年报均保留原期间。":"汇率缺失，美元财务值不展示。"):"")+
   (r.splitBasis?" EPS已按核实的拆股口径处理。":"")+
   (r.financialMeta?.fields?.companyFCF?.note?" 公司FCF口径："+esc(r.financialMeta.fields.companyFCF.note)+"。":"")+
-  (foreign?' 最新读取异常：'+esc(foreign):"")+'</div>'+growthPlot(s,f)+burryPlot(s,f)+
+  (foreign?' 最新读取异常：'+esc(foreign):"")+'</div>'+growthPlot(s,f)+burryPlot(s,f)+intrinsicPanel(s,f)+
   '<h3>'+(s.type==="consumer"?"消费股：估值隐含增长率与ROE":"你的目标与当前比较")+'</h3><div class="compare-list">'+statuses(s,f)+'</div>'+
   (model?'<h3>你设定的预测／目标</h3><p class="small muted">未来增长率、行业估值上限等预测值不会凭空从历史报表推算。</p><div class="editor">'+model+'</div>':'')+
   (saved?'<h3>个人观察笔记</h3><textarea id="memo" rows="3" placeholder="记录你看好的原因和需要验证的风险">'+esc(s.inputs?.memo||"")+'</textarea>':"")+

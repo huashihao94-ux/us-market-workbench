@@ -106,7 +106,7 @@ function mergeAnnualHistory(oldHistory,newHistory){
    if(/^\d{4}-\d{2}-\d{2}$/.test(String(row?.end||""))&&value(row.value)!==null)
     byEnd.set(row.end,row);
   }
-  merged[field]=[...byEnd.values()].sort((a,b)=>b.end.localeCompare(a.end)).slice(0,6);
+  merged[field]=[...byEnd.values()].sort((a,b)=>b.end.localeCompare(a.end)).slice(0,10);
  }
  return merged;
 }
@@ -652,23 +652,27 @@ function intrinsicPanel(s,f){
  const manualBase=num("bfDistributable",null,0,1e8),base=manualBase??normal;
  const cf=base>0&&f.shares>0?base/f.shares:null;
  const n1=num("bfStage1Years",5,5,20),n2=num("bfStage2Years",5,0,20);
- const g1=num("bfLower1",0,-50,50),g2=num("bfLower2",0,-50,50),u1=num("bfUpper1",null,-50,50),u2=num("bfUpper2",null,-50,50),t=num("bfTerminal",0,-5,5);
+ // Automatic illustrative assumptions use verified cash-flow history, never substitute EPS growth.
+ const reliableHistory=canNormalize&&five.every(x=>x.amount>0)&&cagr!==null;
+ const autoLow=reliableHistory?Math.max(-15,Math.min(3,cagr)):null;
+ const autoUpper=reliableHistory?Math.max(autoLow,Math.min(8,Math.max(0,cagr))):null;
+ const g1=num("bfLower1",autoLow,-50,50),g2=num("bfLower2",autoLow===null?null:Math.min(autoLow,2),-50,50),u1=num("bfUpper1",autoUpper,-50,50),u2=num("bfUpper2",autoUpper===null?null:Math.max(Math.min(autoLow,2),Math.min(autoUpper,4)),-50,50),t=num("bfTerminal",reliableHistory?0:null,-5,5);
  const rate=num("bfBenchmark",treasuryBenchmark?.rate??null,.1,30),hurdle=num("bfRequiredReturn",10,1,40),margin=num("bfMargin",25,0,80);
  const predict=String(s.inputs?.bfPredictable||"unknown");
- const eligible=predict!=="no"&&!["BRK-A","BRK-B"].includes(s.ticker);
+ const eligible=predict!=="no"&&!["BRK-A","BRK-B","JPM","BAC","C","WFC","GS","MS","IBKR","COIN","HOOD","CRCL","UNH"].includes(s.ticker);
  const calc=(a,b,d)=>eligible&&[cf,a,b,d,t,n1,n2].every(Number.isFinite)?buffettDCF(cf,a/100,b/100,d/100,t/100,n1,n2):null;
  const lower=calc(g1,g2,rate),upper=u1!==null&&u2!==null&&g1!==null&&g2!==null&&u1>=g1&&u2>=g2?calc(u1,u2,rate):null,required=calc(g1,g2,hurdle);
  const safety=predict==="yes"&&lower&&margin!==null?lower.value*(1-margin/100):null;
  const roic=value(r.roic),verifiedROIC=roic!==null&&date(m.roic?.end)&&/平均投入资本|average invested capital/i.test(m.roic?.note||"")?roic:null;
  const sourceLink=(url,label)=>'<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+label+'</a>';
  const line=(x)=>'<p class="small muted">'+esc(x)+'</p>';
- const status=!eligible?"不适用或盈利不可预测，停止估值。":cf===null?"缺少正的、可核实的基础现金流或股数。":rate===null?"长期国债参考利率未取得；可输入经核实的利率。":!lower?"检查期限、增长率和折现率（须高于永续增速）。":predict!=="yes"?"尚未确认未来盈利可预测性：仅显示数学情景，不给安全边际参考价。":"已确认可预测性（用户判断），参考价仍取决于现金流和增长假设。";
+ const status=!eligible?"不适用或盈利不可预测，停止估值。":g1===null||g2===null||t===null?"缺少连续正现金流历史，无法自动设定研究情景。":cf===null?"缺少正的、可核实的基础现金流或股数。":rate===null?"长期国债参考利率未取得；可输入经核实的利率。":!lower?"检查期限、增长率和折现率（须高于永续增速）。":predict!=="yes"?"尚未确认未来盈利可预测性：仅显示数学情景，不给安全边际参考价。":"已确认可预测性（用户判断），参考价仍取决于现金流和增长假设。";
  return '<section class="company-profile"><h3>巴菲特｜股东盈余与内在价值（原始原则＋研究模型）</h3>'+
  line("① 1986股东信：股东盈余为净利润加适当非现金费用，减维持竞争力所需资本支出和必要新增营运资金；② 1992股东信：增长可能损害价值；③ 1996/1998/1999股东大会：长期政府债券利率作统一比较基准，不等于愿意支付的价格；④ 2003股东大会：估值区间下限再留安全边际。")+
  '<h3>1. 历史现金流与股东盈余</h3><div class="metrics">'+cell("最新同财年经营现金流",raw===null?null:value(r.cfo),"亿美元",m.cfo?.end||"未核实")+cell("最新同财年全部资本开支",raw===null?null:Math.abs(value(r.capex)),"亿美元",m.capex?.end||"未核实")+cell("最新FCF近似",raw,"亿美元","CFO减全部资本开支")+cell("正常化现金流参考",normal,"亿美元",canNormalize?"最近5个连续财年FCF中位数（自设方法）":"仅最新核实财年；5年历史不足")+cell("历史5财年FCF复合增速",cagr,"%","4个增长间隔；仅历史")+cell("历史EPS复合增速",eg,"%",e.length+"财年；不代替现金流预测")+cell("已核实ROIC",verifiedROIC,"%",m.roic?.end||"缺少平均投入资本口径")+cell("ROE",value(r.roe),"%",m.roe?.end||"未知")+'</div>'+
  '<details><summary>1986股东盈余原公式（估计输入，非自动假定）</summary><div class="metrics">'+cell("同财年净利润",annual(m.netIncome,m.depreciation)?net:null,"亿美元",m.netIncome?.end||"未知")+cell("同财年折旧摊销",annual(m.netIncome,m.depreciation)?da:null,"亿美元",m.depreciation?.end||"未知")+cell("股东盈余估计",oe,"亿美元","仅在输入必要支出且财年匹配后计算")+'</div><div class="editor">'+field("维持性资本支出（亿美元）","bfMaintenance",maintenance,0,1e8)+field("必要新增营运资金（亿美元）","bfWorkingCapital",wc,0,1e8)+field("其他适当非现金调整（亿美元；默认0假设）","bfOtherNoncash",other,-1e8,1e8)+'</div>'+line("股东盈余不直接作为增长DCF现金流；实现增长的新增投资也必须扣除。FCF近似不是精确FCFE。")+'</details>'+
  '<details><summary>历史现金流明细（'+sorted.length+'个匹配财年）</summary><table><thead><tr><th>财年截止</th><th>CFO－Capex（亿美元）</th></tr></thead><tbody>'+sorted.map(x=>'<tr><td>'+esc(x.end)+'</td><td>'+amount(x.amount)+'</td></tr>').join("")+'</tbody></table></details>'+
- '<h3>2. 可预测性与分阶段现金流</h3>'+line("以下期限、增长、终值、回报率及安全边际均为研究者设定，不是巴菲特固定参数。默认保守增长0%仅为不增长情景，不是预测；上限需独立估计，不再自动上下浮动。")+
+ '<h3>2. 可预测性与分阶段现金流</h3>'+line("以下期限、增长、终值、回报率及安全边际均为研究模型假设，不是巴菲特固定参数。连续五个正FCF财年才自动填入演示增长情景：保守按历史FCF CAGR限制在−15%至3%，较高情景限制在0%至8%，后阶段收敛，长期增长默认0%。这些不是预测；历史不足则显示缺失，不强算。")+
  '<label class="field"><span>能否合理预测至少未来5年盈利？（需研究护城河、竞争、再投资与行业周期）</span><select data-field="bfPredictable"><option value="unknown"'+(predict==="unknown"?" selected":"")+'>尚未确认</option><option value="yes"'+(predict==="yes"?" selected":"")+'>经研究，可合理估计</option><option value="no"'+(predict==="no"?" selected":"")+'>不可合理估计 / 模型不适用</option></select></label>'+
  '<div class="editor">'+field("手动正常化可分配现金流（亿美元，可留空）","bfDistributable",manualBase,0,1e8)+field("第一阶段年数","bfStage1Years",n1,5,20)+field("第二阶段年数（0可关闭）","bfStage2Years",n2,0,20)+field("保守增长 第一阶段 %","bfLower1",g1,-50,50)+field("保守增长 第二阶段 %","bfLower2",g2,-50,50)+field("区间上限增长 第一阶段 %","bfUpper1",u1,-50,50)+field("区间上限增长 第二阶段 %","bfUpper2",u2,-50,50)+field("长期增长 %","bfTerminal",t,-5,5)+'</div>'+
  '<h3>3. 折现与安全边际</h3><div class="metrics">'+cell("公开国债利率参考",treasuryBenchmark?.rate,"%",treasuryBenchmark?treasuryBenchmark.source+" · "+treasuryBenchmark.date:"暂未取得有效观测；不冒充实时利率")+cell("基础现金流/股",cf,"美元",manualBase!==null?"人工假设":"财报FCF参考")+'</div><div class="editor">'+field("统一比较折现率 %（可覆盖国债参考）","bfBenchmark",rate,.1,30)+field("个人要求回报率 %（独立情景）","bfRequiredReturn",hurdle,1,40)+field("估值下限安全边际 %","bfMargin",margin,0,80)+'</div>'+

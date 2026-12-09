@@ -600,6 +600,7 @@ async function loadBuffettTreasury(){
  try{const data=await getData("data.json");for(const [key,label] of [["treasury30","30年美国国债"],["treasury","10年美国国债（替代参考，非30年）"]]){const x=data.riskMonitor?.[key];if(x&&!x.stale&&valid(value(x.value),x.asof)){treasuryBenchmark={rate:value(x.value),date:x.asof,source:"原指数缓存 · "+label};renderDetails();return;}}}catch{}
  treasuryBenchmark=null;renderDetails();
 }
+const KO_CORE_FALLBACK={"name":"COCA COLA CO","ticker":"KO","financialMeta":{"cik":21344,"updatedAt":"2026-12-08T06:20:51.263545+00:00","source":"SEC EDGAR XBRL companyfacts","fields":{"revenue":{"start":"2025-01-01","end":"2025-12-31","filed":"2026-02-20","tag":"Revenues","accn":"0001628280-26-010047"},"eps":{"start":"2025-01-01","end":"2025-12-31","filed":"2026-02-20","tag":"EarningsPerShareDiluted","accn":"0001628280-26-010047","splitAdjustmentFactor":1},"netIncome":{"start":"2025-01-01","end":"2025-12-31","filed":"2026-02-20","tag":"NetIncomeLoss","accn":"0001628280-26-010047"},"equity":{"start":null,"end":"2026-10-02","filed":"2026-10-28","tag":"StockholdersEquity","accn":"0001628280-26-067844"},"cash":{"start":null,"end":"2026-10-02","filed":"2026-10-28","tag":"CashAndCashEquivalentsAtCarryingValue","accn":"0001628280-26-067844"},"currentAssets":{"start":null,"end":"2026-10-02","filed":"2026-10-28","tag":"AssetsCurrent","accn":"0001628280-26-067844"},"cfo":{"start":"2025-01-01","end":"2025-12-31","filed":"2026-02-20","tag":"NetCashProvidedByUsedInOperatingActivities","accn":"0001628280-26-010047"},"capex":{"start":"2025-01-01","end":"2025-12-31","filed":"2026-02-20","tag":"PaymentsToAcquirePropertyPlantAndEquipment","accn":"0001628280-26-010047"},"opIncome":{"start":"2025-01-01","end":"2025-12-31","filed":"2026-02-20","tag":"OperatingIncomeLoss","accn":"0001628280-26-010047"},"depreciation":{"start":"2025-01-01","end":"2025-12-31","filed":"2026-02-20","tag":"DepreciationDepletionAndAmortization","accn":"0001628280-26-010047"},"dividend":{"start":"2025-01-01","end":"2025-12-31","filed":"2026-02-20","tag":"CommonStockDividendsPerShareCashPaid","accn":"0001628280-26-010047","splitAdjustmentFactor":1},"longDebt":{"start":null,"end":"2024-03-29","filed":"2024-05-02","tag":"LongTermDebtNoncurrent","accn":"0000021344-24-000017"},"currentDebt":{"start":null,"end":"2026-10-02","filed":"2026-10-28","tag":"LongTermDebtAndCapitalLeaseObligationsCurrent","accn":"0001628280-26-067844"},"shortDebt":{"start":null,"end":"2022-12-31","filed":"2023-02-21","tag":"ShortTermBorrowings","accn":"0000021344-23-000011"},"shares":{"start":null,"end":"2026-10-26","filed":"2026-10-28","tag":"EntityCommonStockSharesOutstanding","accn":"0001628280-26-067844"},"ttmEPS":{"end":"2026-10-02","filed":"2026-10-28","method":"FY+当前YTD−上年同段YTD（稀释EPS近似；回购/拆股可能影响）","periods":["2025-12-31","2026-10-02","2025-09-26"],"tag":"EarningsPerShareDiluted"},"fcf":{"start":"2025-01-01","end":"2025-12-31","filed":"2026-02-20","cfoTag":"NetCashProvidedByUsedInOperatingActivities","capexTag":"PaymentsToAcquirePropertyPlantAndEquipment","method":"同一完整财政年度经营现金流减资本支出，不等同于所有公司的非GAAP自由现金流"},"ebitda":{"start":"2025-01-01","end":"2025-12-31","filed":"2026-02-20","note":"同一完整财政年度经营利润加折旧摊销的粗略代理"},"debt":{"end":"2026-10-02","note":"根据已报告有息债务项目合计，可能遗漏租赁负债及部分其他借款"},"roe":{"end":"2025-12-31","note":"最近完整财政年度净利润÷期初期末平均净资产"}},"basis":"财务指标多为最近完整财政年度或最近季度末，非TTM；预测增长率需自行填写"},"price":97.05,"priceDate":"2026-12-08","priceSource":"Yahoo Finance chart via third-party cors.dev proxy (unofficial, daily close)","low52":67.27,"revenue":479.41,"netIncome":131.07,"equity":373.72,"cash":134.54,"currentAssets":333.26,"cfo":74.08,"capex":21.12,"opIncome":137.62,"depreciation":10.5,"longDebt":351.04,"currentDebt":49.23,"shortDebt":23.73,"eps":3.04,"dividend":2.04,"ttmEPS":3.39,"shares":43.019023,"fcf":52.96,"ebitda":148.12,"debt":424,"annualHistory":{"netIncome":[{"end":"2025-12-31","value":131.07},{"end":"2024-12-31","value":106.31},{"end":"2023-12-31","value":107.14},{"end":"2022-12-31","value":95.42},{"end":"2021-12-31","value":97.71},{"end":"2020-12-31","value":77.47}],"revenue":[{"end":"2025-12-31","value":479.41},{"end":"2024-12-31","value":470.61},{"end":"2023-12-31","value":457.54},{"end":"2022-12-31","value":430.04},{"end":"2021-12-31","value":386.55},{"end":"2020-12-31","value":330.14}],"eps":[{"end":"2025-12-31","value":3.04},{"end":"2024-12-31","value":2.46},{"end":"2023-12-31","value":2.47},{"end":"2022-12-31","value":2.19},{"end":"2021-12-31","value":2.25},{"end":"2020-12-31","value":1.79}]},"historicalRevenueGrowth":1.87,"roe":43.22,"reportCurrency":"USD","marketCap":4174.9962,"marketCapNote":"最近有效SEC实际股数乘股价估算；股数披露日 2026-10-26","marketCapDate":"2026-12-08","marketCapShareDate":"2026-10-26","embeddedAsOf":"2026-12-09T05:05:26.083515+00:00"};
 const KO_BUFFETT_AUDIT={"asof":"2026-12-09","price":97.04,"priceDate":"2026-12-08","shares":43.01902335,"sharesDate":"2026-10-26","rate":5.37,"rateDate":"2026-12-07","rows":[[2016,8792,2262,6527,1787,1.49,41863,10.86],[2017,7041,1750,1248,1260,0.29,36212,2.43],[2018,7627,1548,6434,1086,1.5,34300,11.88],[2019,10471,2054,8920,1365,2.07,37266,13.48],[2020,9844,1177,7747,1536,1.79,33014,12.1],[2021,12625,1367,9771,1452,2.25,38655,13.18],[2022,11018,1484,9542,1260,2.19,43004,14.78],[2023,11599,1852,10714,1128,2.47,45754,15.89],[2024,6805,2064,10631,1075,2.46,47061,16.03],[2025,7408,2112,13107,1050,3.04,47941,16.16]],"adjustments":{"2024":6000,"2025":6069},"ytd":{"end":"2026-10-02","filed":"2026-10-28","cfo":12471,"capex":1063,"priorCfo":3652,"priorCapex":1230,"guidanceFCF":13000}};
 function koBuffettAudit(s,f){
  if(s.ticker!=="KO")return "";
@@ -678,7 +679,7 @@ function intrinsicPanel(s,f){
 function renderDetails(){
  const saved=items.find(x=>x.ticker===selected);
  const profile=universe.get(selected);
- const s=saved||(profile?{ticker:selected,name:profile.name,type:"growth",inputs:{}}:null);
+ const s=saved||(profile?{ticker:selected,name:profile.name,type:selected==="KO"?"consumer":"growth",inputs:{}}:null);
  if(!s){$("detail").innerHTML='<div class="empty">点击左侧已加入的股票，查看当前估值、实际财报和目标比较。</div>';return;}
  const f=financial(s),r=f.r||{},fm=r.financialMeta?.fields||{};
  const ttmEnd=fm.ttmEPS?.end||"",annualEnd=fm.eps?.end||"";
@@ -790,6 +791,7 @@ function applyPublishedSnapshot(data){
 async function init(){
  items=read();
  normalizeRows([]);
+ if(!stocks.has("KO"))stocks.set("KO",structuredClone(KO_CORE_FALLBACK));
  for(const [ticker,record] of Object.entries(companySnapshot.stocks)){
   if(!stocks.has(ticker))stocks.set(ticker,{...record,embeddedAsOf:companySnapshot.updatedAt});
  }
@@ -808,7 +810,7 @@ async function init(){
    $("dataStatus").textContent="已读取 "+cacheCount+" 只股票的公开行情及财报。";
    render();if(picked)showSelection();
   }).catch(()=>{
-   $("dataStatus").textContent="公开缓存暂时无法读取，TJX、DXCM、ZEPP 可查看页面内置财务备份。";
+   $("dataStatus").textContent="公开缓存暂时无法读取，KO、TJX、DXCM、ZEPP 可查看标注日期的页面内置财务备份。";
   }),
   getData("symbols.json").then(data=>{
    normalizeRows(data.rows||[]);
@@ -1019,7 +1021,7 @@ async function loadOnDemand(ticker,force=false){
  const exists=stocks.get(ticker);
  const history=exists?.annualHistory;
  const hasHistory=history?.revenue?.length&&(history.eps?.length||history.reportedEPS?.length);
- if(!force&&exists?.price>0&&hasHistory&&(BACKEND_ONLY.has(ticker)||(history?.cfo?.length&&history?.capex?.length)))return;
+ if(!force&&exists?.price>0&&hasHistory&&(ticker==="KO"||BACKEND_ONLY.has(ticker)||(history?.cfo?.length&&history?.capex?.length)))return;
  if(queryPromises.has(ticker))return queryPromises.get(ticker);
  const promise=(async()=>{
   $("dataStatus").textContent="正在查询 "+ticker+" 最新可取得的收盘价与财报…";
@@ -1027,7 +1029,12 @@ async function loadOnDemand(ticker,force=false){
   let got=0,errors=[];
   const tasks=[];
   function publishPartial(fields){
-   stocks.set(ticker,mergeRecords(stocks.get(ticker),fields));
+   const live=stocks.get(ticker)||old;
+   const partial=mergeRecords(live,fields);
+   if((live.priceDate||"")>(fields.priceDate||"")){
+    for(const key of ["price","priceDate","priceSource","priceHistory","low52"])if(live[key]!=null)partial[key]=live[key];
+   }
+   stocks.set(ticker,partial);
    render();if(picked?.ticker===ticker)showSelection();
   }
   if(force||!old.price){
@@ -1057,7 +1064,7 @@ async function loadOnDemand(ticker,force=false){
      }
    })());
   }
-  if(!BACKEND_ONLY.has(ticker)&&(!hasHistory||!history?.cfo?.length||!history?.capex?.length||(force&&!history?.reportedEPS?.length))){
+  if(ticker!=="KO"&&!BACKEND_ONLY.has(ticker)&&(!hasHistory||!history?.cfo?.length||!history?.capex?.length||(force&&!history?.reportedEPS?.length))){
    tasks.push((async()=>{
      const cik=sym.cik||old.financialMeta?.cik||({DXCM:1093557,ZEPP:1720446})[ticker];
      if(!cik){errors.push("SEC缺少CIK映射");return;}
@@ -1073,7 +1080,12 @@ async function loadOnDemand(ticker,force=false){
   }
   await Promise.allSettled(tasks);
   if(fresh.priceDate&&old.priceDate&&fresh.priceDate<old.priceDate){delete fresh.price;delete fresh.priceDate;delete fresh.priceSource;}
-  const combined=mergeRecords(old,fresh);
+  // During async requests the main cache may finish loading; never replace it with an early empty snapshot.
+  const live=stocks.get(ticker)||old;
+  const combined=mergeRecords(live,fresh);
+  if((live.priceDate||"")>(fresh.priceDate||"")){
+   for(const key of ["price","priceDate","priceSource","priceHistory","low52"])if(live[key]!=null)combined[key]=live[key];
+  }
   if(got){stocks.set(ticker,combined);}
   else if(!exists)stocks.set(ticker,{...old,name:sym.name||ticker,priceError:errors.join("；")});
   if(errors.length&&stocks.has(ticker))stocks.get(ticker).fetchWarning=errors.join("；");

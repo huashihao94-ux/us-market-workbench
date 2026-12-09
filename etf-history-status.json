@@ -1,0 +1,83 @@
+{
+  "state": "acquisition_partial",
+  "markets": {
+    "A": {
+      "expectedProducts": 2127,
+      "collectedProducts": 20,
+      "latestExpectedSession": "20261208",
+      "productsThroughLatest": 20,
+      "completeCalendarProducts": 17,
+      "priceRows": 9061,
+      "calendarSessions": 2026,
+      "errors": {},
+      "benchmarks": [
+        {
+          "code": "512890.SH",
+          "status": {
+            "first": "20190118",
+            "last": "20261208",
+            "rows": 1911,
+            "state": "gaps"
+          }
+        },
+        {
+          "code": "510300.SH",
+          "status": {
+            "first": "20180801",
+            "last": "20261208",
+            "rows": 2026,
+            "state": "complete"
+          }
+        },
+        {
+          "code": "510210.SH",
+          "status": {
+            "first": "20180801",
+            "last": "20261208",
+            "rows": 2025,
+            "state": "gaps"
+          }
+        },
+        {
+          "code": "159915.SZ",
+          "status": {
+            "first": "20180801",
+            "last": "20261208",
+            "rows": 2025,
+            "state": "gaps"
+          }
+        }
+      ]
+    },
+    "US": {
+      "expectedProducts": 4047,
+      "collectedProducts": 0,
+      "latestExpectedSession": "20261207",
+      "productsThroughLatest": 0,
+      "completeCalendarProducts": 0,
+      "priceRows": 0,
+      "calendarSessions": 5265,
+      "errors": {
+        "rate_limit": 1
+      },
+      "benchmarks": [
+        {
+          "code": "SPY",
+          "status": null
+        },
+        {
+          "code": "BIL",
+          "status": null
+        },
+        {
+          "code": "AGG",
+          "status": null
+        }
+      ]
+    }
+  },
+  "checkedAt": "2026-12-09T04:38:52.319825+00:00",
+  "rawDataPublished": false,
+  "dashboardReady": false,
+  "archiveId": "16249289377"
+}

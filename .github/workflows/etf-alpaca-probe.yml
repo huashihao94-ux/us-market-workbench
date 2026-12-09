@@ -1,0 +1,48 @@
+name: Alpaca ETF history permission and batch preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/etf_alpaca_probe.py'
+      - '.github/workflows/etf-alpaca-probe.yml'
+permissions:
+  contents: write
+concurrency:
+  group: etf-alpaca-preflight
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'requests>=2.31,<3'
+      - name: Verify history, adjustments and pagination using repository secrets
+        continue-on-error: true
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: python scripts/etf_alpaca_probe.py
+      - name: Publish only safe diagnostics
+        if: always()
+        run: |
+          test -s etf-alpaca-status.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add etf-alpaca-status.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Record Alpaca ETF historical coverage diagnostics'
+            for n in 1 2 3; do
+              if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+              git rebase --abort || true
+              sleep 3
+            done
+            exit 1
+          fi
+      - name: Enforce verified result
+        if: always()
+        run: python -c 'import json; d=json.load(open("etf-alpaca-status.json")); assert d["state"]=="sample_pass", d["state"]'

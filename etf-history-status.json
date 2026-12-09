@@ -37,7 +37,7 @@
       "calendarSessions": 2027,
       "verifiedBatchSessions": 820,
       "remainingBatchSessions": 1207,
-      "newlyVerifiedSessions": 1,
+      "newlyVerifiedSessions": 0,
       "mode": "by_trade_date",
       "errors": {
         "missing_or_invalid_data": 5
@@ -82,9 +82,9 @@
       ]
     }
   },
-  "checkedAt": "2026-12-09T14:10:24.816228+00:00",
+  "checkedAt": "2026-12-09T17:52:26.503405+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "16294561680"
+  "archiveId": "16313229067"
 }

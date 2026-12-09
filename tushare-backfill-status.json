@@ -1,21 +1,21 @@
 {
-  "generatedAt": "2026-12-08T19:26:48+08:00",
+  "generatedAt": "2026-12-09T11:51:11+08:00",
   "source": "Tushare Pro",
   "historicalStart": "20170101",
   "requestedEnd": "20261208",
   "mode": "encrypted-sqlite-backfill",
   "state": "complete",
   "totalTradeDays": 2411,
-  "cachedBefore": 2410,
-  "collectedThisRun": 1,
+  "cachedBefore": 2411,
+  "collectedThisRun": 0,
   "cachedAfter": 2411,
   "remainingTradeDays": 0,
-  "lastCollectedDate": "20261208",
+  "lastCollectedDate": null,
   "nextMissingDate": null,
   "historicalDatabaseBuilt": true,
   "safeMetadataOnly": true,
   "batchOutcome": "success",
   "noPaidPricesPublished": true,
-  "archiveId": "16161268830",
-  "runId": "48049694555"
+  "archiveId": "16246559327",
+  "runId": "48223875610"
 }

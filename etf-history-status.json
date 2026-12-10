@@ -30,25 +30,25 @@
     "A": {
       "expectedProducts": 2127,
       "collectedProducts": 2127,
-      "latestExpectedSession": "20261209",
+      "latestExpectedSession": "20261210",
       "productsThroughLatest": 2091,
       "completeCalendarProducts": 918,
-      "priceRows": 1250259,
-      "calendarSessions": 2027,
-      "verifiedBatchSessions": 822,
-      "remainingBatchSessions": 1205,
-      "newlyVerifiedSessions": 1,
+      "priceRows": 1286758,
+      "calendarSessions": 2028,
+      "verifiedBatchSessions": 879,
+      "remainingBatchSessions": 1149,
+      "newlyVerifiedSessions": 57,
       "mode": "by_trade_date",
       "errors": {
-        "missing_or_invalid_data": 299
+        "missing_or_invalid_data": 243
       },
       "benchmarks": [
         {
           "code": "512890.SH",
           "status": {
             "first": "20190118",
-            "last": "20261209",
-            "rows": 1912,
+            "last": "20261210",
+            "rows": 1913,
             "state": "gaps"
           }
         },
@@ -56,8 +56,8 @@
           "code": "510300.SH",
           "status": {
             "first": "20180801",
-            "last": "20261209",
-            "rows": 2027,
+            "last": "20261210",
+            "rows": 2028,
             "state": "complete"
           }
         },
@@ -65,8 +65,8 @@
           "code": "510210.SH",
           "status": {
             "first": "20180801",
-            "last": "20261209",
-            "rows": 2026,
+            "last": "20261210",
+            "rows": 2027,
             "state": "gaps"
           }
         },
@@ -74,17 +74,17 @@
           "code": "159915.SZ",
           "status": {
             "first": "20180801",
-            "last": "20261209",
-            "rows": 2026,
+            "last": "20261210",
+            "rows": 2027,
             "state": "gaps"
           }
         }
       ]
     }
   },
-  "checkedAt": "2026-12-10T12:35:20.560603+00:00",
+  "checkedAt": "2026-12-10T14:17:21.665886+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "16408584214"
+  "archiveId": "16416754486"
 }

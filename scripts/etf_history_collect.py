@@ -149,6 +149,21 @@ def a_batch(start="20180801",limit=300):
             # Keep all exchange-listed ETF records, including former members, so
             # a later catalog change cannot silently discard old observations.
             p=p[p.ts_code.astype(str).str.endswith((".SH",".SZ"))]
+            # Recover missing exact-day factors by symbol; never forward-fill or invent factors.
+            a["adj_factor"]=pd.to_numeric(a["adj_factor"],errors="coerce")
+            good=a[(a.adj_factor>0)&a.adj_factor.map(math.isfinite)]
+            missing=sorted((set(p.ts_code.astype(str))&codes)-set(good.ts_code.astype(str)))
+            if missing:
+                print("A ETF exact-day factor fallback count:",day,len(missing),flush=True)
+            if len(missing)>40:raise ValueError("missing ETF adjustment")
+            for code in missing:
+                if time.monotonic()-started>2400:raise ValueError("missing ETF adjustment")
+                f=query("fund_adj","ts_code,trade_date,adj_factor",ts_code=code,start_date=day,end_date=day)
+                f["trade_date"]=f.trade_date.astype(str)
+                f["adj_factor"]=pd.to_numeric(f["adj_factor"],errors="coerce")
+                if len(f)!=1 or not (f.ts_code==code).all() or not (f.trade_date==day).all() or not ((f.adj_factor>0)&f.adj_factor.map(math.isfinite)).all():
+                    continue
+                a=pd.concat([a[a.ts_code!=code],f],ignore_index=True)
             j=p.merge(a,on=["ts_code","trade_date"],how="left",validate="one_to_one")
             for c in ["close","amount","adj_factor"]:j[c]=pd.to_numeric(j[c],errors="coerce")
             # Reject missing adjustments for in-scope products. Non-ETF rows

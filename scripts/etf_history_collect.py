@@ -195,7 +195,9 @@ def a_batch(start="20180801",limit=300):
             if cat=="missing_or_invalid_data":
                 with db:
                     db.execute("INSERT INTO etf_batch_retry VALUES(?,1) ON CONFLICT(d) DO UPDATE SET attempts=attempts+1",(day,))
-            if cat in ("permission","rate_limit") or sum(errors.values())>=5:break
+            # Data gaps are queued for retry; do not starve other sessions.
+            # The existing wall-clock and batch limits still bound this run.
+            if cat in ("permission","rate_limit"):break
     # SQL aggregation is linear in stored rows; coverage checks use the true
     # calendar and actual listing date, never infer a missing observation.
     import bisect

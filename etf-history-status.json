@@ -30,28 +30,28 @@
     "A": {
       "expectedProducts": 2127,
       "collectedProducts": 2127,
-      "latestExpectedSession": "20261210",
-      "productsThroughLatest": 2091,
-      "completeCalendarProducts": 980,
-      "priceRows": 1901779,
-      "calendarSessions": 2028,
-      "verifiedBatchSessions": 960,
+      "latestExpectedSession": "20261211",
+      "productsThroughLatest": 2085,
+      "completeCalendarProducts": 1462,
+      "priceRows": 2070355,
+      "calendarSessions": 2029,
+      "verifiedBatchSessions": 961,
       "remainingBatchSessions": 1068,
-      "newlyVerifiedSessions": 0,
-      "partiallySavedSessionsThisRun": 300,
+      "newlyVerifiedSessions": 1,
+      "partiallySavedSessionsThisRun": 299,
       "repairedFactorRowsThisRun": 0,
-      "pendingFactorRows": 1099,
+      "pendingFactorRows": 1267,
       "mode": "by_trade_date_partial_repair",
       "errors": {
-        "missing_or_invalid_data": 300
+        "missing_or_invalid_data": 299
       },
       "benchmarks": [
         {
           "code": "512890.SH",
           "status": {
             "first": "20190118",
-            "last": "20261210",
-            "rows": 1913,
+            "last": "20261211",
+            "rows": 1914,
             "state": "gaps"
           }
         },
@@ -59,8 +59,8 @@
           "code": "510300.SH",
           "status": {
             "first": "20180801",
-            "last": "20261210",
-            "rows": 2028,
+            "last": "20261211",
+            "rows": 2029,
             "state": "complete"
           }
         },
@@ -68,8 +68,8 @@
           "code": "510210.SH",
           "status": {
             "first": "20180801",
-            "last": "20261210",
-            "rows": 2027,
+            "last": "20261211",
+            "rows": 2028,
             "state": "gaps"
           }
         },
@@ -77,17 +77,17 @@
           "code": "159915.SZ",
           "status": {
             "first": "20180801",
-            "last": "20261210",
-            "rows": 2027,
+            "last": "20261211",
+            "rows": 2028,
             "state": "gaps"
           }
         }
       ]
     }
   },
-  "checkedAt": "2026-12-11T10:05:01.000966+00:00",
+  "checkedAt": "2026-12-11T14:04:52.677545+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "16512815510"
+  "archiveId": "16529889874"
 }

@@ -9,7 +9,7 @@
   "missingMarkets": [],
   "lowConstituentCoverage": [],
   "brokenBaskets": {},
-  "industryCoverage": 0.9961478715646629,
+  "industryCoverage": 0.9961473445977087,
   "industryLatestCoverage": 1.0,
   "industrySeries": 31,
   "industryMedian": 0.5051842717835282,
@@ -27,8 +27,8 @@
     "officialSourceCutoff": "20220929",
     "officialFilledObservations": 31944
   },
-  "industryMissingObservations": 36550,
-  "industryMissingStockCount": 606,
+  "industryMissingObservations": 36555,
+  "industryMissingStockCount": 610,
   "industryAmbiguousObservations": 0,
   "industryGapLargestCounts": [
     1848,
@@ -287,7 +287,7 @@
   },
   "industryLocalCoverageIdentifiable": false,
   "industryOverallThresholdMet": true,
-  "generatedAt": "2026-12-11T20:10:00.946362+08:00",
+  "generatedAt": "2026-12-11T20:45:39.330564+08:00",
   "state": "partial_pdf_model",
   "moduleAcceptance": {
     "marketAggregates": [

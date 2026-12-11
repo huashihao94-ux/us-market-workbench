@@ -22,6 +22,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from urllib.parse import quote
 import requests
+import tsm_financials
 
 ROOT = Path(__file__).resolve().parents[1]
 SYMBOLS = ROOT / "symbols.json"
@@ -757,6 +758,9 @@ def compute_market_cap(rec):
         eq=classes["A"]*1500+classes["B"]
         rec["shares"]=eq/100_000_000 if ticker=="BRK-B" else eq/1500/100_000_000
         note="A+B全部股本按1:1500经济权益折算，再乘该类别收盘价；公司总市值估算，非两类实际价格精确加总；股数披露日 "+share_date
+    elif ticker=="TSM":
+        if detail.get("tag")!="TSM_ADS_EQUIVALENT" or rec.get("adsRatio")!=5:return
+        note="全部普通股按5股/ADS折算乘美股收盘价；ADS溢价可能使估算不同于台湾上市市值；股数日期 "+share_date
     else:
         if detail.get("tag") not in ("EntityCommonStockSharesOutstanding","CommonStockSharesOutstanding"):
             return
@@ -803,10 +807,15 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--mode",choices=("full","prices"),default="full")
     parser.add_argument("--self-test",action="store_true")
+    parser.add_argument("--ticker",help="Refresh one tracked ticker and retain all other records")
     args=parser.parse_args()
     if args.self_test:
         self_test();return
     tickers=list(dict.fromkeys(selected_tickers()+list((load_file(OUT,{"stocks":{}}).get("stocks") or {}).keys())))
+    all_tickers=tickers[:]
+    if args.ticker:
+        if args.ticker.upper() not in tickers:raise ValueError("Ticker not tracked")
+        tickers=[args.ticker.upper()]
     if not tickers:
         raise RuntimeError("No tracked tickers")
     mapping=mappings()
@@ -821,7 +830,7 @@ def main():
         info=mapping.get(ticker)
         rec["name"]=info[0] if info else rec.get("name",ticker)
         rec["ticker"]=ticker
-        if args.mode=="full":
+        if args.mode=="full" and ticker!="TSM":
             cik=info[3] if info and len(info)>3 else None
             if cik:
                 try:
@@ -870,6 +879,8 @@ def main():
             errors.append(f"{ticker} price: {str(exc)[:90]}")
         if ticker=="CNQ":
             translate_cnq(rec)
+        if ticker=="TSM":
+            tsm_financials.apply(rec)
         fmeta=rec.get("financialMeta",{}).get("fields",{})
         if "fcf" in rec and (not fmeta.get("fcf",{}).get("start") or fmeta.get("cfo",{}).get("end")!=fmeta.get("capex",{}).get("end")):
             rec.pop("fcf",None)
@@ -882,10 +893,10 @@ def main():
             results[ticker]=rec
             print(ticker,"price",rec.get("price"),"report",rec.get("financialMeta",{}).get("updatedAt","—"),flush=True)
     out={"updatedAt":datetime.now(timezone.utc).isoformat(),
-         "mode":args.mode,"tracked":len(tickers),"stocks":results,
+         "mode":args.mode,"tracked":len(all_tickers),"stocks":results,
          "status":"ok" if not errors else "partial" if any(v.get("price") or v.get("financialMeta") for v in results.values()) else "unavailable",
          "errors":errors[:50],
-         "coverage":coverage_report(results,tickers),
+         "coverage":coverage_report(results,all_tickers),
          "notes":"价格是最新成功抓取的日线收盘价，可能延迟；eps为年度EPS；ttmEPS为独立计算的最新可得12个月EPS；marketCap单位亿美元；字段无值时不要假设为零。"}
     OUT.write_text(json.dumps(out,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
     countprice=sum(1 for t in tickers if results.get(t,{}).get("price"))

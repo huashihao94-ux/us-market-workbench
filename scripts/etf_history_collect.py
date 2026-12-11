@@ -123,9 +123,41 @@ def a_batch(start="20180801",limit=300):
     db.execute("CREATE TABLE IF NOT EXISTS etf_batch_retry(d TEXT PRIMARY KEY, attempts INTEGER NOT NULL)")
     retries=dict(db.execute("SELECT d,attempts FROM etf_batch_retry"))
     queue=sorted(pending,key=lambda d:retries.get(d,0)) if pending else list(reversed(days[-5:]))
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS etf_pending_factor(t TEXT,d TEXT,close REAL,amount REAL,PRIMARY KEY(t,d));
+    CREATE TABLE IF NOT EXISTS etf_factor_cache(t TEXT,d TEXT,factor REAL,PRIMARY KEY(t,d));
+    CREATE TABLE IF NOT EXISTS etf_factor_retry(t TEXT PRIMARY KEY,attempted TEXT);
+    """)
     errors={}
     started=time.monotonic()
     n=0
+    partial_days=0
+    repaired=0
+    # Repair exact-date factors per symbol across the full historical range,
+    # amortizing API calls across hundreds of missing dates.
+    repair_queue=list(db.execute("""SELECT p.t,COUNT(*) FROM etf_pending_factor p
+        LEFT JOIN etf_factor_retry r ON p.t=r.t
+        GROUP BY p.t ORDER BY COALESCE(MAX(r.attempted),''),COUNT(*) DESC LIMIT 100"""))
+    for code,_ in repair_queue:
+        if time.monotonic()-started>550:break
+        try:
+            f=query("fund_adj","ts_code,trade_date,adj_factor",ts_code=code,start_date=start,end_date=end)
+            f["trade_date"]=f.trade_date.astype(str)
+            f["adj_factor"]=pd.to_numeric(f["adj_factor"],errors="coerce")
+            if len(f)>=5000 or f.duplicated(["ts_code","trade_date"]).any() or not (f.ts_code==code).all():raise ValueError("invalid symbol factors")
+            f=f[(f.adj_factor>0)&f.adj_factor.map(math.isfinite)&f.trade_date.isin(days)]
+            with db:
+                db.executemany("INSERT OR REPLACE INTO etf_factor_cache VALUES(?,?,?)",[(code,str(x.trade_date),float(x.adj_factor)) for x in f.itertuples()])
+                pairs=list(db.execute("""SELECT p.t,p.d,p.close,p.amount,c.factor FROM etf_pending_factor p JOIN etf_factor_cache c ON p.t=c.t AND p.d=c.d WHERE p.t=?""",(code,)))
+                db.executemany("INSERT OR IGNORE INTO daily VALUES('A',?,?,?,?,?)",pairs)
+                db.executemany("DELETE FROM etf_pending_factor WHERE t=? AND d=?",[(x[0],x[1]) for x in pairs])
+                repaired+=len(pairs)
+        except Exception as e:
+            cat=safe(e);errors[cat]=errors.get(cat,0)+1
+            if cat in ("permission","rate_limit"):break
+        finally:
+            with db:db.execute("INSERT OR REPLACE INTO etf_factor_retry VALUES(?,?)",(code,dt.datetime.now(dt.timezone.utc).isoformat()))
+    print("A ETF exact-date pending rows repaired:",repaired,flush=True)
     for day in queue[:limit]:
         if time.monotonic()-started>2450:break
         try:
@@ -149,29 +181,35 @@ def a_batch(start="20180801",limit=300):
             # Keep all exchange-listed ETF records, including former members, so
             # a later catalog change cannot silently discard old observations.
             p=p[p.ts_code.astype(str).str.endswith((".SH",".SZ"))]
-            # Recover missing exact-day factors by symbol; never forward-fill or invent factors.
+            # Merge previously verified exact-date factors only. Missing factors
+            # remain missing; never substitute a neighboring date or 1.
             a["adj_factor"]=pd.to_numeric(a["adj_factor"],errors="coerce")
             good=a[(a.adj_factor>0)&a.adj_factor.map(math.isfinite)]
-            missing=sorted((set(p.ts_code.astype(str))&codes)-set(good.ts_code.astype(str)))
-            if missing:
-                print("A ETF exact-day factor fallback count:",day,len(missing),flush=True)
-            if len(missing)>40:raise ValueError("missing ETF adjustment")
-            for code in missing:
-                if time.monotonic()-started>2400:raise ValueError("missing ETF adjustment")
-                f=query("fund_adj","ts_code,trade_date,adj_factor",ts_code=code,start_date=day,end_date=day)
-                f["trade_date"]=f.trade_date.astype(str)
-                f["adj_factor"]=pd.to_numeric(f["adj_factor"],errors="coerce")
-                if len(f)!=1 or not (f.ts_code==code).all() or not (f.trade_date==day).all() or not ((f.adj_factor>0)&f.adj_factor.map(math.isfinite)).all():
-                    continue
-                a=pd.concat([a[a.ts_code!=code],f],ignore_index=True)
+            cached=list(db.execute("SELECT t,d,factor FROM etf_factor_cache WHERE d=?",(day,)))
+            saved=list(db.execute("SELECT t,d,factor FROM daily WHERE m='A' AND d=? AND factor>0",(day,)))
+            additional=pd.DataFrame(cached+saved,columns=["ts_code","trade_date","adj_factor"]).drop_duplicates(["ts_code","trade_date"])
+            a=pd.concat([good,additional[~additional.ts_code.isin(good.ts_code)]],ignore_index=True)
             j=p.merge(a,on=["ts_code","trade_date"],how="left",validate="one_to_one")
             for c in ["close","amount","adj_factor"]:j[c]=pd.to_numeric(j[c],errors="coerce")
             # Reject missing adjustments for in-scope products. Non-ETF rows
             # returned by the general fund endpoint must not block ETF ingestion.
             relevant=j[j.ts_code.isin(codes)]
             valid=(j.close>0)&(j.adj_factor>0)&(j.amount>=0)&j[["close","amount","adj_factor"]].apply(lambda x:x.map(math.isfinite)).all(axis=1)
-            if not valid.loc[relevant.index].all():raise ValueError("missing ETF adjustment")
-            j=j[valid]
+            # Preserve all validated rows before enforcing whole-session completeness.
+            # Persist raw observations with missing exact factors in a separate queue.
+            bad=relevant[~valid.loc[relevant.index]]
+            raw_ok=(bad.close>0)&(bad.amount>=0)&bad[["close","amount"]].apply(lambda x:x.map(math.isfinite)).all(axis=1)
+            pending=bad[raw_ok&~((bad.adj_factor>0)&bad.adj_factor.map(math.isfinite))]
+            accepted=j[valid]
+            with db:
+                db.executemany("INSERT OR REPLACE INTO daily VALUES(?,?,?,?,?,?)",[("A",str(x.ts_code),day,float(x.close),float(x.amount)*1000,float(x.adj_factor)) for x in accepted.itertuples()])
+                db.executemany("INSERT OR REPLACE INTO etf_pending_factor VALUES(?,?,?,?)",[(str(x.ts_code),day,float(x.close),float(x.amount)*1000) for x in pending.itertuples()])
+                db.executemany("DELETE FROM etf_pending_factor WHERE t=? AND d=?",[(str(x.ts_code),day) for x in accepted.itertuples()])
+            if not bad.empty:
+                partial_days+=1
+                print("A ETF partial session saved:",day,"valid",len(accepted),"invalid",len(bad),"queued factor rows",len(pending),flush=True)
+                raise ValueError("missing ETF adjustment")
+            j=accepted
             if j.empty:raise ValueError("empty valid join")
             have=set(j.ts_code.astype(str))
             if not {c for c in required if listed[c]<=day}.issubset(have):raise ValueError("missing baseline")
@@ -215,7 +253,7 @@ def a_batch(start="20180801",limit=300):
     return {"expectedProducts":len(codes),"collectedProducts":len(out),"latestExpectedSession":end,
       "productsThroughLatest":sum(r[2]==end for r in out),"completeCalendarProducts":sum(r[4]=="complete" for r in out),
       "priceRows":sum(r[3] for r in out),"calendarSessions":len(days),"verifiedBatchSessions":len(verified),
-      "remainingBatchSessions":len(days)-len(verified),"newlyVerifiedSessions":n,"mode":"by_trade_date",
+      "remainingBatchSessions":len(days)-len(verified),"newlyVerifiedSessions":n,"partiallySavedSessionsThisRun":partial_days,"repairedFactorRowsThisRun":repaired,"pendingFactorRows":db.execute("SELECT COUNT(*) FROM etf_pending_factor").fetchone()[0],"mode":"by_trade_date_partial_repair",
       "errors":errors,"benchmarks":[{"code":c,"status":next(({"first":r[1],"last":r[2],"rows":r[3],"state":r[4]} for r in out if r[0]==c),None)} for c in required]}
 
 try:

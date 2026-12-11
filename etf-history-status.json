@@ -32,15 +32,15 @@
       "collectedProducts": 2127,
       "latestExpectedSession": "20261211",
       "productsThroughLatest": 2085,
-      "completeCalendarProducts": 1462,
-      "priceRows": 2070355,
+      "completeCalendarProducts": 1592,
+      "priceRows": 2070736,
       "calendarSessions": 2029,
       "verifiedBatchSessions": 961,
       "remainingBatchSessions": 1068,
       "newlyVerifiedSessions": 0,
-      "partiallySavedSessionsThisRun": 298,
+      "partiallySavedSessionsThisRun": 300,
       "repairedFactorRowsThisRun": 0,
-      "pendingFactorRows": 1267,
+      "pendingFactorRows": 1268,
       "mode": "by_trade_date_partial_repair",
       "errors": {
         "missing_or_invalid_data": 300
@@ -85,9 +85,9 @@
       ]
     }
   },
-  "checkedAt": "2026-12-11T17:53:30.695798+00:00",
+  "checkedAt": "2026-12-11T21:29:52.003791+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "16555667181"
+  "archiveId": "16573986313"
 }

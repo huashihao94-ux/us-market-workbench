@@ -42,8 +42,13 @@ def bars(s,syms,end,adj):
                 day=dt.datetime.fromisoformat(b["t"].replace("Z","+00:00")).astimezone(NY).date().isoformat()
                 if day in result[t] or not START<=day<=end or not positive(b["c"]):raise DataError("invalid_bar")
                 if adj=="raw":
-                    if not positive(b["vw"]) or not math.isfinite(float(b["v"])) or float(b["v"])<0:raise DataError("invalid_turnover")
-                    result[t][day]=(float(b["c"]),float(b["v"])*float(b["vw"]))
+                    # A valid close may coexist with an unavailable VWAP. Preserve
+                    # the price, record unknown turnover as NULL (not zero).
+                    try:
+                        v=float(b["v"]);vw=float(b["vw"])
+                        amount=v*vw if math.isfinite(v) and v>=0 and positive(vw) else None
+                    except (ValueError,TypeError,KeyError):amount=None
+                    result[t][day]=(float(b["c"]),amount)
                 else:result[t][day]=float(b["c"])
         token=d.get("next_page_token")
         if not token:break
@@ -68,7 +73,8 @@ CREATE TABLE IF NOT EXISTS attempts(t TEXT PRIMARY KEY,day TEXT,state TEXT);
         if not key or not secret:raise DataError("missing_secret")
         sess=requests.Session()
         sess.headers.update({"APCA-API-KEY-ID":key,"APCA-API-SECRET-KEY":secret})
-        end=(dt.datetime.now(NY).date()-dt.timedelta(days=1)).isoformat()
+        now=dt.datetime.now(NY)
+        end=(now.date() if now.hour>=20 else now.date()-dt.timedelta(days=1)).isoformat()
         cal=get(sess,"https://paper-api.alpaca.markets/v2/calendar",{"start":START,"end":end})
         dates=sorted({r["date"] for r in cal})
         if len(dates)<2400:raise DataError("calendar_incomplete")
@@ -137,6 +143,7 @@ CREATE TABLE IF NOT EXISTS attempts(t TEXT PRIMARY KEY,day TEXT,state TEXT);
     finally:
         rows=[r for r in db.execute("SELECT t,first,last,rows,state FROM coverage") if r[0] in syms]
         latest=dates[-1] if dates else None
+        rep["missingTurnoverRows"]=db.execute("SELECT COUNT(*) FROM daily WHERE amount IS NULL").fetchone()[0]
         rep.update(expectedProducts=len(syms),collectedProducts=len(rows),completeCalendarProducts=sum(r[4]=="complete" and r[2]==latest for r in rows),productsThroughLatest=sum(r[2]==latest for r in rows),priceRows=sum(r[3] for r in rows),latestExpectedSession=latest,calendarSessions=len(dates),newlyPersistedProducts=n,historyStart=START,benchmarks=[{"code":t,"status":next((dict(first=r[1],last=r[2],rows=r[3],state=r[4]) for r in rows if r[0]==t),None)} for t in BASE])
         if syms and rep["completeCalendarProducts"]==len(syms):rep["state"]="history_complete"
         db.commit();db.close()

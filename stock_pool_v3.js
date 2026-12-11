@@ -14,6 +14,7 @@ const TYPE={giant:{name:"巨无霸",note:"市值超过5000亿美元，TTM PE分�
  small:{name:"小市值公司",note:"PS与未来3—5年PE估值"}};
 const BASE="https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/";
 const FALLBACK=[
+ ["Taiwan Semiconductor Manufacturing Co., Ltd.","TSM","台积电 臺積電 台積電 TSMC",1046179],
  ["Apple Inc.","AAPL","苹果",320193],["Microsoft Corporation","MSFT","微软",789019],
  ["NVIDIA Corporation","NVDA","英伟达",1045810],["Uber Technologies Inc.","UBER","优步",1543151],
  ["NerdWallet, Inc.","NRDS","NerdWallet",1625278],["Palantir Technologies","PLTR","帕兰提尔",1321655],
@@ -820,8 +821,8 @@ async function init(){
   }),
   getData("symbols.json").then(data=>{
    normalizeRows(data.rows||[]);
-   $("universeStatus").textContent="可搜索 "+universe.size.toLocaleString()+" 个股票代码，名称优先；数据覆盖不等于代码覆盖。";
-   render();if(picked)showSelection();
+   $("universeStatus").textContent="可搜索 "+universe.size.toLocaleString()+" 个股票代码，精确代码优先，其余名称优先；数据覆盖不等于代码覆盖。";
+   render();if(picked)showSelection();else if($("query").value.trim())drawResults();
   }).catch(()=>{
    $("universeStatus").textContent="当前使用常用股票名称目录，完整 SEC 列表暂无响应。";
   })
@@ -830,11 +831,11 @@ async function init(){
 function resultsFor(q){
  const raw=q.trim();q=raw.toLowerCase();if(!q)return [];
  const all=Array.from(universe.values());
- // If the user types an exact upper-case ticker (e.g. AMD), resolve that
+ // If the user types an exact ticker in any case (e.g. amd), resolve that
  // ticker before fuzzy company-name hits like Amdocs (DOX). Company names
  // such as Uber still take the regular name-first path.
  const exact=universe.get(raw.toUpperCase());
- if(exact&&raw===raw.toUpperCase()&&/^[A-Z0-9.^-]{1,10}$/.test(raw)){
+ if(exact&&/^[A-Z0-9.^-]{1,10}$/i.test(raw)){
   return [exact,...all.filter(x=>x.ticker!==exact.ticker&&
    ((x.name+" "+x.alias).toLowerCase().includes(q)||x.ticker.toLowerCase().includes(q)))].slice(0,10);
  }

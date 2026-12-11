@@ -1,0 +1,104 @@
+name: US ETF Alpaca private history
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/etf_us_history_collect.py'
+      - '.github/workflows/etf-us-history.yml'
+  schedule:
+    - cron: '13 0,4,8,12,16,20 * * *'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: etf-us-private-history
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'requests>=2.31,<3' tushare six pandas cryptography
+      - name: Restore latest authenticated US history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -eu
+          test "${#WORKBENCH_DATA_KEY}" -ge 32
+          mkdir -p "$RUNNER_TEMP/us-etf-restore"
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name=="private-etf-us-history" and .expired==false and .workflow_run.head_branch=="main") | .id' > "$RUNNER_TEMP/us-ids"
+          # The last published archive is the minimum acceptable restore.
+          previous=$(python -c 'import json,pathlib; p=pathlib.Path("etf-us-history-status.json"); print(json.loads(p.read_text()).get("priceRows",0) if p.exists() else 0)')
+          restored=0
+          while read -r id; do
+            test -n "$id" || continue
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/us-etf.zip" || continue
+            unzip -o -j "$RUNNER_TEMP/us-etf.zip" private-etf-us-history.enc -d "$RUNNER_TEMP/us-etf-restore" || continue
+            if python scripts/private_history_store.py decrypt "$RUNNER_TEMP/us-etf-restore/private-etf-us-history.enc" "$RUNNER_TEMP/etf-us-history.sqlite"; then
+              if python -c 'import sqlite3,sys,os; d=sqlite3.connect(os.path.join(os.environ["RUNNER_TEMP"],"etf-us-history.sqlite")); assert d.execute("SELECT COUNT(*) FROM daily").fetchone()[0]>=int(sys.argv[1])' "$previous"; then restored=1; break; fi
+            fi
+          done < "$RUNNER_TEMP/us-ids"
+          if [ "$restored" != 1 ] && { [ -s "$RUNNER_TEMP/us-ids" ] || [ "$previous" -gt 0 ]; }; then
+            echo "::error::Cannot restore US archive without regression"
+            exit 1
+          fi
+      - name: Collect real US ETF history (read-only)
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          US_ETF_GROUPS: '8'
+        run: |
+          python -m py_compile scripts/etf_us_history_collect.py
+          python -u scripts/etf_us_history_collect.py
+      - name: Authenticate and encrypt US database
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          if python -c 'import sqlite3,os; d=sqlite3.connect(os.path.join(os.environ["RUNNER_TEMP"],"etf-us-history.sqlite")); assert d.execute("SELECT COUNT(*) FROM daily").fetchone()[0]>0'; then
+            python scripts/private_history_store.py encrypt "$RUNNER_TEMP/etf-us-history.sqlite" "$RUNNER_TEMP/private-etf-us-history.enc"
+          fi
+      - uses: actions/upload-artifact@v4
+        id: archive
+        with:
+          name: private-etf-us-history
+          path: ${{ runner.temp }}/private-etf-us-history.enc
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Publish coverage metadata only
+        env:
+          ARCHIVE_ID: ${{ steps.archive.outputs.artifact-id }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for n in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            python - <<'PY'
+          import json,os,pathlib
+          p=pathlib.Path("etf-us-history-status.json")
+          d=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/p.name).read_text())
+          d["archiveId"]=os.environ.get("ARCHIVE_ID") or None
+          old=json.loads(p.read_text()) if p.exists() else {}
+          assert d.get("priceRows",0)>=old.get("priceRows",0),"Refusing coverage regression"
+          assert not d.get("priceRows") or d["archiveId"],"No encrypted archive"
+          p.write_text(json.dumps(d,indent=2,ensure_ascii=False))
+          PY
+            git add etf-us-history-status.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m 'Record independent US ETF encrypted history coverage'
+            if git push origin HEAD:main; then exit 0; fi
+            sleep "$((n*3))"
+          done
+          exit 1
+      - name: Reject a zero-progress first acquisition
+        run: python -c 'import json,os,pathlib; d=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"etf-us-history-status.json").read_text()); assert d["priceRows"]>0 and not d.get("failure"),d.get("failure","no actual data")'
+      - name: Remove private plaintext
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/etf-us-history.sqlite*

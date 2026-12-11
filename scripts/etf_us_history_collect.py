@@ -31,7 +31,7 @@ def get(s,url,p):
 def bars(s,syms,end,adj):
     result={t:{} for t in syms}
     p=dict(symbols=",".join(syms),timeframe="1Day",start=START,
-           end=dt.datetime.combine(dt.date.fromisoformat(end),dt.time(23,59,59),NY).isoformat(),
+           end=min(dt.datetime.combine(dt.date.fromisoformat(end),dt.time(23,59,59),NY),dt.datetime.now(NY)-dt.timedelta(minutes=30)).isoformat(),
            feed="sip",adjustment=adj,limit=10000,sort="asc")
     seen=set()
     while True:

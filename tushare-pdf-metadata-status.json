@@ -24,7 +24,7 @@
       "name": "农林牧渔",
       "rows": 184,
       "entryDates": 184,
-      "exitDates": 60,
+      "exitDates": 61,
       "earliest": "19920921",
       "failedFlags": []
     },
@@ -54,9 +54,9 @@
     },
     "801080.SI": {
       "name": "电子",
-      "rows": 704,
-      "entryDates": 704,
-      "exitDates": 174,
+      "rows": 709,
+      "entryDates": 709,
+      "exitDates": 177,
       "earliest": "19901219",
       "failedFlags": []
     },
@@ -102,9 +102,9 @@
     },
     "801150.SI": {
       "name": "医药生物",
-      "rows": 643,
-      "entryDates": 643,
-      "exitDates": 112,
+      "rows": 645,
+      "entryDates": 645,
+      "exitDates": 114,
       "earliest": "19890301",
       "failedFlags": []
     },
@@ -158,8 +158,8 @@
     },
     "801790.SI": {
       "name": "非银金融",
-      "rows": 99,
-      "entryDates": 99,
+      "rows": 101,
+      "entryDates": 101,
       "exitDates": 9,
       "earliest": "19930426",
       "failedFlags": []
@@ -200,7 +200,7 @@
       "name": "机械设备",
       "rows": 865,
       "entryDates": 865,
-      "exitDates": 230,
+      "exitDates": 231,
       "earliest": "19920805",
       "failedFlags": []
     },
@@ -214,8 +214,8 @@
     },
     "801750.SI": {
       "name": "计算机",
-      "rows": 428,
-      "entryDates": 428,
+      "rows": 429,
+      "entryDates": 429,
       "exitDates": 47,
       "earliest": "19921130",
       "failedFlags": []
@@ -224,7 +224,7 @@
       "name": "传媒",
       "rows": 177,
       "entryDates": 177,
-      "exitDates": 24,
+      "exitDates": 25,
       "earliest": "19930304",
       "failedFlags": []
     },
@@ -271,10 +271,10 @@
   },
   "listing": {
     "L": 5583,
-    "D": 345,
+    "D": 346,
     "P": 0
   },
-  "generatedAt": "2026-12-10T20:41:34.259656+08:00",
+  "generatedAt": "2026-12-11T20:33:43.504667+08:00",
   "issues": [
     "chinext100 2026-12: No monthly observations",
     "star50 2026-12: No monthly observations"

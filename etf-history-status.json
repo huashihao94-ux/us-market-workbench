@@ -37,10 +37,10 @@
       "calendarSessions": 2028,
       "verifiedBatchSessions": 960,
       "remainingBatchSessions": 1068,
-      "newlyVerifiedSessions": 4,
+      "newlyVerifiedSessions": 0,
       "mode": "by_trade_date",
       "errors": {
-        "missing_or_invalid_data": 268
+        "missing_or_invalid_data": 300
       },
       "benchmarks": [
         {
@@ -82,9 +82,9 @@
       ]
     }
   },
-  "checkedAt": "2026-12-10T21:41:29.275005+00:00",
+  "checkedAt": "2026-12-11T02:06:01.632081+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "16461784713"
+  "archiveId": "16480982038"
 }

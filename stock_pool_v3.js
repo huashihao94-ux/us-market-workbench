@@ -4,7 +4,7 @@
 const KEY="us-stock-watch-categories-v1", LIMIT=5000;
 const GROWTH_MIN_CAP=20, GROWTH_MAX_CAP=999, GROWTH_RATE=30;
 // These issuers require backend filing/FX/split normalization; never bypass it with raw browser SEC fields.
-const BACKEND_ONLY=new Set(["CRWD","AVGO","NVDA","CNQ","BRK-B","BRK-A","MU"]);
+const BACKEND_ONLY=new Set(["CRWD","AVGO","NVDA","CNQ","BRK-B","BRK-A","MU","TSM"]);
 const GROWTH_PE_MIN=70, GROWTH_PE_MAX=90;
 const CONSUMER_ROE_MIN=20;
 const TYPE={giant:{name:"巨无霸",note:"市值超过5000亿美元，TTM PE分档"},
@@ -59,6 +59,7 @@ function verifiedShares(r){
   const eq=c.A*1500+c.B;
   return eq/1e8/(ticker==="BRK-A"?1500:1);
  }
+ if(ticker==="TSM")return m?.tag==="TSM_ADS_EQUIVALENT"&&r?.adsRatio===5&&value(r?.shares)>0?value(r.shares):null;
  if(!["EntityCommonStockSharesOutstanding","CommonStockSharesOutstanding"].includes(m?.tag))return null;
  return value(r?.shares)>0?value(r.shares):null;
 }
@@ -726,6 +727,7 @@ function renderDetails(){
    cell("EBITDA近似值",value(r.ebitda),"亿美元",period(r,"ebitda")):"")+
   '</div><div class="note">数据来源：'+esc(secs)+
   '. 年度EPS、年报ROE、收入和净利润不一定是最近季度或TTM口径。'+
+  (r.reportCurrency==="TWD"?" 原财报币种TWD；ADS每份代表5股普通股；"+(r.fx?"按 "+esc(r.fx.date)+" 汇率 "+esc(r.fx.TWDperUSD)+" TWD/USD 统一折算美元；市值按ADS等价股数估算。":"汇率缺失，美元财务值不展示。"):"")+
   (r.reportCurrency==="CAD"?" 原财报币种CAD；"+(r.fx?"按 "+esc(r.fx.date)+" 央行汇率 "+esc(r.fx.CADperUSD)+" CAD/USD 统一折算美元（非美元原始财报）；TTM与年报均保留原期间。":"汇率缺失，美元财务值不展示。"):"")+
   (r.splitBasis?" EPS已按核实的拆股口径处理。":"")+
   (r.financialMeta?.fields?.companyFCF?.note?" 公司FCF口径："+esc(r.financialMeta.fields.companyFCF.note)+"。":"")+

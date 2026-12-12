@@ -46,7 +46,7 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
  <p id="coverage">尚未读取运行审计。</p>
  <ul id="gaps"></ul>
 </section>
-<section class="panel"><h2>正式 V2 修复验收</h2><p id="v2Validation">读取算法与真实数据验收结果…</p><ul id="v2Blockers"></ul><button type="button" id="reloadV2">刷新验收状态</button> <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-validation.yml" target="_blank" rel="noopener">查看实际运行记录</a></section>
+<section class="panel"><h2>正式 V2 修复验收</h2><p id="v2Validation">读取算法与真实数据验收结果…</p><p id="v2Remeasurement">读取真实行情重算结果…</p><p id="v2BulkProgress">读取批量历史数据采集进度…</p><a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-bulk.yml" target="_blank" rel="noopener">查看历史数据批量采集</a><ul id="v2Blockers"></ul><button type="button" id="reloadV2">刷新验收状态</button> <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-validation.yml" target="_blank" rel="noopener">查看实际运行记录</a></section>
 </main>
 <script>
 "use strict";
@@ -148,8 +148,20 @@ async function loadV2Validation(){
    byId("v2Blockers").replaceChildren(...Object.entries(v.endpointProbes||{}).map(([k,p])=>node("li",k+"："+(p.ok?"样本可读（"+p.rows+"行）":"样本未通过"))),...(v.blockers||[]).map(x=>node("li",x)));
  }catch(e){el.textContent="尚未发布本次正式 V2 验收结果；观察版名单不代表正式 V2。";}
 }
-byId("reloadV2").onclick=loadV2Validation;
+async function loadV2Progress(){
+ const rem=byId("v2Remeasurement"),bulk=byId("v2BulkProgress");
+ try{
+  const d=await fetchJson("smallcap-v2-remeasurement-status.json");
+  const x=d.latest;
+  rem.textContent="观察名单按 V2 成交规则重新测算："+percent(x.remeasuredObservationTarget)+" · 60 日年化波动 "+(x.annualizedVolatility*100).toFixed(4)+"% · 信号日 "+x.signal+"。仅为观察名单诊断，不是正式 V2 仓位。";
+ }catch(e){rem.textContent="重新测算结果尚未发布。";}
+ const groups=["finance-2022-2026","dividend-2022-2026","finance-2017-2021","finance-2012-2016","finance-2007-2011","finance-2002-2006"];
+ const data=await Promise.all(groups.map(g=>fetchJson("smallcap-v2-bulk-"+g+".json").catch(()=>null)));
+ bulk.textContent="历史数据分批采集："+data.map((d,i)=>groups[i]+" "+(d?d.collectedPartitions+"/"+d.expectedPartitions+" 分区":"暂无已发布检查点")).join("；")+"。采集完成不等于财报历史版本验收通过。";
+}
+byId("reloadV2").onclick=()=>{loadV2Validation();loadV2Progress();};
 loadV2Validation();
+loadV2Progress();
 try{if(sessionStorage.getItem(sessionKey))unlock()}catch{}
 </script>
 </body></html>

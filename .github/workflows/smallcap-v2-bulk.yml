@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/smallcap-v2-bulk.yml'
   schedule:
-    - cron: '13 */4 * * *'
+    - cron: '13 * * * *'
 permissions:
   actions: read
   contents: write

@@ -36,9 +36,9 @@ FEE = .001
 
 def target_exposure(returns):
     """Account warm-up and half-up 10-point rounding from the V2 guide."""
-    if len(returns) < 60:
+    if len(returns) < 60 or not all(isfinite(x) for x in list(returns)[-60:]):
         return 1., None
-    volatility = stdev(returns) * sqrt(252)
+    volatility = stdev(list(returns)[-60:]) * sqrt(252)
     raw = min(1., max(.2, .15 / volatility)) if volatility else 1.
     return floor(10 * raw + .5) / 10, volatility
 
@@ -74,7 +74,7 @@ def validate_plan(sessions, signals):
         raise ValueError("Start at the initial verified signal, without an invented account history")
 
 
-def replay_full_stock(sessions, signals):
+def replay_full_stock(sessions, signals, exposure_by_execution=None):
     """Return monthly V2 exposures and daily fee-after account audit."""
     validate_plan(sessions, signals)
     by_execution = {signal.execution:signal for signal in signals}
@@ -93,7 +93,9 @@ def replay_full_stock(sessions, signals):
         if signal:
             if set(signal.stocks) & session.delistings:
                 raise ValueError("An audited target contains a security delisted at execution")
-            buys, sells = reset_orders(holdings, cash, dict.fromkeys(signal.stocks, .05))
+            target = 1. if exposure_by_execution is None else exposure_by_execution[session.date]
+            if not .2 <= target <= 1.: raise ValueError('Invalid exposure')
+            buys, sells = reset_orders(holdings, cash, dict.fromkeys(signal.stocks, target/20))
         required = sum(buys.values()) * 1.10 * (1 + FEE)
         codes = set(holdings) | buys.keys() | sells.keys()
         marks = {}
@@ -131,10 +133,11 @@ def replay_full_stock(sessions, signals):
             raise ValueError(f"Invalid full-stock account on {session.date}")
         if session.date >= first_execution:
             returns.append(nav / previous_nav - 1)
-        daily.append(dict(date=session.date,nav=nav,cash=cash,fees=FEE*(sold+bought),
+        daily.append(dict(date=session.date,nav=nav,cash=cash,stockWeight=sum(holdings.values())/nav,
+                          dailyReturn=nav/previous_nav-1,holdings=holdings.copy(),buyOrders=buys.copy(),sellOrders=sells.copy(),fees=FEE*(sold+bought),
                           bought=bought,sold=sold,pendingBuy=sum(buys.values()),pendingSell=sum(sells.values())))
         previous_nav = nav
-        if session.date in by_signal:
+        if session.date in by_signal and exposure_by_execution is None:
             target,volatility = target_exposure(returns)
             monthly.append(dict(signal=session.date,execution=by_signal[session.date].execution,
                                 officialTarget=target,annualizedVolatility=volatility,
@@ -153,3 +156,25 @@ def compare_month(official, observation):
     return dict(signal=official["signal"],overlap=len(reference & observed),
                 onlyV2=sorted(reference-observed),onlyObservation=sorted(observed-reference),
                 exposureDifferencePoints=None if estimate is None else round((target-estimate)*100,8))
+
+
+def replay_both(sessions, signals):
+    """Use one official list and only the full account to set risk targets."""
+    monthly, full = replay_full_stock(sessions, signals)
+    targets = {m["execution"]:m["officialTarget"] for m in monthly}
+    _, risk = replay_full_stock(sessions, signals, targets)
+    return monthly, full, risk
+
+
+def direction(close, preclose, upper, lower, status, quoted, halted, prior_basis, date):
+    """PDF 12.2: status already mapped; None means unknown."""
+    if not quoted or halted or date.replace("-","") in ("20160104","20160107") or not isfinite(close) or close<=0:
+        return False,False
+    def boundary(price, sign):
+        if price is not None and isfinite(price) and price>0:
+            return close>=price-.0049 if sign>0 else close<=price+.0049
+        if status is not None: return False
+        if preclose is None or not isfinite(preclose) or preclose<=0:
+            raise ValueError("Cannot infer missing limit boundary")
+        return any(abs(close-floor(preclose*(1+sign*p)*100+.50000001)/100)<=.00001 for p in (.05,.10,.20,.30))
+    return bool(prior_basis and status not in (2,3) and not boundary(upper,1)), bool(status not in (5,6) and not boundary(lower,-1))

@@ -4,7 +4,9 @@ portfolio or allocation is published from this diagnostic."""
 import os,sys,json,datetime,sqlite3
 from pathlib import Path
 from tushare_data_center import query
-from private_history_store import encrypt
+from private_history_store import password_key
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+import zlib
 import pandas as pd
 TOKEN=os.environ["TUSHARE_TOKEN"]
 root=Path(sys.argv[1])
@@ -20,7 +22,6 @@ fields={
 }
 report={}
 with sqlite3.connect(db) as c:
-    c.execute("CREATE TABLE IF NOT EXISTS daily(d TEXT PRIMARY KEY, rows TEXT NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS source_data(endpoint TEXT, query_key TEXT, raw TEXT, PRIMARY KEY(endpoint,query_key))")
     def save(label,ep,params):
         try:
@@ -40,7 +41,6 @@ with sqlite3.connect(db) as c:
     for day in ["20020104","20050104","20091231","20131231"]:
         for ep,f in [("daily","ts_code,trade_date,close,pre_close,vol"),("daily_basic","ts_code,trade_date,total_mv"),("adj_factor","ts_code,trade_date,adj_factor")]:
             save(day+"_"+ep,ep,dict(trade_date=day,fields=f))
-        c.execute("INSERT OR REPLACE INTO daily VALUES(?,?)",(day,"[]"))
     c.commit()
     # Bulk quarter queries are only a speed/coverage probe; no assumption that
     # VIP returns every original and corrected version or all rows.
@@ -51,7 +51,12 @@ with sqlite3.connect(db) as c:
             params=dict(ts_code=code,fields=f)
             if ep!="dividend": params.update(start_date="20220101",end_date="20261211")
             save(code+"_"+ep,ep,params)
-encrypt(db,out)
+salt,nonce=os.urandom(16),os.urandom(12)
+raw=zlib.compress(db.read_bytes())
+key=password_key(salt)
+cipher=AESGCM(key).encrypt(nonce,raw,b'V2SRC1')
+assert AESGCM(key).decrypt(nonce,cipher,b'V2SRC1')==raw
+out.write_bytes(b'V2SRC1'+salt+nonce+cipher)
 Path("smallcap-v2-source-collection-status.json").write_text(json.dumps(dict(
     generatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),
     state="sample_collected",fullV2Verified=False,probes=report,

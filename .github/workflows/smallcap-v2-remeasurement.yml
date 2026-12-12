@@ -1,0 +1,90 @@
+name: Smallcap V2 remeasurement
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/smallcap-v2-remeasurement.yml'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: smallcap-v2-remeasurement
+  cancel-in-progress: false
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install tushare six pandas numpy scipy cryptography
+      - name: Restore authenticated current history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          id=$(python -c 'import json; print(json.load(open("tushare-backfill-status.json"))["archiveId"])')
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/history.zip"
+          unzip -oj "$RUNNER_TEMP/history.zip" private-tushare-history.enc -d "$RUNNER_TEMP"
+          python scripts/private_history_store.py decrypt "$RUNNER_TEMP/private-tushare-history.enc" "$RUNNER_TEMP/pdf-history.sqlite"
+      - name: Recompute observation-list account under V2 trading rules
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: python -u scripts/smallcap_v2_remeasure.py "$RUNNER_TEMP/pdf-history.sqlite"
+      - name: Publish diagnostic aggregates only
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add smallcap-v2-remeasurement-status.json
+          git commit -m 'ci: publish observation account remeasurement diagnostic'
+          for i in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/pdf-history.sqlite" "$RUNNER_TEMP/history.zip" "$RUNNER_TEMP/private-tushare-history.enc"
+  source-collection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install tushare six pandas numpy cryptography
+      - name: Collect raw source samples for full V2
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: python -u scripts/smallcap_v2_source_collection.py "$RUNNER_TEMP/v2-sources"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-smallcap-v2-source-sample
+          path: ${{ runner.temp }}/v2-sources/v2-sources.enc
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish source coverage metadata only
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add smallcap-v2-source-collection-status.json
+          git commit -m 'ci: publish V2 source sample diagnostics'
+          for i in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/v2-sources"

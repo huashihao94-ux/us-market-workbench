@@ -1,22 +1,22 @@
 {
   "group": "dividend-2022-2026",
   "mode": "dividend",
-  "generatedAt": "2026-12-12T19:21:11.932487+00:00",
+  "generatedAt": "2026-12-12T21:11:39.925440+00:00",
   "requestedStart": "2022-01-01",
   "requestedEnd": "2026-12-11",
   "expectedPartitions": 1806,
-  "collectedPartitions": 1600,
-  "remainingPartitions": 206,
-  "rawRows": 20476,
+  "collectedPartitions": 1806,
+  "remainingPartitions": 0,
+  "rawRows": 23893,
   "byEndpoint": {
     "dividend": {
-      "partitions": 1600,
-      "rows": 20476
+      "partitions": 1806,
+      "rows": 23893
     }
   },
   "latestCollected": "20261211",
   "errors": [],
   "fullV2Verified": false,
-  "state": "partial",
+  "state": "collected_not_verified",
   "note": "Pagination and raw collection only; original/corrected report versions, listing coverage, financial normalization and V2 selection still require verification."
 }

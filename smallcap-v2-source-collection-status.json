@@ -1,0 +1,212 @@
+{
+  "generatedAt": "2026-12-12T15:42:05.101735+00:00",
+  "state": "sample_collected",
+  "fullV2Verified": false,
+  "probes": {
+    "20020104_daily": {
+      "ok": true,
+      "rows": 1130,
+      "uniqueCodes": 1130
+    },
+    "20020104_daily_basic": {
+      "ok": true,
+      "rows": 1129,
+      "uniqueCodes": 1129
+    },
+    "20020104_adj_factor": {
+      "ok": true,
+      "rows": 1135,
+      "uniqueCodes": 1135
+    },
+    "20050104_daily": {
+      "ok": true,
+      "rows": 1345,
+      "uniqueCodes": 1345
+    },
+    "20050104_daily_basic": {
+      "ok": true,
+      "rows": 1344,
+      "uniqueCodes": 1344
+    },
+    "20050104_adj_factor": {
+      "ok": true,
+      "rows": 1348,
+      "uniqueCodes": 1348
+    },
+    "20091231_daily": {
+      "ok": true,
+      "rows": 1604,
+      "uniqueCodes": 1604
+    },
+    "20091231_daily_basic": {
+      "ok": true,
+      "rows": 1604,
+      "uniqueCodes": 1604
+    },
+    "20091231_adj_factor": {
+      "ok": true,
+      "rows": 1670,
+      "uniqueCodes": 1670
+    },
+    "20131231_daily": {
+      "ok": true,
+      "rows": 2352,
+      "uniqueCodes": 2352
+    },
+    "20131231_daily_basic": {
+      "ok": true,
+      "rows": 2352,
+      "uniqueCodes": 2352
+    },
+    "20131231_adj_factor": {
+      "ok": true,
+      "rows": 2464,
+      "uniqueCodes": 2464
+    },
+    "bulk_20260930_income": {
+      "ok": true,
+      "rows": 8735,
+      "uniqueCodes": 5600,
+      "repeatedCodePeriodRows": 3135
+    },
+    "000001.SZ_income": {
+      "ok": true,
+      "rows": 24,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 4
+    },
+    "000002.SZ_income": {
+      "ok": true,
+      "rows": 27,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 7
+    },
+    "600519.SH_income": {
+      "ok": true,
+      "rows": 26,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 6
+    },
+    "920002.BJ_income": {
+      "ok": true,
+      "rows": 18,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 2
+    },
+    "bulk_20260930_balancesheet": {
+      "ok": true,
+      "rows": 7000,
+      "uniqueCodes": 4836,
+      "repeatedCodePeriodRows": 2164
+    },
+    "000001.SZ_balancesheet": {
+      "ok": true,
+      "rows": 31,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 11
+    },
+    "000002.SZ_balancesheet": {
+      "ok": true,
+      "rows": 25,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 5
+    },
+    "600519.SH_balancesheet": {
+      "ok": true,
+      "rows": 25,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 5
+    },
+    "920002.BJ_balancesheet": {
+      "ok": true,
+      "rows": 15,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 1
+    },
+    "bulk_20260930_cashflow": {
+      "ok": true,
+      "rows": 5613,
+      "uniqueCodes": 5600,
+      "repeatedCodePeriodRows": 13
+    },
+    "000001.SZ_cashflow": {
+      "ok": true,
+      "rows": 26,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 6
+    },
+    "000002.SZ_cashflow": {
+      "ok": true,
+      "rows": 30,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 10
+    },
+    "600519.SH_cashflow": {
+      "ok": true,
+      "rows": 29,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 9
+    },
+    "920002.BJ_cashflow": {
+      "ok": true,
+      "rows": 20,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 6
+    },
+    "bulk_20260930_fina_indicator": {
+      "ok": true,
+      "rows": 6726,
+      "uniqueCodes": 5599,
+      "repeatedCodePeriodRows": 1127
+    },
+    "000001.SZ_fina_indicator": {
+      "ok": true,
+      "rows": 27,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 8
+    },
+    "000002.SZ_fina_indicator": {
+      "ok": true,
+      "rows": 27,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 8
+    },
+    "600519.SH_fina_indicator": {
+      "ok": true,
+      "rows": 27,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 8
+    },
+    "920002.BJ_fina_indicator": {
+      "ok": true,
+      "rows": 20,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 2
+    },
+    "000001.SZ_dividend": {
+      "ok": true,
+      "rows": 98,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 27
+    },
+    "000002.SZ_dividend": {
+      "ok": true,
+      "rows": 93,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 26
+    },
+    "600519.SH_dividend": {
+      "ok": true,
+      "rows": 91,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 34
+    },
+    "920002.BJ_dividend": {
+      "ok": true,
+      "rows": 21,
+      "uniqueCodes": 1,
+      "repeatedCodePeriodRows": 13
+    }
+  },
+  "note": "Encrypted raw source samples only; full market history, security identity, report-version completeness and replay are not yet verified."
+}

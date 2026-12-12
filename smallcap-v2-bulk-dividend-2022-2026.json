@@ -1,17 +1,17 @@
 {
   "group": "dividend-2022-2026",
   "mode": "dividend",
-  "generatedAt": "2026-12-12T17:19:03.709929+00:00",
+  "generatedAt": "2026-12-12T19:21:11.932487+00:00",
   "requestedStart": "2022-01-01",
   "requestedEnd": "2026-12-11",
   "expectedPartitions": 1806,
-  "collectedPartitions": 1200,
-  "remainingPartitions": 606,
-  "rawRows": 16159,
+  "collectedPartitions": 1600,
+  "remainingPartitions": 206,
+  "rawRows": 20476,
   "byEndpoint": {
     "dividend": {
-      "partitions": 1200,
-      "rows": 16159
+      "partitions": 1600,
+      "rows": 20476
     }
   },
   "latestCollected": "20261211",

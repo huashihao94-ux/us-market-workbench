@@ -1,0 +1,34 @@
+{
+  "group": "finance-2022-2026",
+  "mode": "finance",
+  "generatedAt": "2026-12-12T15:55:27.130351+00:00",
+  "requestedStart": "2022-01-01",
+  "requestedEnd": "2026-12-11",
+  "expectedPartitions": 76,
+  "collectedPartitions": 76,
+  "remainingPartitions": 0,
+  "rawRows": 621926,
+  "byEndpoint": {
+    "balancesheet_vip": {
+      "partitions": 19,
+      "rows": 144138
+    },
+    "cashflow_vip": {
+      "partitions": 19,
+      "rows": 168704
+    },
+    "fina_indicator_vip": {
+      "partitions": 19,
+      "rows": 164890
+    },
+    "income_vip": {
+      "partitions": 19,
+      "rows": 144194
+    }
+  },
+  "latestCollected": "20260930",
+  "errors": [],
+  "fullV2Verified": false,
+  "state": "collected_not_verified",
+  "note": "Pagination and raw collection only; original/corrected report versions, listing coverage, financial normalization and V2 selection still require verification."
+}

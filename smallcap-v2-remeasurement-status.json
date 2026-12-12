@@ -1,0 +1,88 @@
+{
+  "generatedAt": "2026-12-12T15:46:45.017762+00:00",
+  "mode": "observation_lists_v2_execution_diagnostic",
+  "fullV2Verified": false,
+  "officialTarget": null,
+  "firstSignal": "20260529",
+  "lastSignal": "20261130",
+  "latest": {
+    "signal": "20261130",
+    "execution": "20261201",
+    "observationTarget": 0.7,
+    "remeasuredObservationTarget": 0.7,
+    "annualizedVolatility": 0.20788466161163652,
+    "windowDays": 60
+  },
+  "months": [
+    {
+      "signal": "20260529",
+      "execution": "20260601",
+      "observationTarget": null,
+      "remeasuredObservationTarget": 1.0,
+      "annualizedVolatility": null,
+      "windowDays": 0
+    },
+    {
+      "signal": "20260630",
+      "execution": "20260701",
+      "observationTarget": null,
+      "remeasuredObservationTarget": 1.0,
+      "annualizedVolatility": null,
+      "windowDays": 21
+    },
+    {
+      "signal": "20260731",
+      "execution": "20260803",
+      "observationTarget": null,
+      "remeasuredObservationTarget": 1.0,
+      "annualizedVolatility": null,
+      "windowDays": 44
+    },
+    {
+      "signal": "20260831",
+      "execution": "20260901",
+      "observationTarget": 0.6,
+      "remeasuredObservationTarget": 0.6,
+      "annualizedVolatility": 0.24285480253592656,
+      "windowDays": 60
+    },
+    {
+      "signal": "20260930",
+      "execution": "20261008",
+      "observationTarget": 0.7,
+      "remeasuredObservationTarget": 0.7,
+      "annualizedVolatility": 0.21049885528070889,
+      "windowDays": 60
+    },
+    {
+      "signal": "20261030",
+      "execution": "20261102",
+      "observationTarget": 0.8,
+      "remeasuredObservationTarget": 0.8,
+      "annualizedVolatility": 0.18282612052791922,
+      "windowDays": 60
+    },
+    {
+      "signal": "20261130",
+      "execution": "20261201",
+      "observationTarget": 0.7,
+      "remeasuredObservationTarget": 0.7,
+      "annualizedVolatility": 0.20788466161163652,
+      "windowDays": 60
+    }
+  ],
+  "sessionCount": 126,
+  "coverage": {
+    "quoted": 5292,
+    "unquoted": 0,
+    "halted": 0,
+    "limitFallback": 0,
+    "missingPrior": 0
+  },
+  "caveats": [
+    "Uses regenerated observation lists, not formal V2 factor-selected lists.",
+    "Starts at recent observation history, not the required continuous 2014 account.",
+    "No verified historical code-change mapping; unknown suspend timing conservatively blocked; no separate status feed.",
+    "This diagnostic does not replace the published observation target or publish official V2 positions."
+  ]
+}

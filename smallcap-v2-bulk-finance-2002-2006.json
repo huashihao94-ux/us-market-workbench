@@ -1,0 +1,45 @@
+{
+  "group": "finance-2002-2006",
+  "mode": "finance",
+  "generatedAt": "2026-12-12T16:19:46.531554+00:00",
+  "requestedStart": "2002-01-01",
+  "requestedEnd": "2006-12-31",
+  "expectedPartitions": 80,
+  "collectedPartitions": 78,
+  "remainingPartitions": 2,
+  "rawRows": 127410,
+  "byEndpoint": {
+    "balancesheet_vip": {
+      "partitions": 20,
+      "rows": 32728
+    },
+    "cashflow_vip": {
+      "partitions": 18,
+      "rows": 8565
+    },
+    "fina_indicator_vip": {
+      "partitions": 20,
+      "rows": 57827
+    },
+    "income_vip": {
+      "partitions": 20,
+      "rows": 28290
+    }
+  },
+  "latestCollected": "20061231",
+  "errors": [
+    {
+      "endpoint": "cashflow_vip",
+      "date": "20020930",
+      "error": "Empty quarterly data"
+    },
+    {
+      "endpoint": "cashflow_vip",
+      "date": "20020331",
+      "error": "Empty quarterly data"
+    }
+  ],
+  "fullV2Verified": false,
+  "state": "partial",
+  "note": "Pagination and raw collection only; original/corrected report versions, listing coverage, financial normalization and V2 selection still require verification."
+}

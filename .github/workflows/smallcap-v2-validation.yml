@@ -1,0 +1,89 @@
+name: Smallcap V2 validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/smallcap_v2_*.py'
+      - 'scripts/test_smallcap_v2.py'
+      - '.github/workflows/smallcap-v2-validation.yml'
+permissions:
+  contents: write
+concurrency:
+  group: smallcap-v2-validation
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pandas numpy scipy tushare six
+      - name: Run deterministic V2 regression tests
+        id: tests
+        run: python -m unittest discover -s scripts -p test_smallcap_v2.py -v
+      - name: Audit actual source access, not simulated data
+        if: always() && steps.tests.outcome == 'success'
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          python - <<'PY'
+          import sys,os,json,datetime,pathlib
+          sys.path.insert(0,"scripts")
+          from tushare_data_center import query
+          token=os.environ["TUSHARE_TOKEN"]
+          tests=[
+            ("income","income",dict(ts_code="000001.SZ",start_date="20100101",end_date="20261211",fields="ts_code,ann_date,f_ann_date,end_date,report_type,n_income_attr_p,revenue,total_revenue,oper_cost")),
+            ("balance","balancesheet",dict(ts_code="000001.SZ",start_date="20100101",end_date="20261211",fields="ts_code,ann_date,f_ann_date,end_date,report_type,total_assets,total_hldr_eqy_exc_min_int")),
+            ("cash","cashflow",dict(ts_code="000001.SZ",start_date="20100101",end_date="20261211",fields="ts_code,ann_date,f_ann_date,end_date,report_type,n_cashflow_act")),
+            ("extra","fina_indicator",dict(ts_code="000001.SZ",start_date="20100101",end_date="20261211",fields="ts_code,ann_date,end_date,extra_item")),
+            ("dividend","dividend",dict(ts_code="000001.SZ",fields="ts_code,end_date,div_proc,cash_div_tax,base_share,base_date,record_date,ex_date,pay_date,imp_ann_date")),
+            ("old_daily","daily",dict(trade_date="20050104",fields="ts_code,trade_date,close,pre_close,vol")),
+            ("old_cap","daily_basic",dict(trade_date="20050104",fields="ts_code,trade_date,total_mv")),
+            ("old_adjustment","adj_factor",dict(trade_date="20050104",fields="ts_code,trade_date,adj_factor")),
+            ("beijing_daily","daily",dict(ts_code="920002.BJ",start_date="20260101",end_date="20261211",fields="ts_code,trade_date,close,pre_close,vol")),
+            ("limits","stk_limit",dict(trade_date="20261130",fields="ts_code,trade_date,up_limit,down_limit")),
+            ("suspension","suspend_d",dict(trade_date="20261130",fields="ts_code,trade_date,suspend_timing,suspend_type")),
+          ]
+          result={}
+          for name,ep,params in tests:
+              try:
+                  df=query(token,ep,**params)
+                  fields=params["fields"].split(",")
+                  missing=sorted(set(fields)-set(df))
+                  result[name]=dict(ok=not missing and len(df)>0,rows=len(df),missingColumns=missing,
+                      nullCounts={k:int(df[k].isna().sum()) for k in fields if k in df})
+                  if "end_date" in df and len(df):
+                      result[name]["reportPeriods"]=int(df.end_date.nunique())
+                      result[name]["rowsBeyondOnePerPeriod"]=int(len(df)-df.end_date.nunique())
+              except Exception as e:
+                  result[name]=dict(ok=False,error=str(e).replace(token,"[REDACTED]")[:300] if token else "TUSHARE_TOKEN missing")
+              print(name,result[name],flush=True)
+          out=dict(generatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                   algorithmTestsPassed=True,endpointProbes=result,fullV2Verified=False,
+                   blockers=["Endpoint sample access is not full historical coverage or PIT verification",
+                             "Need full normalized financial, dividend, identity, price and trading-state inputs",
+                             "Existing daily history starts in 2017, later than fixed 2014 account start",
+                             "No official V2 lists, exposure or backtest published by this job"])
+          pathlib.Path("smallcap-v2-validation-status.json").write_text(json.dumps(out,ensure_ascii=False,indent=2))
+          PY
+      - name: Publish aggregate validation only
+        if: steps.tests.outcome == 'success'
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add smallcap-v2-validation-status.json
+          git diff --cached --quiet && exit 0
+          git commit -m 'ci: publish smallcap V2 validation results'
+          for i in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1

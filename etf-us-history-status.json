@@ -1,29 +1,31 @@
 {
   "state": "partial",
   "source": "Alpaca SIP all-adjusted / raw VWAP x volume; Tushare ETF catalog",
-  "checkedAt": "2026-12-11T21:14:58.194613+00:00",
+  "checkedAt": "2026-12-12T01:39:29.524870+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "ordersSubmitted": false,
-  "errors": {},
+  "errors": {
+    "no_bars": 1
+  },
   "catalogState": "fresh",
   "missingTurnoverRows": 173810,
-  "expectedProducts": 4051,
-  "collectedProducts": 4050,
-  "completeCalendarProducts": 2987,
-  "productsThroughLatest": 4050,
-  "priceRows": 5297106,
-  "latestExpectedSession": "2026-12-10",
-  "calendarSessions": 2751,
-  "newlyPersistedProducts": 52,
+  "expectedProducts": 4057,
+  "collectedProducts": 4056,
+  "completeCalendarProducts": 567,
+  "productsThroughLatest": 799,
+  "priceRows": 5297913,
+  "latestExpectedSession": "2026-12-11",
+  "calendarSessions": 2752,
+  "newlyPersistedProducts": 799,
   "historyStart": "2016-01-01",
   "benchmarks": [
     {
       "code": "SPY",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-10",
-        "rows": 2751,
+        "last": "2026-12-11",
+        "rows": 2752,
         "state": "complete"
       }
     },
@@ -31,8 +33,8 @@
       "code": "BIL",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-10",
-        "rows": 2751,
+        "last": "2026-12-11",
+        "rows": 2752,
         "state": "complete"
       }
     },
@@ -40,11 +42,11 @@
       "code": "AGG",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-10",
-        "rows": 2751,
+        "last": "2026-12-11",
+        "rows": 2752,
         "state": "complete"
       }
     }
   ],
-  "archiveId": "16570656397"
+  "archiveId": "16589353481"
 }

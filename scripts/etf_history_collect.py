@@ -122,7 +122,10 @@ def a_batch(start="20180801",limit=300):
     # for late provider corrections. Older revisions require an explicit rebuild.
     db.execute("CREATE TABLE IF NOT EXISTS etf_batch_retry(d TEXT PRIMARY KEY, attempts INTEGER NOT NULL)")
     retries=dict(db.execute("SELECT d,attempts FROM etf_batch_retry"))
-    queue=sorted(pending,key=lambda d:retries.get(d,0)) if pending else list(reversed(days[-5:]))
+    # Reserve half the batch for oldest unresolved dates, avoiding repeated recent-date starvation.
+    ranked=sorted(pending,key=lambda d:(retries.get(d,0),d))
+    recent=sorted(pending,key=lambda d:(retries.get(d,0),-int(d)))
+    queue=list(dict.fromkeys(ranked[:max(1,limit//2)]+recent+ranked)) if pending else list(reversed(days[-5:]))
     db.executescript("""
     CREATE TABLE IF NOT EXISTS etf_pending_factor(t TEXT,d TEXT,close REAL,amount REAL,PRIMARY KEY(t,d));
     CREATE TABLE IF NOT EXISTS etf_factor_cache(t TEXT,d TEXT,factor REAL,PRIMARY KEY(t,d));
@@ -146,6 +149,9 @@ def a_batch(start="20180801",limit=300):
             f["adj_factor"]=pd.to_numeric(f["adj_factor"],errors="coerce")
             if len(f)>=5000 or f.duplicated(["ts_code","trade_date"]).any() or not (f.ts_code==code).all():raise ValueError("invalid symbol factors")
             f=f[(f.adj_factor>0)&f.adj_factor.map(math.isfinite)&f.trade_date.isin(days)]
+            requested={d for (d,) in db.execute("SELECT d FROM etf_pending_factor WHERE t=?",(code,))}
+            matched=requested & set(f.trade_date)
+            print("A ETF symbol factor repair:",code,"requested",len(requested),"valid returned",len(f),"exact matches",len(matched),flush=True)
             with db:
                 db.executemany("INSERT OR REPLACE INTO etf_factor_cache VALUES(?,?,?)",[(code,str(x.trade_date),float(x.adj_factor)) for x in f.itertuples()])
                 pairs=list(db.execute("""SELECT p.t,p.d,p.close,p.amount,c.factor FROM etf_pending_factor p JOIN etf_factor_cache c ON p.t=c.t AND p.d=c.d WHERE p.t=?""",(code,)))
@@ -154,6 +160,7 @@ def a_batch(start="20180801",limit=300):
                 repaired+=len(pairs)
         except Exception as e:
             cat=safe(e);errors[cat]=errors.get(cat,0)+1
+            print("A ETF symbol factor repair failed:",code,cat,type(e).__name__,flush=True)
             if cat in ("permission","rate_limit"):break
         finally:
             with db:db.execute("INSERT OR REPLACE INTO etf_factor_retry VALUES(?,?)",(code,dt.datetime.now(dt.timezone.utc).isoformat()))

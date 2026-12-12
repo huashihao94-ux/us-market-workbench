@@ -1,0 +1,102 @@
+name: Smallcap V2 bulk backfill
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/smallcap-v2-bulk.yml'
+  schedule:
+    - cron: '13 */4 * * *'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: smallcap-v2-bulk
+  cancel-in-progress: false
+jobs:
+  collect:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - { group: finance-2022-2026, mode: finance, start: '2022-01-01', end: '2026-12-11' }
+          - { group: dividend-2022-2026, mode: dividend, start: '2022-01-01', end: '2026-12-11' }
+          - { group: finance-2017-2021, mode: finance, start: '2017-01-01', end: '2021-12-31' }
+          - { group: finance-2012-2016, mode: finance, start: '2012-01-01', end: '2016-12-31' }
+          - { group: finance-2007-2011, mode: finance, start: '2007-01-01', end: '2011-12-31' }
+          - { group: finance-2002-2006, mode: finance, start: '2002-01-01', end: '2006-12-31' }
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Check whether this fixed range is already collected
+        id: check
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          p=pathlib.Path('smallcap-v2-bulk-'+os.environ['GROUP']+'.json')
+          done=p.exists() and json.loads(p.read_text()).get('state')=='collected_not_verified'
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('done='+str(done).lower()+'\n')
+          PY
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.done != 'true'
+        with:
+          python-version: '3.11'
+      - if: steps.check.outputs.done != 'true'
+        run: python -m pip install pandas numpy tushare six cryptography
+      - name: Restore most recent authenticated checkpoint
+        if: steps.check.outputs.done != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/v2-bulk"
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.name==\"private-v2-bulk-$GROUP\" and .expired==false) | [.id,.created_at] | @tsv" > "$RUNNER_TEMP/checkpoints"
+          id=$(sort -k2,2r "$RUNNER_TEMP/checkpoints" | head -1 | cut -f1)
+          if [ -n "$id" ]; then
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/checkpoint.zip"
+            unzip -oj "$RUNNER_TEMP/checkpoint.zip" v2-bulk.enc -d "$RUNNER_TEMP/v2-bulk"
+          fi
+      - name: Collect real raw partitions, preserving all reported versions
+        if: steps.check.outputs.done != 'true'
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          GROUP: ${{ matrix.group }}
+          MODE: ${{ matrix.mode }}
+          START: ${{ matrix.start }}
+          END: ${{ matrix.end }}
+        run: python -u scripts/smallcap_v2_bulk_collect.py --root "$RUNNER_TEMP/v2-bulk" --group "$GROUP" --mode "$MODE" --start "$START" --end "$END" --max-queries 400
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.done != 'true'
+        with:
+          name: private-v2-bulk-${{ matrix.group }}
+          path: ${{ runner.temp }}/v2-bulk/v2-bulk.enc
+          if-no-files-found: error
+          retention-days: 90
+      - name: Publish counts only, never raw licensed data
+        if: steps.check.outputs.done != 'true'
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add "smallcap-v2-bulk-$GROUP.json"
+          git diff --cached --quiet && exit 0
+          git commit -m "ci: V2 bulk checkpoint $GROUP"
+          for i in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/v2-bulk" "$RUNNER_TEMP/checkpoint.zip"

@@ -46,6 +46,7 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
  <p id="coverage">尚未读取运行审计。</p>
  <ul id="gaps"></ul>
 </section>
+<section class="panel"><h2>正式 V2 修复验收</h2><p id="v2Validation">读取算法与真实数据验收结果…</p><ul id="v2Blockers"></ul><button type="button" id="reloadV2">刷新验收状态</button> <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-validation.yml" target="_blank" rel="noopener">查看实际运行记录</a></section>
 </main>
 <script>
 "use strict";
@@ -138,6 +139,17 @@ byId("password").onkeydown=e=>{if(e.key==="Enter")unlock();};
 fetchJson("smallcap-observer-status.json").then(status=>{
  if(!unlocked)setMonths(status.months);
 }).catch(()=>{if(!months.length)byId("coverage").textContent="运行审计尚未发布或暂时无法读取。";});
+async function loadV2Validation(){
+ const el=byId("v2Validation");
+ try{
+   const v=await fetchJson("smallcap-v2-validation-status.json");
+   const probes=Object.values(v.endpointProbes||{});
+   el.textContent="算法样例测试："+(v.algorithmTestsPassed?"通过":"未通过")+" · 接口样本："+probes.filter(p=>p.ok).length+"/"+probes.length+" · 正式历史复现："+(v.fullV2Verified?"已验收":"未验收")+" · 更新时间："+(v.generatedAt||"未知");
+   byId("v2Blockers").replaceChildren(...Object.entries(v.endpointProbes||{}).map(([k,p])=>node("li",k+"："+(p.ok?"样本可读（"+p.rows+"行）":"样本未通过"))),...(v.blockers||[]).map(x=>node("li",x)));
+ }catch(e){el.textContent="尚未发布本次正式 V2 验收结果；观察版名单不代表正式 V2。";}
+}
+byId("reloadV2").onclick=loadV2Validation;
+loadV2Validation();
 try{if(sessionStorage.getItem(sessionKey))unlock()}catch{}
 </script>
 </body></html>

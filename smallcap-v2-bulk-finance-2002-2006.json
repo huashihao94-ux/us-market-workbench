@@ -1,7 +1,7 @@
 {
   "group": "finance-2002-2006",
   "mode": "finance",
-  "generatedAt": "2026-12-12T16:26:59.790153+00:00",
+  "generatedAt": "2026-12-12T17:20:45.550261+00:00",
   "requestedStart": "2002-01-01",
   "requestedEnd": "2006-12-31",
   "expectedPartitions": 80,

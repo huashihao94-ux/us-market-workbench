@@ -1,0 +1,160 @@
+{
+  "generatedAt": "2026-12-12T14:54:17.992992+00:00",
+  "algorithmTestsPassed": true,
+  "endpointProbes": {
+    "income": {
+      "ok": true,
+      "rows": 119,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "ann_date": 0,
+        "f_ann_date": 0,
+        "end_date": 0,
+        "report_type": 0,
+        "n_income_attr_p": 0,
+        "revenue": 0,
+        "total_revenue": 0,
+        "oper_cost": 119
+      },
+      "reportPeriods": 68,
+      "rowsBeyondOnePerPeriod": 51
+    },
+    "balance": {
+      "ok": true,
+      "rows": 100,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "ann_date": 0,
+        "f_ann_date": 0,
+        "end_date": 0,
+        "report_type": 0,
+        "total_assets": 0,
+        "total_hldr_eqy_exc_min_int": 0
+      },
+      "reportPeriods": 66,
+      "rowsBeyondOnePerPeriod": 34
+    },
+    "cash": {
+      "ok": true,
+      "rows": 94,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "ann_date": 0,
+        "f_ann_date": 0,
+        "end_date": 0,
+        "report_type": 0,
+        "n_cashflow_act": 0
+      },
+      "reportPeriods": 68,
+      "rowsBeyondOnePerPeriod": 26
+    },
+    "extra": {
+      "ok": true,
+      "rows": 100,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "ann_date": 0,
+        "end_date": 0,
+        "extra_item": 2
+      },
+      "reportPeriods": 56,
+      "rowsBeyondOnePerPeriod": 44
+    },
+    "dividend": {
+      "ok": true,
+      "rows": 98,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "end_date": 0,
+        "div_proc": 0,
+        "cash_div_tax": 42,
+        "base_share": 47,
+        "base_date": 48,
+        "record_date": 67,
+        "ex_date": 67,
+        "pay_date": 70,
+        "imp_ann_date": 67
+      },
+      "reportPeriods": 71,
+      "rowsBeyondOnePerPeriod": 27
+    },
+    "old_daily": {
+      "ok": true,
+      "rows": 1345,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "trade_date": 0,
+        "close": 0,
+        "pre_close": 0,
+        "vol": 0
+      }
+    },
+    "old_cap": {
+      "ok": true,
+      "rows": 1344,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "trade_date": 0,
+        "total_mv": 0
+      }
+    },
+    "old_adjustment": {
+      "ok": true,
+      "rows": 1348,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "trade_date": 0,
+        "adj_factor": 0
+      }
+    },
+    "beijing_daily": {
+      "ok": true,
+      "rows": 228,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "trade_date": 0,
+        "close": 0,
+        "pre_close": 0,
+        "vol": 0
+      }
+    },
+    "limits": {
+      "ok": true,
+      "rows": 5658,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "trade_date": 0,
+        "up_limit": 0,
+        "down_limit": 0
+      }
+    },
+    "suspension": {
+      "ok": true,
+      "rows": 5,
+      "missingColumns": [],
+      "nullCounts": {
+        "ts_code": 0,
+        "trade_date": 0,
+        "suspend_timing": 5,
+        "suspend_type": 0
+      }
+    }
+  },
+  "fullV2Verified": false,
+  "blockers": [
+    "Endpoint sample access is not full historical coverage or PIT verification",
+    "Need full normalized financial, dividend, identity, price and trading-state inputs",
+    "Existing daily history starts in 2017, later than fixed 2014 account start",
+    "No official V2 lists, exposure or backtest published by this job"
+  ]
+}

@@ -38,7 +38,7 @@
       "verifiedBatchSessions": 961,
       "remainingBatchSessions": 1068,
       "newlyVerifiedSessions": 0,
-      "partiallySavedSessionsThisRun": 298,
+      "partiallySavedSessionsThisRun": 300,
       "repairedFactorRowsThisRun": 0,
       "pendingFactorRows": 1268,
       "mode": "by_trade_date_partial_repair",
@@ -85,9 +85,9 @@
       ]
     }
   },
-  "checkedAt": "2026-12-12T09:46:02.234905+00:00",
+  "checkedAt": "2026-12-12T13:45:26.746498+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "16611930950"
+  "archiveId": "16620369788"
 }

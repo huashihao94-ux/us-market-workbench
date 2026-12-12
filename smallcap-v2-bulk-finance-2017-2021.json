@@ -1,0 +1,34 @@
+{
+  "group": "finance-2017-2021",
+  "mode": "finance",
+  "generatedAt": "2026-12-12T16:08:36.897589+00:00",
+  "requestedStart": "2017-01-01",
+  "requestedEnd": "2021-12-31",
+  "expectedPartitions": 80,
+  "collectedPartitions": 80,
+  "remainingPartitions": 0,
+  "rawRows": 603929,
+  "byEndpoint": {
+    "balancesheet_vip": {
+      "partitions": 20,
+      "rows": 136832
+    },
+    "cashflow_vip": {
+      "partitions": 20,
+      "rows": 125104
+    },
+    "fina_indicator_vip": {
+      "partitions": 20,
+      "rows": 199071
+    },
+    "income_vip": {
+      "partitions": 20,
+      "rows": 142922
+    }
+  },
+  "latestCollected": "20211231",
+  "errors": [],
+  "fullV2Verified": false,
+  "state": "collected_not_verified",
+  "note": "Pagination and raw collection only; original/corrected report versions, listing coverage, financial normalization and V2 selection still require verification."
+}

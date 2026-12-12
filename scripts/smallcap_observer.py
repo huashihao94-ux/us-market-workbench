@@ -89,7 +89,7 @@ def publish(months, key):
     ),ensure_ascii=False,indent=2),encoding="utf-8")
 
 
-def run(dbfile, backtest=False):
+def run(dbfile, backtest=False, capture_all=False):
     token, key = os.environ["TUSHARE_TOKEN"], os.environ["WORKBENCH_DATA_KEY"]
     db = sqlite3.connect(dbfile)
     days = [d for d, in db.execute("SELECT d FROM daily ORDER BY d")]
@@ -218,6 +218,8 @@ def run(dbfile, backtest=False):
     if backtest:
         report_backtest(months,adj,price_returns,year_start)
         return
+    if capture_all:
+        return months
     publish(months[-4:],key)
     print("OBSERVATION_MONTHS",[(m["signal"],len(m["stocks"]),m["observationTarget"]) for m in months],flush=True)
 

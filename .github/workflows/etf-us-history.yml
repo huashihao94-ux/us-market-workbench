@@ -53,7 +53,7 @@ jobs:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
-          US_ETF_GROUPS: '8'
+          US_ETF_GROUPS: '60'
         run: |
           python -m py_compile scripts/etf_us_history_collect.py
           python -u scripts/etf_us_history_collect.py

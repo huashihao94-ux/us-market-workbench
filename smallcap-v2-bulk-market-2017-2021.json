@@ -1,0 +1,30 @@
+{
+  "group": "market-2017-2021",
+  "mode": "market",
+  "generatedAt": "2026-12-13T08:52:32.460306+00:00",
+  "requestedStart": "2017-01-01",
+  "requestedEnd": "2021-12-31",
+  "expectedPartitions": 3651,
+  "collectedPartitions": 80,
+  "remainingPartitions": 3571,
+  "rawRows": 236088,
+  "byEndpoint": {
+    "adj_factor": {
+      "partitions": 26,
+      "rows": 79738
+    },
+    "daily": {
+      "partitions": 27,
+      "rows": 78813
+    },
+    "daily_basic": {
+      "partitions": 27,
+      "rows": 77537
+    }
+  },
+  "latestCollected": "20170215",
+  "errors": [],
+  "fullV2Verified": false,
+  "state": "partial",
+  "note": "Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification."
+}

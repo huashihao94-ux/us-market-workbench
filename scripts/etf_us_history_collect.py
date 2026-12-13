@@ -10,7 +10,7 @@ NY=ZoneInfo("America/New_York")
 BASE=("SPY","BIL","AGG")
 DEADLINE=time.monotonic()+2100
 BATCH=100
-GROUPS=int(os.getenv("US_ETF_GROUPS","8"))
+GROUPS=int(os.getenv("US_ETF_GROUPS","60"))
 class DataError(Exception):pass
 def positive(v):return math.isfinite(float(v)) and float(v)>0
 def safe(e):return str(e) if isinstance(e,DataError) else type(e).__name__
@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS repair_attempts(t TEXT PRIMARY KEY,attempted_at TEXT 
         retry=[t for t in syms if t not in fresh and (t not in cov or cov[t][0]!=end or cov[t][1]!="complete" or missing_amount.get(t,0)>0) and repair_at.get(t,"")<retry_cutoff]
         retry.sort(key=lambda t:(0 if t not in cov else 1 if cov[t][1]!="complete" else 2,repair_at.get(t,""),-missing_amount.get(t,0),t))
         # Only use spare capacity; no impact on new-symbol or new-session collection.
-        repair=retry[:min(BATCH,max(0,BATCH*GROUPS-len(todo)))]
+        repair=retry[:max(0,BATCH*GROUPS-len(todo))]
         todo.extend(repair)
         repair_set=set(repair)
         rep.update(freshQueueProducts=len(fresh),repairEligibleProducts=len(retry),repairQueuedProducts=len(repair),repairAttemptedProducts=0,turnoverRowsRecovered=0)

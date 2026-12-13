@@ -11,8 +11,8 @@ on:
         default: '600036.SH,600519.SH'
         required: true
       batch_size:
-        description: '每批补齐的交易日（1至200；默认200，不从头重复）'
-        default: '200'
+        description: '每批补齐的交易日（1至6000；默认6000，限时保存断点）'
+        default: '6000'
         required: true
   push:
     branches: [main]
@@ -101,7 +101,7 @@ jobs:
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           START: ${{ inputs.start || '20170101' }}
-          BATCH_SIZE: ${{ inputs.batch_size || '200' }}
+          BATCH_SIZE: ${{ inputs.batch_size || '6000' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -281,7 +281,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           START: ${{ inputs.start || '20170101' }}
-          BATCH_SIZE: ${{ inputs.batch_size || '200' }}
+          BATCH_SIZE: ${{ inputs.batch_size || '6000' }}
           CODES: ${{ inputs.codes || '600036.SH,600519.SH' }}
         shell: bash
         run: |

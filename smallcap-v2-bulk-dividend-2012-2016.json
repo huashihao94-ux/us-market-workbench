@@ -1,17 +1,17 @@
 {
   "group": "dividend-2012-2016",
   "mode": "dividend",
-  "generatedAt": "2026-12-13T09:15:55.624305+00:00",
+  "generatedAt": "2026-12-13T10:25:53.155051+00:00",
   "requestedStart": "2012-01-01",
   "requestedEnd": "2016-12-31",
   "expectedPartitions": 1827,
-  "collectedPartitions": 800,
-  "remainingPartitions": 1027,
-  "rawRows": 4845,
+  "collectedPartitions": 1200,
+  "remainingPartitions": 627,
+  "rawRows": 6985,
   "byEndpoint": {
     "dividend": {
-      "partitions": 800,
-      "rows": 4845
+      "partitions": 1200,
+      "rows": 6985
     }
   },
   "latestCollected": "20161231",

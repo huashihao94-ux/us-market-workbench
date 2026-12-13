@@ -38,12 +38,12 @@
       "verifiedBatchSessions": 961,
       "remainingBatchSessions": 1068,
       "newlyVerifiedSessions": 0,
-      "partiallySavedSessionsThisRun": 298,
+      "partiallySavedSessionsThisRun": 30,
       "repairedFactorRowsThisRun": 0,
       "pendingFactorRows": 1268,
       "mode": "by_trade_date_partial_repair",
       "errors": {
-        "missing_or_invalid_data": 300
+        "missing_or_invalid_data": 57
       },
       "benchmarks": [
         {
@@ -85,9 +85,9 @@
       ]
     }
   },
-  "checkedAt": "2026-12-13T02:08:11.070566+00:00",
+  "checkedAt": "2026-12-13T06:28:21.249983+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "16651902967"
+  "archiveId": "16661689472"
 }

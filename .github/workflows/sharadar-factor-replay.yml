@@ -1,0 +1,71 @@
+name: Sharadar historical factor replay
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sharadar-factor-replay.yml'
+      - 'scripts/sharadar_factor_replay.py'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: sharadar-factor-replay
+  cancel-in-progress: false
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Restore authenticated joined and price archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/factor-replay"
+          mkdir -p "$root"
+          restore_input() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion' | grep -Fx success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          restore_input 49163735396 sharadar-factor-joined-encrypted joined.enc joined.enc
+          restore_input 49108154412 sharadar-encrypted-stocks stocks.enc stocks.enc
+          restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
+      - name: Audit 312 monthly selections and actual execution returns
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m py_compile scripts/sharadar_factor_replay.py
+          python -u scripts/sharadar_factor_replay.py "$RUNNER_TEMP/factor-replay" private-factor-replay.enc | tee factor-replay-status.json
+          python -c 'import json; d=json.load(open("factor-replay-status.json")); assert d["stage"]=="preliminary_historical_replay" and d["expectedMonths"]==312 and 0<=d["contiguousMonths"]<=d["validMonths"]<=312'
+      - name: Publish encrypted derived replay and counts only
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add private-factor-replay.enc factor-replay-status.json
+          git diff --cached --quiet && exit 0
+          git commit -m "ci: encrypted factor historical replay diagnostic"
+          for i in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/factor-replay"

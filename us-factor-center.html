@@ -8,7 +8,7 @@ industry（FF48）, multiples: {pe,pb,ps,evEbitda},
 bars: [{date,rawClose,volume,adjClose}],
 monthlyAdjusted: {"YYYY-MM": 数值}</pre><p>periods 每项：{month, snapshot, returns: {证券ID: 持有月总收益}, spyReturn, rfReturn}。收益用小数，市值及成交额用美元；含退市收益和分红。输入方须验证月末交易日、全市场范围、各字段可得时间及数据授权。当前程序不会独立认证输入声明。</p><p>原型采用线性分位数、并列平均排名、稳定证券ID打破选股并列、连续交易日相邻复权价计算日收益；交易缺失、极端数据修订及执行细节仍待正式验收。</p></details></section>
 <section><h2>策略结构</h2><div class="grid"><div class="tile"><h3>价值</h3>四种估值倒数百分位平均，前10只。</div><div class="tile"><h3>动量</h3>12-1月累计涨幅，前10只。</div><div class="tile"><h3>低波动</h3>252交易日波动最低10只，FF48每行业最多1只。</div></div><p>共同门槛：NYSE市值70%分位、20日平均成交额500万美元、单季及TTM盈利为正。各组内部按波动率倒数加权，单股上限25%；三组各占三分之一，重复证券合并。</p></section>
-<section><h2>最新选股及目标权重</h2><p id="asof">有效信号日期：未接入</p><div id="legs" class="grid"></div><h3>合并目标组合</h3><label>研究本金（美元） <input type="number" id="capital" min="0" value="1000000"></label><div class="scroll" id="combined">暂无已核验输入</div></section>
+<section><h2>后台研究预览（非正式验收）</h2><p id="previewState" role="status">正在检查后台研究快照…</p><p class="muted">使用已有工作台独立查看密码读取加密的研究结果，无需上传文件。仅显示初步计算的名单与权重，尚非正式策略或交易建议。</p><label>独立查看密码 <input id="previewPassword" type="password" autocomplete="off"></label> <button id="previewLoad">读取最新研究结果</button><div id="previewLegs" class="grid"></div><h3>合并研究组合</h3><div class="scroll" id="previewCombined">尚未读取快照</div></section><section><h2>最新选股及目标权重（正式验收 / 本地输入）</h2><p id="asof">有效信号日期：未接入</p><div id="legs" class="grid"></div><h3>合并目标组合</h3><label>研究本金（美元） <input type="number" id="capital" min="0" value="1000000"></label><div class="scroll" id="combined">暂无已核验输入</div></section>
 <section><h2>历史回测对比</h2><p class="muted">月频总收益研究，暂不含交易成本或动态仓位；需独立核验完整数据及实际执行。缺失任何持有期收益则停止回测。</p><div class="scroll" id="results">暂无实际回测</div><div id="curve"></div></section>
 <section><h2>动态风控研究版</h2><p>独立于原始满仓组合。将来与投资决策中心的趋势、信用、市场宽度及金融条件信号联动；尚未形成经样本外检验的仓位规则，当前不输出动态仓位。</p></section>
 </main><script src="us-factor-engine.js"></script><script>
@@ -20,4 +20,40 @@ $("capital").oninput=renderCombined;
 $("file").onchange=async()=>{current=null;$("legs").replaceChildren();$("combined").textContent="暂无结果";$("results").textContent="暂无回测";$("curve").replaceChildren();$("asof").textContent="有效信号日期：未接入";try{const file=$("file").files[0];if(!file)return;const d=JSON.parse(await file.text());current=USFactor.select(d.snapshot);$("status").textContent="本机输入已通过原型计算检查；数据来源、完整性及月末时点尚需独立验收。";$("asof").textContent="输入信号日期："+current.asOf+"；统一候选池："+current.poolCount+"；NYSE市值门槛："+current.threshold.toLocaleString("en-US");for(const [k,items] of Object.entries(current.legs)){const div=document.createElement("div");div.className="tile";const h=document.createElement("h3");h.textContent=names[k];div.append(h);const inner=document.createElement("div");div.append(inner);table(inner,["证券","信号","权重"],items.map(x=>[x.ticker,k==="value"?pct(x.value):k==="momentum"?pct(x.momentum):pct(x.vol*Math.sqrt(252)),pct(x.weight)]));$("legs").append(div)}renderCombined();
 if(d.periods){try{const r=USFactor.backtest(d.periods);table($("results"),["策略","月数","年化","夏普","月末最大回撤"],Object.entries(r).map(([k,x])=>[names[k],x.months,pct(x.cagr),x.sharpe===null?"不足":x.sharpe.toFixed(2),pct(x.drawdown)]));draw(r)}catch(e){$("results").textContent="回测暂停："+e.message}}}catch(e){current=null;$("status").textContent="计算暂停："+e.message}};
 function draw(r){const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 700 270");svg.setAttribute("role","img");svg.setAttribute("aria-label","输入数据的累计净值");const keys=["triple","dual","SPY"],values=keys.flatMap(k=>[1,...r[k].curve.map(x=>x.nav)]),max=Math.max(...values,1.01),min=Math.min(...values,0.99),colors=["#27668e","#24775f","#9b6d35"];keys.forEach((k,i)=>{let a=[1,...r[k].curve.map(x=>x.nav)],p=document.createElementNS(ns,"polyline");p.setAttribute("points",a.map((y,j)=>(25+j*650/(a.length-1))+","+(240-(y-min)*210/(max-min))).join(" "));p.setAttribute("fill","none");p.setAttribute("stroke",colors[i]);p.setAttribute("stroke-width","2");svg.append(p);let label=document.createElementNS(ns,"text");label.setAttribute("x",25+i*210);label.setAttribute("y",18);label.setAttribute("fill",colors[i]);label.textContent=names[k];svg.append(label)});$("curve").append(svg)}
+</script><script>
+(function(){
+ const get=id=>document.getElementById(id), state=get("previewState"), key="workbench-view-session-v1";
+ const fmt=x=>(x*100).toFixed(2)+"%";
+ async function load(pw){
+   state.textContent="正在读取加密研究结果…";
+   get("previewLegs").replaceChildren();get("previewCombined").textContent="尚未读取快照";
+   try{
+    const res=await fetch("private-factor-preview.enc?v="+Date.now(),{cache:"no-store"});
+    if(!res.ok)throw Error("后台快照尚未生成或部署（HTTP "+res.status+"）");
+    const bytes=new Uint8Array(await res.arrayBuffer()), header=bytes.slice(0,37);
+    if(new TextDecoder().decode(header.slice(0,9))!=="SHARADAR1"||bytes.length<54)throw Error("快照格式不符");
+    const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw.trim()),"PBKDF2",false,["deriveKey"]);
+    const aes=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:header.slice(9,25),iterations:600000},k,{name:"AES-GCM",length:256},false,["decrypt"]);
+    const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:header.slice(25,37),additionalData:header},aes,bytes.slice(37));
+    const d=JSON.parse(new TextDecoder().decode(plain));
+    if(d.version!==1||d.stage!=="preliminary_research"||!/^\d{4}-\d{2}-\d{2}$/.test(d.asOf))throw Error("快照未通过格式检查");
+    const labels={value:"价值",momentum:"动量",lowvol:"低波动"}, map=new Map();
+    for(const k of Object.keys(labels)){
+     const rows=d.legs[k];if(!Array.isArray(rows)||rows.length!==10||new Set(rows.map(r=>r.ticker)).size!==10||rows.some(r=>typeof r.ticker!=="string"||!Number.isFinite(r.weight)||r.weight<=0||r.weight>.25000001)||Math.abs(rows.reduce((s,r)=>s+r.weight,0)-1)>1e-7)throw Error("名单或权重校验失败");
+    }
+    for(const [k,label] of Object.entries(labels)){
+      const div=document.createElement("div");div.className="tile";const h=document.createElement("h3");h.textContent=label;div.append(h);
+      const inner=document.createElement("div");div.append(inner);table(inner,["证券","研究权重"],d.legs[k].map(r=>[r.ticker,fmt(r.weight)]));get("previewLegs").append(div);
+      for(const r of d.legs[k]){const a=map.get(r.ticker)||{w:0,legs:[]};a.w+=r.weight/3;a.legs.push(label);map.set(r.ticker,a)}
+    }
+    table(get("previewCombined"),["证券","因子","组合研究权重"],[...map.entries()].sort((a,b)=>b[1].w-a[1].w).map(([t,r])=>[t,r.legs.join(" / "),fmt(r.w)]));
+    state.textContent="初步信号日期："+d.asOf+"；候选池："+d.poolCount+"；历史回测及证券身份仍待验收。";
+    try{sessionStorage.setItem(key,pw.trim())}catch{}
+    get("previewPassword").value="";
+   }catch(e){get("previewLegs").replaceChildren();get("previewCombined").textContent="未加载有效结果";state.textContent="读取未成功："+(e.name==="OperationError"?"请核对原工作台独立查看密码":e.message);}
+ }
+ get("previewLoad").onclick=()=>{const pw=get("previewPassword").value; if(!pw){state.textContent="请输入原工作台独立查看密码";return}load(pw)};
+ let pw="";try{pw=sessionStorage.getItem(key)||""}catch{}
+ if(pw)load(pw);else fetch("factor-preview-status.json?v="+Date.now(),{cache:"no-store"}).then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{state.textContent="后台已生成初步快照（"+d.asOf+"），使用原查看密码读取。"}).catch(()=>{state.textContent="后台研究快照尚未发布，正式回测仍待完成。"});
+})();
 </script></body></html>

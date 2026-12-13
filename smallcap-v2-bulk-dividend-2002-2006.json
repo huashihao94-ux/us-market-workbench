@@ -1,0 +1,22 @@
+{
+  "group": "dividend-2002-2006",
+  "mode": "dividend",
+  "generatedAt": "2026-12-13T08:41:21.310482+00:00",
+  "requestedStart": "2002-01-01",
+  "requestedEnd": "2006-12-31",
+  "expectedPartitions": 1826,
+  "collectedPartitions": 400,
+  "remainingPartitions": 1426,
+  "rawRows": 995,
+  "byEndpoint": {
+    "dividend": {
+      "partitions": 400,
+      "rows": 995
+    }
+  },
+  "latestCollected": "20061231",
+  "errors": [],
+  "fullV2Verified": false,
+  "state": "partial",
+  "note": "Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification."
+}

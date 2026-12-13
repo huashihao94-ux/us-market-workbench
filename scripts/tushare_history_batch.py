@@ -9,6 +9,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import time
 from pathlib import Path
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -100,8 +101,8 @@ def save_status(path, payload):
 
 
 def backfill(token, cache, status_file, start, end, batch_size):
-    if batch_size<1 or batch_size>200:
-        raise ValueError("batch size must be in [1, 200]")
+    if batch_size<1 or batch_size>6000:
+        raise ValueError("batch size must be in [1, 6000]")
     days=get_trade_days(token,start,end)
     db=sqlite3.connect(cache)
     try:
@@ -112,9 +113,11 @@ def backfill(token, cache, status_file, start, end, batch_size):
         missing=[d for d in days if d not in present]
         batch=missing[:batch_size]
         processed=[]
+        deadline=time.monotonic()+int(os.getenv('TUSHARE_HISTORY_SECONDS','1800'))
         print(f"Trade calendar={len(days)}, cached={before}, missing={len(missing)}, selected={len(batch)}",flush=True)
         try:
             for day in batch:
+                if time.monotonic()>=deadline:break
                 rows=fetch_one_day(token,day)
                 db.execute("INSERT OR REPLACE INTO daily (d,rows) VALUES (?,?)",
                            (day,json.dumps(rows,ensure_ascii=False,separators=(",",":"),allow_nan=False)))
@@ -167,7 +170,7 @@ def main():
     parser.add_argument("--status-file",default="tushare-backfill-status.json")
     parser.add_argument("--start",default="20170101")
     parser.add_argument("--end",default="")
-    parser.add_argument("--batch-size",type=int,default=20)
+    parser.add_argument("--batch-size",type=int,default=6000)
     args=parser.parse_args()
     token=os.environ.get("TUSHARE_TOKEN","").strip()
     if not token:raise RuntimeError("TUSHARE_TOKEN secret unavailable")

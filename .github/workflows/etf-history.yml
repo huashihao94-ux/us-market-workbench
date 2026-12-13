@@ -50,7 +50,7 @@ jobs:
       - name: Collect historical ETF records using existing secret
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
-          ETF_BATCH_DAYS: '300'
+          ETF_BATCH_DAYS: '6000'
         run: python -u scripts/etf_history_collect.py
       - name: Encrypt private database before upload
         env:

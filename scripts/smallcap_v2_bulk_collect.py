@@ -2,10 +2,10 @@
 A completed page walk is a collection milestone, NOT certification of PIT completeness.
 Encrypted SQLite archives are separate from the existing stock/ETF database.
 """
-import argparse, hashlib, json, os, sqlite3, datetime, zlib
+import argparse, hashlib, json, os, sqlite3, datetime, zlib, time
 from pathlib import Path
 import pandas as pd
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from private_history_store import password_key
 from tushare_data_center import query
 
@@ -22,28 +22,80 @@ FIELDS={
 "suspend_d":"ts_code,trade_date,suspend_timing,suspend_type"
 }
 MAGIC=b"V2BULK1"
+# Compatible with the existing V2BULK1 format, streaming to bound RAM.
+CHUNK=1024*1024
+HEADER=len(MAGIC)+28
 def restore(archive,db):
-    raw=archive.read_bytes()
-    if not raw.startswith(MAGIC): raise ValueError("Invalid archive format")
-    p=len(MAGIC); salt=raw[p:p+16]; nonce=raw[p+16:p+28]
-    db.write_bytes(zlib.decompress(AESGCM(password_key(salt)).decrypt(nonce,raw[p+28:],MAGIC)))
-    with sqlite3.connect(db) as c:
-        if c.execute("PRAGMA integrity_check").fetchone()[0]!="ok": raise ValueError("Invalid restored database")
+    tmp=db.with_suffix(".restore.tmp")
+    try:
+        with archive.open("rb") as src,tmp.open("wb") as dst:
+            header=src.read(HEADER)
+            if len(header)!=HEADER or not header.startswith(MAGIC): raise ValueError("Invalid archive format")
+            p=len(MAGIC); salt=header[p:p+16]; nonce=header[p+16:p+28]
+            remaining=archive.stat().st_size-HEADER-16
+            if remaining<=0: raise ValueError("Truncated archive")
+            src.seek(-16,os.SEEK_END);tag=src.read(16);src.seek(HEADER)
+            dec=Cipher(algorithms.AES(password_key(salt)),modes.GCM(nonce,tag)).decryptor()
+            dec.authenticate_additional_data(MAGIC)
+            unpack=zlib.decompressobj()
+            while remaining:
+                chunk=src.read(min(CHUNK,remaining))
+                if not chunk: raise ValueError("Truncated archive")
+                remaining-=len(chunk)
+                dst.write(unpack.decompress(dec.update(chunk)))
+            dst.write(unpack.decompress(dec.finalize()));dst.write(unpack.flush())
+            if not unpack.eof: raise ValueError("Incomplete archive stream")
+        with sqlite3.connect(tmp) as c:
+            if c.execute("PRAGMA integrity_check").fetchone()[0]!="ok": raise ValueError("Invalid restored database")
+        tmp.replace(db)
+    finally: tmp.unlink(missing_ok=True)
 def encrypt(db,archive):
     salt,nonce=os.urandom(16),os.urandom(12)
-    raw=zlib.compress(db.read_bytes(),3)
-    aes=AESGCM(password_key(salt))
-    packed=aes.encrypt(nonce,raw,MAGIC)
-    assert aes.decrypt(nonce,packed,MAGIC)==raw
+    key=password_key(salt)
+    enc=Cipher(algorithms.AES(key),modes.GCM(nonce)).encryptor()
+    enc.authenticate_additional_data(MAGIC)
+    pack=zlib.compressobj(3);orig=hashlib.sha256()
     tmp=archive.with_suffix(".tmp")
-    tmp.write_bytes(MAGIC+salt+nonce+packed)
-    tmp.replace(archive)
+    try:
+        with db.open("rb") as src,tmp.open("wb") as dst:
+            dst.write(MAGIC+salt+nonce)
+            while chunk:=src.read(CHUNK):
+                orig.update(chunk);dst.write(enc.update(pack.compress(chunk)))
+            dst.write(enc.update(pack.flush()));dst.write(enc.finalize());dst.write(enc.tag)
+        # Authenticate and hash decompressed bytes without holding the archive in RAM.
+        with tmp.open("rb") as src:
+            src.seek(-16,os.SEEK_END);tag=src.read(16);src.seek(HEADER)
+            dec=Cipher(algorithms.AES(key),modes.GCM(nonce,tag)).decryptor()
+            dec.authenticate_additional_data(MAGIC)
+            unpack=zlib.decompressobj();check=hashlib.sha256()
+            remaining=tmp.stat().st_size-HEADER-16
+            while remaining:
+                chunk=src.read(min(CHUNK,remaining))
+                if not chunk: raise ValueError("Truncated archive")
+                remaining-=len(chunk);check.update(unpack.decompress(dec.update(chunk)))
+            check.update(unpack.decompress(dec.finalize()));check.update(unpack.flush())
+            if not unpack.eof or check.digest()!=orig.digest():raise ValueError("Archive roundtrip mismatch")
+        tmp.replace(archive)
+    finally: tmp.unlink(missing_ok=True)
+
+# Official documented page caps where confirmed. Keep conservative defaults
+# for endpoints without a documented cap; always walk to an empty page.
+PAGE_LIMIT={"daily":6000,"daily_basic":6000,"stk_limit":5800,"suspend_d":5000}
+# Two independent runners, each at most ~120 new calls/min; reserve capacity
+# for ETF and other jobs using the same token. Shared query retries also paced.
+_next_bulk=0.0
+def bulk_query(token,ep,**params):
+    global _next_bulk
+    now=time.monotonic()
+    if _next_bulk>now:time.sleep(_next_bulk-now)
+    _next_bulk=time.monotonic()+0.50
+    return query(token,ep,**params)
 
 def pagewalk(token,ep,params):
     """Preserve duplicate raw records; detect ignored offset instead of silently truncating."""
     offset=0; pages=[]; seen=set()
     for _ in range(100):
-        d=query(token,ep,**params,fields=FIELDS[ep],limit=2000,offset=offset)
+        d=bulk_query(token,ep,**params,fields=FIELDS[ep],limit=PAGE_LIMIT.get(ep,2000),offset=offset)
         missing=set(FIELDS[ep].split(","))-set(d.columns)
         if missing: raise ValueError("missing columns "+str(sorted(missing)))
         if d.empty: return pd.concat(pages,ignore_index=True) if pages else d
@@ -63,6 +115,7 @@ def main():
     p.add_argument("--start",required=True);p.add_argument("--end",required=True)
     p.add_argument("--mode",choices=["finance","dividend","market","execution"],default="finance")
     p.add_argument("--max-queries",type=int,default=400)
+    p.add_argument("--max-seconds",type=int,default=2100)
     a=p.parse_args(); root=Path(a.root);root.mkdir(parents=True,exist_ok=True)
     db=root/"v2-bulk.sqlite";arc=root/"v2-bulk.enc";status=Path("smallcap-v2-bulk-"+a.group+".json")
     token=os.environ["TUSHARE_TOKEN"]
@@ -83,7 +136,7 @@ def main():
         if not dates or len(dates)>=6000 or dates[0]<start or dates[-1]>stop or not (cal.is_open.astype(str)=="1").all(): raise ValueError("Invalid source trading calendar")
         endpoints=("daily","daily_basic","adj_factor") if a.mode=="market" else ("stk_limit","suspend_d")
         tasks=[(ep,d,dict(trade_date=d)) for d in dates for ep in endpoints]
-    errors=[]; processed=0
+    errors=[]; processed=0; started=time.monotonic(); budget_hit=False
     with sqlite3.connect(db) as c:
         c.execute("CREATE TABLE IF NOT EXISTS source_data(endpoint TEXT, query_key TEXT, raw TEXT, rows INTEGER, codes INTEGER, PRIMARY KEY(endpoint,query_key))")
         c.execute("CREATE TABLE IF NOT EXISTS failed_partitions(endpoint TEXT, query_key TEXT, attempts INTEGER, PRIMARY KEY(endpoint,query_key))")
@@ -91,7 +144,8 @@ def main():
         # Do not let a persistent source gap starve later historical partitions.
         for ep,d,params in sorted(tasks,key=lambda t:retry_counts.get((t[0],t[1]),0)):
             if c.execute("SELECT 1 FROM source_data WHERE endpoint=? AND query_key=?",(ep,d)).fetchone(): continue
-            if processed>=a.max_queries: break
+            if processed>=a.max_queries or time.monotonic()-started>=a.max_seconds:
+                budget_hit=True;break
             processed+=1
             try:
                 f=pagewalk(token,ep,params)
@@ -109,12 +163,12 @@ def main():
                 c.commit()
                 errors.append(dict(endpoint=ep,date=d,error=str(e).replace(token,"[REDACTED]")[:220]))
                 print("FAILED",ep,d,errors[-1]["error"],flush=True)
-                if len(errors)>=8:break
+                if len(errors)>=8 or any(x in errors[-1]['error'].lower() for x in ('rate limit','too many requests','每分钟','频次','频率','429')):break
         records={(e,d):(r,n) for e,d,r,n in c.execute("SELECT endpoint,query_key,rows,codes FROM source_data")}
     done=[(e,d) for e,d,_ in tasks if (e,d) in records]
     encrypt(db,arc)
     result=dict(group=a.group,mode=a.mode,generatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        requestedStart=a.start,requestedEnd=a.end,expectedPartitions=len(tasks),collectedPartitions=len(done),
+        requestedStart=a.start,requestedEnd=a.end,attemptedThisRun=processed,collectionSeconds=round(time.monotonic()-started,1),budgetHit=budget_hit,expectedPartitions=len(tasks),collectedPartitions=len(done),
         remainingPartitions=len(tasks)-len(done),rawRows=sum(records[k][0] for k in done),
         byEndpoint={ep:{"partitions":sum(k[0]==ep for k in done),"rows":sum(records[k][0] for k in done if k[0]==ep)} for ep in sorted(set(t[0] for t in tasks))},
         latestCollected=max((d for e,d in done),default=None),errors=errors,fullV2Verified=False,

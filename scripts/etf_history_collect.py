@@ -152,10 +152,20 @@ def a_batch(start="20180801",limit=6000):
     for code,_ in repair_queue:
         if time.monotonic()-started>550:break
         try:
-            f=query("fund_adj","ts_code,trade_date,adj_factor",ts_code=code,start_date=start,end_date=end)
+            pages=[];seen=set();offset=0
+            for _ in range(100):
+                page=query("fund_adj","ts_code,trade_date,adj_factor",ts_code=code,start_date=start,end_date=end,limit=2000,offset=offset)
+                if page.empty:break
+                ids=set(zip(page.ts_code.astype(str),page.trade_date.astype(str)))
+                if len(ids)!=len(page) or ids&seen:raise ValueError("factor pagination repeated rows")
+                seen.update(ids);pages.append(page);offset+=len(page)
+                if len(page)<2000:break
+            else:raise ValueError("factor pagination bound")
+            if not pages:raise ValueError("empty factors")
+            f=pd.concat(pages,ignore_index=True)
             f["trade_date"]=f.trade_date.astype(str)
             f["adj_factor"]=pd.to_numeric(f["adj_factor"],errors="coerce")
-            if len(f)>=2000 or f.duplicated(["ts_code","trade_date"]).any() or not (f.ts_code==code).all():raise ValueError("invalid symbol factors")
+            if f.duplicated(["ts_code","trade_date"]).any() or not (f.ts_code==code).all():raise ValueError("invalid symbol factors")
             f=f[(f.adj_factor>0)&f.adj_factor.map(math.isfinite)&f.trade_date.isin(days)]
             requested={d for (d,) in db.execute("SELECT d FROM etf_pending_factor WHERE t=?",(code,))}
             matched=requested & set(f.trade_date)

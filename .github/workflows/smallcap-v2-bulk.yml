@@ -17,7 +17,7 @@ jobs:
   collect:
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         include:
           - { group: finance-2022-2026, mode: finance, start: '2022-01-01', end: '2026-12-11' }
@@ -39,7 +39,7 @@ jobs:
           - { group: finance-2007-2011, mode: finance, start: '2007-01-01', end: '2011-12-31' }
           - { group: finance-2002-2006, mode: finance, start: '2002-01-01', end: '2006-12-31' }
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,8 +88,8 @@ jobs:
         run: |
           python -m py_compile scripts/smallcap_v2_bulk_collect.py
           batch=400
-          if [ "$MODE" = market ] || [ "$MODE" = execution ]; then batch=80; fi
-          python -u scripts/smallcap_v2_bulk_collect.py --root "$RUNNER_TEMP/v2-bulk" --group "$GROUP" --mode "$MODE" --start "$START" --end "$END" --max-queries "$batch"
+          if [ "$MODE" = market ] || [ "$MODE" = execution ]; then batch=6000; fi
+          python -u scripts/smallcap_v2_bulk_collect.py --root "$RUNNER_TEMP/v2-bulk" --group "$GROUP" --mode "$MODE" --start "$START" --end "$END" --max-queries "$batch" --max-seconds 2100
       - uses: actions/upload-artifact@v4
         if: steps.check.outputs.done != 'true'
         with:

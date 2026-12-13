@@ -39,15 +39,17 @@
       "unfilteredCatalogProducts": 2127,
       "scopeExcludedProducts": 383,
       "calendarSessions": 2029,
-      "verifiedBatchSessions": 1261,
-      "remainingBatchSessions": 768,
-      "newlyVerifiedSessions": 300,
+      "verifiedBatchSessions": 1560,
+      "remainingBatchSessions": 469,
+      "newlyVerifiedSessions": 299,
       "partiallySavedSessionsThisRun": 0,
       "repairedFactorRowsThisRun": 0,
       "pendingFactorRows": 0,
       "archivedPendingFactorRows": 1268,
       "mode": "by_trade_date_partial_repair",
-      "errors": {},
+      "errors": {
+        "missing_or_invalid_data": 1
+      },
       "benchmarks": [
         {
           "code": "512890.SH",
@@ -88,9 +90,9 @@
       ]
     }
   },
-  "checkedAt": "2026-12-13T08:25:56.268052+00:00",
+  "checkedAt": "2026-12-13T09:59:16.662549+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "16666082014"
+  "archiveId": "16669451957"
 }

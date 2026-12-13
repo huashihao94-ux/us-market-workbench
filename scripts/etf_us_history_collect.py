@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS catalog(t TEXT PRIMARY KEY,listed TEXT,info TEXT);
 CREATE TABLE IF NOT EXISTS calendar(d TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS coverage(t TEXT PRIMARY KEY,first TEXT,last TEXT,rows INTEGER,state TEXT,checked TEXT);
 CREATE TABLE IF NOT EXISTS attempts(t TEXT PRIMARY KEY,day TEXT,state TEXT);
+CREATE TABLE IF NOT EXISTS repair_attempts(t TEXT PRIMARY KEY,attempted_at TEXT NOT NULL);
 """)
     rep=dict(state="partial",source="Alpaca SIP all-adjusted / raw VWAP x volume; Tushare ETF catalog",checkedAt=dt.datetime.now(dt.timezone.utc).isoformat(),rawDataPublished=False,dashboardReady=False,ordersSubmitted=False,errors={})
     syms={}
@@ -113,8 +114,28 @@ CREATE TABLE IF NOT EXISTS attempts(t TEXT PRIMARY KEY,day TEXT,state TEXT);
         # repeated failures on the same date only, so one missing symbol cannot block.
         todo=[t for t in syms if attempted.get(t)!=end and (t not in cov or cov[t][0]!=end or cov[t][1]!="complete")]
         todo.sort(key=lambda t:(0 if t in BASE else 1,0 if t not in cov else 1,cov.get(t,("",))[0],t))
+        # A failed or gapped symbol must not be frozen until the next market session.
+        # Allow a bounded repair batch per run, at most once per symbol per 24h.
+        # Also revisit known missing turnover even when its price calendar is complete.
+        retry_cutoff=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=24)).isoformat()
+        repair_at=dict(db.execute("SELECT t,attempted_at FROM repair_attempts"))
+        missing_amount={t:n for t,n in db.execute("SELECT t,COUNT(*) FROM daily WHERE amount IS NULL GROUP BY t")}
+        fresh=set(todo)
+        retry=[t for t in syms if t not in fresh and (t not in cov or cov[t][0]!=end or cov[t][1]!="complete" or missing_amount.get(t,0)>0) and repair_at.get(t,"")<retry_cutoff]
+        retry.sort(key=lambda t:(0 if t not in cov else 1 if cov[t][1]!="complete" else 2,repair_at.get(t,""),-missing_amount.get(t,0),t))
+        # Only use spare capacity; no impact on new-symbol or new-session collection.
+        repair=retry[:min(BATCH,max(0,BATCH*GROUPS-len(todo)))]
+        todo.extend(repair)
+        repair_set=set(repair)
+        rep.update(freshQueueProducts=len(fresh),repairEligibleProducts=len(retry),repairQueuedProducts=len(repair),repairAttemptedProducts=0,turnoverRowsRecovered=0)
+        print("US queues: fresh",len(fresh),"repair eligible",len(retry),"repair queued",len(repair),flush=True)
         for i in range(0,min(len(todo),BATCH*GROUPS),BATCH):
             group=todo[i:i+BATCH]
+            retrying=[t for t in group if t in repair_set]
+            if retrying:
+                stamp=dt.datetime.now(dt.timezone.utc).isoformat()
+                with db:db.executemany("INSERT OR REPLACE INTO repair_attempts VALUES(?,?)",[(t,stamp) for t in retrying])
+                rep["repairAttemptedProducts"]+=len(retrying)
             try:
                 raw=bars(sess,group,end,"raw")
                 adj=bars(sess,group,end,"all")
@@ -123,7 +144,8 @@ CREATE TABLE IF NOT EXISTS attempts(t TEXT PRIMARY KEY,day TEXT,state TEXT);
                 print("US batch interrupted:",cat,flush=True);break
             for t in group:
                 r,a=raw[t],adj[t]
-                old_dates={d for (d,) in db.execute("SELECT d FROM daily WHERE t=?",(t,))}
+                old_values={d:(c,amount) for d,c,amount in db.execute("SELECT d,close,amount FROM daily WHERE t=?",(t,))}
+                old_dates=set(old_values)
                 expected={d for d in dates if d>=max(START,syms[t])}
                 if not r or set(r)!=set(a) or not set(r).issubset(date_set) or not old_dates.issubset(r):
                     state="no_bars" if not r else "unmatched_or_regression"
@@ -131,9 +153,20 @@ CREATE TABLE IF NOT EXISTS attempts(t TEXT PRIMARY KEY,day TEXT,state TEXT);
                     with db:db.execute("INSERT OR REPLACE INTO attempts VALUES(?,?,?)",(t,end,state))
                     continue
                 state="complete" if set(r)==expected else "gaps"
+                # Preserve an already authenticated turnover value if the new
+                # response omits it and the raw close is unchanged. Never infer
+                # missing amounts from adjacent dates or an adjusted price.
+                values=[]
+                for d in sorted(r):
+                    close,amount=r[d]
+                    if d in old_values:
+                        old_close,old_amount=old_values[d]
+                        if amount is None and old_amount is not None and close==old_close:amount=old_amount
+                        elif amount is not None and old_amount is None:rep["turnoverRowsRecovered"]+=1
+                    values.append((t,d,close,amount,a[d]))
                 with db:
                     db.execute("DELETE FROM daily WHERE t=?",(t,))
-                    db.executemany("INSERT INTO daily VALUES(?,?,?,?,?)",[(t,d,r[d][0],r[d][1],a[d]) for d in sorted(r)])
+                    db.executemany("INSERT INTO daily VALUES(?,?,?,?,?)",values)
                     db.execute("INSERT OR REPLACE INTO coverage VALUES(?,?,?,?,?,?)",(t,min(r),max(r),len(r),state,end))
                     db.execute("INSERT OR REPLACE INTO attempts VALUES(?,?,?)",(t,end,state))
                 n+=1

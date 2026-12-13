@@ -1,17 +1,17 @@
 {
   "group": "dividend-2002-2006",
   "mode": "dividend",
-  "generatedAt": "2026-12-13T08:41:21.310482+00:00",
+  "generatedAt": "2026-12-13T09:25:50.637634+00:00",
   "requestedStart": "2002-01-01",
   "requestedEnd": "2006-12-31",
   "expectedPartitions": 1826,
-  "collectedPartitions": 400,
-  "remainingPartitions": 1426,
-  "rawRows": 995,
+  "collectedPartitions": 800,
+  "remainingPartitions": 1026,
+  "rawRows": 1852,
   "byEndpoint": {
     "dividend": {
-      "partitions": 400,
-      "rows": 995
+      "partitions": 800,
+      "rows": 1852
     }
   },
   "latestCollected": "20061231",

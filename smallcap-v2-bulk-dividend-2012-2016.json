@@ -1,22 +1,22 @@
 {
   "group": "dividend-2012-2016",
   "mode": "dividend",
-  "generatedAt": "2026-12-13T11:59:48.767065+00:00",
+  "generatedAt": "2026-12-13T13:57:53.847978+00:00",
   "requestedStart": "2012-01-01",
   "requestedEnd": "2016-12-31",
   "expectedPartitions": 1827,
-  "collectedPartitions": 1600,
-  "remainingPartitions": 227,
-  "rawRows": 9089,
+  "collectedPartitions": 1827,
+  "remainingPartitions": 0,
+  "rawRows": 10769,
   "byEndpoint": {
     "dividend": {
-      "partitions": 1600,
-      "rows": 9089
+      "partitions": 1827,
+      "rows": 10769
     }
   },
   "latestCollected": "20161231",
   "errors": [],
   "fullV2Verified": false,
-  "state": "partial",
+  "state": "collected_not_verified",
   "note": "Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification."
 }

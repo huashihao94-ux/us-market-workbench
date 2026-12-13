@@ -1,0 +1,11 @@
+{
+  "stage": "preliminary_research",
+  "asOf": "2026-11-30",
+  "poolCount": 591,
+  "legCounts": {
+    "value": 10,
+    "momentum": 10,
+    "lowvol": 10
+  },
+  "historicalBacktestVerified": false
+}

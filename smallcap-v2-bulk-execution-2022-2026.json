@@ -1,24 +1,24 @@
 {
   "group": "execution-2022-2026",
   "mode": "execution",
-  "generatedAt": "2026-12-13T11:47:20.718294+00:00",
+  "generatedAt": "2026-12-13T13:51:05.222738+00:00",
   "requestedStart": "2022-01-01",
   "requestedEnd": "2026-12-11",
   "expectedPartitions": 2394,
-  "collectedPartitions": 240,
-  "remainingPartitions": 2154,
-  "rawRows": 584876,
+  "collectedPartitions": 320,
+  "remainingPartitions": 2074,
+  "rawRows": 784659,
   "byEndpoint": {
     "stk_limit": {
-      "partitions": 120,
-      "rows": 577302
+      "partitions": 160,
+      "rows": 773077
     },
     "suspend_d": {
-      "partitions": 120,
-      "rows": 7574
+      "partitions": 160,
+      "rows": 11582
     }
   },
-  "latestCollected": "20220705",
+  "latestCollected": "20220830",
   "errors": [],
   "fullV2Verified": false,
   "state": "partial",

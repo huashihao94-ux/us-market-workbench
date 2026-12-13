@@ -8,7 +8,7 @@ industry（FF48）, multiples: {pe,pb,ps,evEbitda},
 bars: [{date,rawClose,volume,adjClose}],
 monthlyAdjusted: {"YYYY-MM": 数值}</pre><p>periods 每项：{month, snapshot, returns: {证券ID: 持有月总收益}, spyReturn, rfReturn}。收益用小数，市值及成交额用美元；含退市收益和分红。输入方须验证月末交易日、全市场范围、各字段可得时间及数据授权。当前程序不会独立认证输入声明。</p><p>原型采用线性分位数、并列平均排名、稳定证券ID打破选股并列、连续交易日相邻复权价计算日收益；交易缺失、极端数据修订及执行细节仍待正式验收。</p></details></section>
 <section><h2>策略结构</h2><div class="grid"><div class="tile"><h3>价值</h3>四种估值倒数百分位平均，前10只。</div><div class="tile"><h3>动量</h3>12-1月累计涨幅，前10只。</div><div class="tile"><h3>低波动</h3>252交易日波动最低10只，FF48每行业最多1只。</div></div><p>共同门槛：NYSE市值70%分位、20日平均成交额500万美元、单季及TTM盈利为正。各组内部按波动率倒数加权，单股上限25%；三组各占三分之一，重复证券合并。</p></section>
-<section><h2>后台研究预览（非正式验收）</h2><p id="previewState" role="status">正在检查后台研究快照…</p><p class="muted">使用已有工作台独立查看密码读取加密的研究结果，无需上传文件。仅显示初步计算的名单与权重，尚非正式策略或交易建议。</p><label>独立查看密码 <input id="previewPassword" type="password" autocomplete="off"></label> <button id="previewLoad">读取最新研究结果</button><div id="previewLegs" class="grid"></div><h3>合并研究组合</h3><div class="scroll" id="previewCombined">尚未读取快照</div></section><section><h2>最新选股及目标权重（正式验收 / 本地输入）</h2><p id="asof">有效信号日期：未接入</p><div id="legs" class="grid"></div><h3>合并目标组合</h3><label>研究本金（美元） <input type="number" id="capital" min="0" value="1000000"></label><div class="scroll" id="combined">暂无已核验输入</div></section>
+<section><h2>后台研究预览（非正式验收）</h2><p id="previewState" role="status">正在检查后台研究快照…</p><p class="muted">使用已有工作台独立查看密码读取加密的研究结果，无需上传文件。仅显示初步计算的名单与权重，尚非正式策略或交易建议。</p><label>独立查看密码 <input id="previewPassword" type="password" autocomplete="off"></label> <button id="previewLoad">读取最新研究结果</button><div id="previewLegs" class="grid"></div><h3>合并研究组合</h3><label>计划投入总金额（美元） <input id="previewCapital" type="number" min="0" step="0.01" inputmode="decimal" placeholder="例如 100000"></label><p id="previewCapitalNote" class="muted">输入本金后按研究权重计算每只股票的模拟金额。</p><div class="scroll" id="previewCombined">尚未读取快照</div></section><section><h2>最新选股及目标权重（正式验收 / 本地输入）</h2><p id="asof">有效信号日期：未接入</p><div id="legs" class="grid"></div><h3>合并目标组合</h3><label>研究本金（美元） <input type="number" id="capital" min="0" value="1000000"></label><div class="scroll" id="combined">暂无已核验输入</div></section>
 <section><h2>后台历史回测（研究验收）</h2><p id="replayStatus" role="status">正在检查后台回测…</p><button id="replayLoad">读取历史回测结果</button><div id="replayResults" class="scroll"></div><div id="replayCurve"></div><p class="muted">2000年7月至2026年6月，312个月。缺失执行收益的月份不得当作零收益或跳过；仅连续可核验区间显示研究净值。正式验收前不标为完整回测。</p></section><section><h2>历史回测对比（本地输入）</h2><p class="muted">月频总收益研究，暂不含交易成本或动态仓位；需独立核验完整数据及实际执行。缺失任何持有期收益则停止回测。</p><div class="scroll" id="results">暂无实际回测</div><div id="curve"></div></section>
 <section><h2>动态风控研究版</h2><p>独立于原始满仓组合。将来与投资决策中心的趋势、信用、市场宽度及金融条件信号联动；尚未形成经样本外检验的仓位规则，当前不输出动态仓位。</p></section>
 </main><script src="us-factor-engine.js"></script><script>
@@ -24,9 +24,12 @@ function draw(r){const ns="http://www.w3.org/2000/svg",svg=document.createElemen
 (function(){
  const get=id=>document.getElementById(id), state=get("previewState"), key="workbench-view-session-v1";
  const fmt=x=>(x*100).toFixed(2)+"%";
+ let previewRows=[];
+ function renderPreview(){if(!previewRows.length)return;const raw=get("previewCapital").value,cash=Number(raw),valid=raw!==""&&Number.isFinite(cash)&&cash>=0;const money=x=>x.toLocaleString("en-US",{style:"currency",currency:"USD"});table(get("previewCombined"),["证券","因子","组合研究权重","模拟配置金额"],previewRows.map(([t,r])=>[t,r.legs.join(" / "),fmt(r.w),valid?money(cash*r.w):"请输入本金"]));get("previewCapitalNote").textContent=valid?"计划投入 "+money(cash)+"；按目标权重计算，未计交易费用和整股限制。":"输入本金后按研究权重计算每只股票的模拟金额。";}
+ get("previewCapital").oninput=renderPreview;
  async function load(pw){
    state.textContent="正在读取加密研究结果…";
-   get("previewLegs").replaceChildren();get("previewCombined").textContent="尚未读取快照";
+   previewRows=[];get("previewLegs").replaceChildren();get("previewCombined").textContent="尚未读取快照";
    try{
     const res=await fetch("private-factor-preview.enc?v="+Date.now(),{cache:"no-store"});
     if(!res.ok)throw Error("后台快照尚未生成或部署（HTTP "+res.status+"）");
@@ -46,11 +49,11 @@ function draw(r){const ns="http://www.w3.org/2000/svg",svg=document.createElemen
       const inner=document.createElement("div");div.append(inner);table(inner,["证券","研究权重"],d.legs[k].map(r=>[r.ticker,fmt(r.weight)]));get("previewLegs").append(div);
       for(const r of d.legs[k]){const a=map.get(r.ticker)||{w:0,legs:[]};a.w+=r.weight/3;a.legs.push(label);map.set(r.ticker,a)}
     }
-    table(get("previewCombined"),["证券","因子","组合研究权重"],[...map.entries()].sort((a,b)=>b[1].w-a[1].w).map(([t,r])=>[t,r.legs.join(" / "),fmt(r.w)]));
+    previewRows=[...map.entries()].sort((a,b)=>b[1].w-a[1].w);renderPreview();
     state.textContent="初步信号日期："+d.asOf+"；候选池："+d.poolCount+"；历史回测及证券身份仍待验收。";
     try{sessionStorage.setItem(key,pw.trim())}catch{}
     get("previewPassword").value="";
-   }catch(e){get("previewLegs").replaceChildren();get("previewCombined").textContent="未加载有效结果";state.textContent="读取未成功："+(e.name==="OperationError"?"请核对原工作台独立查看密码":e.message);}
+   }catch(e){previewRows=[];get("previewLegs").replaceChildren();get("previewCombined").textContent="未加载有效结果";state.textContent="读取未成功："+(e.name==="OperationError"?"请核对原工作台独立查看密码":e.message);}
  }
  get("previewLoad").onclick=()=>{const pw=get("previewPassword").value; if(!pw){state.textContent="请输入原工作台独立查看密码";return}load(pw)};
  let pw="";try{pw=sessionStorage.getItem(key)||""}catch{}

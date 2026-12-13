@@ -21,6 +21,14 @@ jobs:
       matrix:
         include:
           - { group: finance-2022-2026, mode: finance, start: '2022-01-01', end: '2026-12-11' }
+          - { group: market-2014-2016, mode: market, start: '2014-01-01', end: '2016-12-31' }
+          - { group: market-2002-2006, mode: market, start: '2002-01-01', end: '2006-12-31' }
+          - { group: market-2007-2013, mode: market, start: '2007-01-01', end: '2013-12-31' }
+          - { group: market-2017-2021, mode: market, start: '2017-01-01', end: '2021-12-31' }
+          - { group: market-2022-2026, mode: market, start: '2022-01-01', end: '2026-12-11' }
+          - { group: execution-2014-2016, mode: execution, start: '2014-01-01', end: '2016-12-31' }
+          - { group: execution-2017-2021, mode: execution, start: '2017-01-01', end: '2021-12-31' }
+          - { group: execution-2022-2026, mode: execution, start: '2022-01-01', end: '2026-12-11' }
           - { group: dividend-2022-2026, mode: dividend, start: '2022-01-01', end: '2026-12-11' }
           - { group: dividend-2017-2021, mode: dividend, start: '2017-01-01', end: '2021-12-31' }
           - { group: dividend-2012-2016, mode: dividend, start: '2012-01-01', end: '2016-12-31' }
@@ -77,7 +85,11 @@ jobs:
           MODE: ${{ matrix.mode }}
           START: ${{ matrix.start }}
           END: ${{ matrix.end }}
-        run: python -u scripts/smallcap_v2_bulk_collect.py --root "$RUNNER_TEMP/v2-bulk" --group "$GROUP" --mode "$MODE" --start "$START" --end "$END" --max-queries 400
+        run: |
+          python -m py_compile scripts/smallcap_v2_bulk_collect.py
+          batch=400
+          if [ "$MODE" = market ] || [ "$MODE" = execution ]; then batch=80; fi
+          python -u scripts/smallcap_v2_bulk_collect.py --root "$RUNNER_TEMP/v2-bulk" --group "$GROUP" --mode "$MODE" --start "$START" --end "$END" --max-queries "$batch"
       - uses: actions/upload-artifact@v4
         if: steps.check.outputs.done != 'true'
         with:

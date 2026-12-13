@@ -1,33 +1,33 @@
 {
   "group": "market-2007-2013",
   "mode": "market",
-  "generatedAt": "2026-12-13T20:22:32.496830+00:00",
+  "generatedAt": "2026-12-13T21:02:02.670697+00:00",
   "requestedStart": "2007-01-01",
   "requestedEnd": "2013-12-31",
-  "attemptedThisRun": 1316,
-  "collectionSeconds": 2111.8,
-  "budgetHit": true,
+  "attemptedThisRun": 21,
+  "collectionSeconds": 49.2,
+  "budgetHit": false,
   "expectedPartitions": 5097,
-  "collectedPartitions": 5076,
-  "remainingPartitions": 21,
-  "rawRows": 9479230,
+  "collectedPartitions": 5097,
+  "remainingPartitions": 0,
+  "rawRows": 9529386,
   "byEndpoint": {
     "adj_factor": {
-      "partitions": 1692,
-      "rows": 3240214
+      "partitions": 1699,
+      "rows": 3257462
     },
     "daily": {
-      "partitions": 1692,
-      "rows": 3119540
+      "partitions": 1699,
+      "rows": 3135994
     },
     "daily_basic": {
-      "partitions": 1692,
-      "rows": 3119476
+      "partitions": 1699,
+      "rows": 3135930
     }
   },
-  "latestCollected": "20131220",
+  "latestCollected": "20131231",
   "errors": [],
   "fullV2Verified": false,
-  "state": "partial",
+  "state": "collected_not_verified",
   "note": "Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification."
 }

@@ -1,22 +1,22 @@
 {
   "group": "dividend-2017-2021",
   "mode": "dividend",
-  "generatedAt": "2026-12-13T11:53:44.347621+00:00",
+  "generatedAt": "2026-12-13T13:54:54.624180+00:00",
   "requestedStart": "2017-01-01",
   "requestedEnd": "2021-12-31",
   "expectedPartitions": 1826,
-  "collectedPartitions": 1600,
-  "remainingPartitions": 226,
-  "rawRows": 13205,
+  "collectedPartitions": 1826,
+  "remainingPartitions": 0,
+  "rawRows": 15809,
   "byEndpoint": {
     "dividend": {
-      "partitions": 1600,
-      "rows": 13205
+      "partitions": 1826,
+      "rows": 15809
     }
   },
   "latestCollected": "20211231",
   "errors": [],
   "fullV2Verified": false,
-  "state": "partial",
+  "state": "collected_not_verified",
   "note": "Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification."
 }

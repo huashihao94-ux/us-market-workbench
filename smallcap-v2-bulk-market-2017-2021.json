@@ -1,28 +1,31 @@
 {
   "group": "market-2017-2021",
   "mode": "market",
-  "generatedAt": "2026-12-13T15:20:22.447836+00:00",
+  "generatedAt": "2026-12-13T17:09:14.862567+00:00",
   "requestedStart": "2017-01-01",
   "requestedEnd": "2021-12-31",
+  "attemptedThisRun": 1224,
+  "collectionSeconds": 2108.8,
+  "budgetHit": true,
   "expectedPartitions": 3651,
-  "collectedPartitions": 400,
-  "remainingPartitions": 3251,
-  "rawRows": 1215555,
+  "collectedPartitions": 1624,
+  "remainingPartitions": 2027,
+  "rawRows": 5377533,
   "byEndpoint": {
     "adj_factor": {
-      "partitions": 133,
-      "rows": 422220
+      "partitions": 541,
+      "rows": 1846516
     },
     "daily": {
-      "partitions": 134,
-      "rows": 401477
+      "partitions": 542,
+      "rows": 1776771
     },
     "daily_basic": {
-      "partitions": 133,
-      "rows": 391858
+      "partitions": 541,
+      "rows": 1754246
     }
   },
-  "latestCollected": "20170721",
+  "latestCollected": "20190326",
   "errors": [],
   "fullV2Verified": false,
   "state": "partial",

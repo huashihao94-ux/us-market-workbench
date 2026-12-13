@@ -143,8 +143,11 @@ CREATE TABLE IF NOT EXISTS attempts(t TEXT PRIMARY KEY,day TEXT,state TEXT);
     finally:
         rows=[r for r in db.execute("SELECT t,first,last,rows,state FROM coverage") if r[0] in syms]
         latest=dates[-1] if dates else None
+        # Archive counts must use the same universe as the restore guard; catalog changes must not erase history.
+        rep["archivePriceRows"]=db.execute("SELECT COUNT(*) FROM daily").fetchone()[0]
+        rep["activeCatalogPriceRows"]=sum(r[3] for r in rows)
         rep["missingTurnoverRows"]=db.execute("SELECT COUNT(*) FROM daily WHERE amount IS NULL").fetchone()[0]
-        rep.update(expectedProducts=len(syms),collectedProducts=len(rows),completeCalendarProducts=sum(r[4]=="complete" and r[2]==latest for r in rows),productsThroughLatest=sum(r[2]==latest for r in rows),priceRows=sum(r[3] for r in rows),latestExpectedSession=latest,calendarSessions=len(dates),newlyPersistedProducts=n,historyStart=START,benchmarks=[{"code":t,"status":next((dict(first=r[1],last=r[2],rows=r[3],state=r[4]) for r in rows if r[0]==t),None)} for t in BASE])
+        rep.update(expectedProducts=len(syms),collectedProducts=len(rows),completeCalendarProducts=sum(r[4]=="complete" and r[2]==latest for r in rows),productsThroughLatest=sum(r[2]==latest for r in rows),priceRows=rep["archivePriceRows"],latestExpectedSession=latest,calendarSessions=len(dates),newlyPersistedProducts=n,historyStart=START,benchmarks=[{"code":t,"status":next((dict(first=r[1],last=r[2],rows=r[3],state=r[4]) for r in rows if r[0]==t),None)} for t in BASE])
         if syms and rep["completeCalendarProducts"]==len(syms):rep["state"]="history_complete"
         db.commit();db.close()
         (ROOT/"etf-us-history-status.json").write_text(json.dumps(rep,indent=2,ensure_ascii=False))

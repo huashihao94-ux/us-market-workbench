@@ -1,0 +1,22 @@
+{
+  "group": "dividend-2017-2021",
+  "mode": "dividend",
+  "generatedAt": "2026-12-13T08:27:05.746717+00:00",
+  "requestedStart": "2017-01-01",
+  "requestedEnd": "2021-12-31",
+  "expectedPartitions": 1826,
+  "collectedPartitions": 400,
+  "remainingPartitions": 1426,
+  "rawRows": 3649,
+  "byEndpoint": {
+    "dividend": {
+      "partitions": 400,
+      "rows": 3649
+    }
+  },
+  "latestCollected": "20211231",
+  "errors": [],
+  "fullV2Verified": false,
+  "state": "partial",
+  "note": "Pagination and raw collection only; original/corrected report versions, listing coverage, financial normalization and V2 selection still require verification."
+}

@@ -21,7 +21,7 @@ def safe(e):
     s=str(e).lower()
     return "permission" if any(k in s for k in ["权限","积分","permission"]) else "rate_limit" if "频次" in s or "rate limit" in s else "missing_or_invalid_data"
 def query(endpoint,fields,**kw):
-    time.sleep(2.1)
+    time.sleep(1.0)  # 60 new requests/minute; shared token reserve
     f=api.query(endpoint,fields=fields,**kw)
     if f is None or not set(fields.split(",")).issubset(f.columns):raise ValueError("schema")
     return f
@@ -90,7 +90,7 @@ def market(m,start,endpoint,fields,cal_endpoint,zone,required,limit):
       "productsThroughLatest":sum(r[2]==end for r in rows),"completeCalendarProducts":sum(r[2]==end and r[4]=="complete" for r in rows),
       "priceRows":sum(r[3] for r in rows),"calendarSessions":len(days),"errors":errors,
       "benchmarks":[{"code":c,"status":next(({"first":r[1],"last":r[2],"rows":r[3],"state":r[4]} for r in rows if r[0]==c),None)} for c in required]}
-def a_batch(start="20180801",limit=300):
+def a_batch(start="20180801",limit=6000):
     """Fetch one exchange session at a time, paging factor rows.
     Never mark a date complete on truncated, mismatched or empty inputs.
     Preserve previously collected rows and commit each checked session.
@@ -155,7 +155,7 @@ def a_batch(start="20180801",limit=300):
             f=query("fund_adj","ts_code,trade_date,adj_factor",ts_code=code,start_date=start,end_date=end)
             f["trade_date"]=f.trade_date.astype(str)
             f["adj_factor"]=pd.to_numeric(f["adj_factor"],errors="coerce")
-            if len(f)>=5000 or f.duplicated(["ts_code","trade_date"]).any() or not (f.ts_code==code).all():raise ValueError("invalid symbol factors")
+            if len(f)>=2000 or f.duplicated(["ts_code","trade_date"]).any() or not (f.ts_code==code).all():raise ValueError("invalid symbol factors")
             f=f[(f.adj_factor>0)&f.adj_factor.map(math.isfinite)&f.trade_date.isin(days)]
             requested={d for (d,) in db.execute("SELECT d FROM etf_pending_factor WHERE t=?",(code,))}
             matched=requested & set(f.trade_date)
@@ -176,11 +176,11 @@ def a_batch(start="20180801",limit=300):
     for day in queue[:limit]:
         if time.monotonic()-started>2450:break
         try:
-            p=query("fund_daily","ts_code,trade_date,close,amount",trade_date=day)
+            p=query("fund_daily","ts_code,trade_date,close,amount",trade_date=day,limit=5000)
             if p.empty or len(p)>=5000:raise ValueError("empty or possible price truncation")
             parts=[]
             seen=set()
-            for offset in range(0,20000,2000):
+            for offset in range(0,200000,2000):
                 f=query("fund_adj","ts_code,trade_date,adj_factor",trade_date=day,limit=2000,offset=offset)
                 if f.empty:break
                 ids=set(zip(f.ts_code.astype(str),f.trade_date.astype(str)))
@@ -285,7 +285,7 @@ try:
         if "US" in old.get("markets",{}):report["markets"]["US"]=old["markets"]["US"]
     report["mode"]="A_batch_only"
     try:
-        report["markets"]["A"]=a_batch(limit=int(os.getenv("ETF_BATCH_DAYS","300")))
+        report["markets"]["A"]=a_batch(limit=int(os.getenv("ETF_BATCH_DAYS","6000")))
     except Exception as e:
         report["markets"]["A"]={"error":safe(e)}
         # Preserve previous counts as last known state rather than regress them.

@@ -1,29 +1,29 @@
 {
   "group": "execution-2017-2021",
   "mode": "execution",
-  "generatedAt": "2026-12-13T18:06:32.980125+00:00",
+  "generatedAt": "2026-12-13T19:33:32.224318+00:00",
   "requestedStart": "2017-01-01",
   "requestedEnd": "2021-12-31",
-  "attemptedThisRun": 1590,
-  "collectionSeconds": 2103.7,
-  "budgetHit": true,
+  "attemptedThisRun": 444,
+  "collectionSeconds": 537.3,
+  "budgetHit": false,
   "expectedPartitions": 2434,
-  "collectedPartitions": 1990,
-  "remainingPartitions": 444,
-  "rawRows": 3720444,
+  "collectedPartitions": 2434,
+  "remainingPartitions": 0,
+  "rawRows": 4717981,
   "byEndpoint": {
     "stk_limit": {
-      "partitions": 995,
-      "rows": 3599580
+      "partitions": 1217,
+      "rows": 4586696
     },
     "suspend_d": {
-      "partitions": 995,
-      "rows": 120864
+      "partitions": 1217,
+      "rows": 131285
     }
   },
-  "latestCollected": "20210201",
+  "latestCollected": "20211231",
   "errors": [],
   "fullV2Verified": false,
-  "state": "partial",
+  "state": "collected_not_verified",
   "note": "Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification."
 }

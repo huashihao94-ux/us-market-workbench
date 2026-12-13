@@ -102,8 +102,15 @@ def a_batch(start="20180801",limit=300):
     fields="ts_code,csname,extname,cname,index_code,index_name,list_date,list_status,exchange"
     info=query("etf_basic",fields,list_status="L")
     if info.empty or len(info)>=5000 or info.ts_code.duplicated().any():raise ValueError("catalog")
-    info=info[info.exchange.isin(["SH","SZ"]) & (info.list_date.astype(str)<=cutoff)]
+    info=info[info.exchange.isin(["SH","SZ"]) & (info.list_status.astype(str)=="L") & (info.list_date.astype(str)<=cutoff)]
+    # Original AETF guide section 5: names must denote ETFs, not LOFs or feeder funds.
+    unfiltered_codes=set(info.ts_code.astype(str))
+    names=info[["csname","extname","cname"]].fillna("").astype(str).agg(" ".join,axis=1).str.upper()
+    mask=names.str.contains("ETF|交易型",regex=True) & ~names.str.contains("LOF|联接",regex=True)
+    info=info[mask].copy()
     codes=set(info.ts_code.astype(str))
+    excluded=unfiltered_codes-codes
+    print("A ETF guide catalog scope:",len(unfiltered_codes),"eligible",len(codes),"excluded",len(excluded),flush=True)
     required=["512890.SH","510300.SH","510210.SH","159915.SZ"]
     if not set(required).issubset(codes):raise ValueError("missing benchmarks")
     cal=query("trade_cal","cal_date,is_open",exchange="SSE",start_date=start,end_date=cutoff,is_open="1")
@@ -140,6 +147,7 @@ def a_batch(start="20180801",limit=300):
     # amortizing API calls across hundreds of missing dates.
     repair_queue=list(db.execute("""SELECT p.t,COUNT(*) FROM etf_pending_factor p
         LEFT JOIN etf_factor_retry r ON p.t=r.t
+        WHERE EXISTS (SELECT 1 FROM catalog c WHERE c.m='A' AND c.t=p.t)
         GROUP BY p.t ORDER BY COALESCE(MAX(r.attempted),''),COUNT(*) DESC LIMIT 100"""))
     for code,_ in repair_queue:
         if time.monotonic()-started>550:break
@@ -259,8 +267,10 @@ def a_batch(start="20180801",limit=300):
     # Distinguish one row per product from genuine full-history coverage.
     return {"expectedProducts":len(codes),"collectedProducts":len(out),"latestExpectedSession":end,
       "productsThroughLatest":sum(r[2]==end for r in out),"completeCalendarProducts":sum(r[4]=="complete" for r in out),
-      "priceRows":sum(r[3] for r in out),"calendarSessions":len(days),"verifiedBatchSessions":len(verified),
-      "remainingBatchSessions":len(days)-len(verified),"newlyVerifiedSessions":n,"partiallySavedSessionsThisRun":partial_days,"repairedFactorRowsThisRun":repaired,"pendingFactorRows":db.execute("SELECT COUNT(*) FROM etf_pending_factor").fetchone()[0],"mode":"by_trade_date_partial_repair",
+      # Keep archive counts comparable to the previous lower bound; report the
+      # guide-scoped catalog count separately. No old raw records are deleted.
+      "priceRows":db.execute("SELECT COUNT(*) FROM daily WHERE m='A'").fetchone()[0],"activeCatalogPriceRows":sum(r[3] for r in out),"catalogScope":"guide_section_5_name_filter","unfilteredCatalogProducts":len(unfiltered_codes),"scopeExcludedProducts":len(excluded),"calendarSessions":len(days),"verifiedBatchSessions":len(verified),
+      "remainingBatchSessions":len(days)-len(verified),"newlyVerifiedSessions":n,"partiallySavedSessionsThisRun":partial_days,"repairedFactorRowsThisRun":repaired,"pendingFactorRows":db.execute("SELECT COUNT(*) FROM etf_pending_factor p WHERE EXISTS (SELECT 1 FROM catalog c WHERE c.m='A' AND c.t=p.t)").fetchone()[0],"archivedPendingFactorRows":db.execute("SELECT COUNT(*) FROM etf_pending_factor").fetchone()[0],"mode":"by_trade_date_partial_repair",
       "errors":errors,"benchmarks":[{"code":c,"status":next(({"first":r[1],"last":r[2],"rows":r[3],"state":r[4]} for r in out if r[0]==c),None)} for c in required]}
 
 try:

@@ -34,12 +34,12 @@ _next_request=0.0
 def pace_tushare_request():
     # Shared across thread workers. 5000-point accounts have a published
     # general request-frequency tier; avoid bursting all four endpoints.
-    # 0.21s reservation gap = at most ~285 requests/minute.
+    # Shared token budget: 0.50s reservation gap = at most 120 calls/min per process.
     global _next_request
     with _query_lock:
         now=time.monotonic()
         scheduled=max(now,_next_request)
-        _next_request=scheduled+0.21
+        _next_request=scheduled+0.50
         delay=scheduled-now
     if delay>0:time.sleep(delay)
 
@@ -65,7 +65,9 @@ def query(token,endpoint,**kwargs):
                     "Tushare endpoint "+endpoint+" failed after three attempts; "+
                     "params="+str(safe_args)+"; error="+type(exc).__name__+
                     ": "+cause[:350]) from None
-            time.sleep(2**attempt)
+            # Respect provider rate limits; never hammer the endpoint on 429.
+            msg=str(exc).lower()
+            time.sleep(60 if any(x in msg for x in ('429','rate limit','too many requests','频次','频率','每分钟')) else 2**attempt)
 def datefmt(s):return str(s)[:4]+"-"+str(s)[4:6]+"-"+str(s)[6:8]
 def require(d,cols,minimum,cap=6000,endpoint="unknown",day=""):
     missing=set(cols)-set(d.columns)

@@ -1,0 +1,30 @@
+{
+  "group": "market-2002-2006",
+  "mode": "market",
+  "generatedAt": "2026-12-13T08:47:22.274850+00:00",
+  "requestedStart": "2002-01-01",
+  "requestedEnd": "2006-12-31",
+  "expectedPartitions": 3612,
+  "collectedPartitions": 80,
+  "remainingPartitions": 3532,
+  "rawRows": 89737,
+  "byEndpoint": {
+    "adj_factor": {
+      "partitions": 26,
+      "rows": 29266
+    },
+    "daily": {
+      "partitions": 27,
+      "rows": 30249
+    },
+    "daily_basic": {
+      "partitions": 27,
+      "rows": 30222
+    }
+  },
+  "latestCollected": "20020225",
+  "errors": [],
+  "fullV2Verified": false,
+  "state": "partial",
+  "note": "Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification."
+}

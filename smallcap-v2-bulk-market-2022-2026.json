@@ -1,33 +1,33 @@
 {
   "group": "market-2022-2026",
   "mode": "market",
-  "generatedAt": "2026-12-13T19:46:06.239710+00:00",
+  "generatedAt": "2026-12-13T20:40:40.112088+00:00",
   "requestedStart": "2022-01-01",
   "requestedEnd": "2026-12-11",
-  "attemptedThisRun": 1182,
-  "collectionSeconds": 2117.5,
-  "budgetHit": true,
+  "attemptedThisRun": 987,
+  "collectionSeconds": 1827.8,
+  "budgetHit": false,
   "expectedPartitions": 3591,
-  "collectedPartitions": 2604,
-  "remainingPartitions": 987,
-  "rawRows": 13486396,
+  "collectedPartitions": 3591,
+  "remainingPartitions": 0,
+  "rawRows": 18909509,
   "byEndpoint": {
     "adj_factor": {
-      "partitions": 868,
-      "rows": 4499606
+      "partitions": 1197,
+      "rows": 6309803
     },
     "daily": {
-      "partitions": 868,
-      "rows": 4497222
+      "partitions": 1197,
+      "rows": 6303680
     },
     "daily_basic": {
-      "partitions": 868,
-      "rows": 4489568
+      "partitions": 1197,
+      "rows": 6296026
     }
   },
-  "latestCollected": "20250804",
+  "latestCollected": "20261211",
   "errors": [],
   "fullV2Verified": false,
-  "state": "partial",
+  "state": "collected_not_verified",
   "note": "Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification."
 }

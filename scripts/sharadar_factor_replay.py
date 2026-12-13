@@ -71,8 +71,19 @@ def main():
     db.execute("CREATE TEMP TABLE execution_prices AS SELECT ticker,date,try_cast(closeadj AS DOUBLE) AS p FROM stocks JOIN execution_days ON date=d WHERE try_cast(closeadj AS DOUBLE)>0")
     db.execute("CREATE TEMP TABLE benchmark AS SELECT date,try_cast(closeadj AS DOUBLE) AS p FROM funds WHERE ticker='SPY'")
     history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall()}
+    # The joined feature export starts in December 1999. The first 2000
+    # signal needs 1999 month-end prices; recover those from the same raw archive.
+    warm=db.execute("""WITH ends AS (
+        SELECT substr(date,1,7) AS m,max(date) AS d FROM funds
+        WHERE ticker='SPY' AND date BETWEEN '1998-01-01' AND '1999-11-30' GROUP BY 1
+      ) SELECT s.ticker,e.m,try_cast(s.closeadj AS DOUBLE)
+      FROM stocks s JOIN ends e ON s.date=e.d
+      QUALIFY count(*) OVER(PARTITION BY s.ticker,e.m)=1""").fetchall()
+    for t,m,v in warm:
+        v=num(v)
+        if positive(v):history[t,monthindex(m)]=v
     keys=["value","momentum","lowvol","dual","triple","SPY"]
-    result=[];gaps=[];selection_count=0
+    result=[];gaps=[];selection_count=0;missing_detail=collections.Counter()
     dates=db.execute("SELECT DISTINCT month,date FROM joined WHERE month BETWEEN '2000-06' AND '2026-05' ORDER BY month").fetchall()
     def ym(i):return f"{i//12:04d}-{i%12+1:02d}"
     for signal,asof in dates:
@@ -94,6 +105,9 @@ def main():
         if duplicate: gaps.append({"month":month,"reason":"ambiguous_execution"});continue
         missing=[t for t in tickers if not positive(px.get((t,a))) or not positive(px.get((t,b)))]
         if missing:
+            for t in missing:
+                entry=positive(px.get((t,a)));exit=positive(px.get((t,b)))
+                missing_detail["entry_and_exit" if not entry and not exit else "entry_only" if not entry else "exit_only"]+=1
             gaps.append({"month":month,"reason":"missing_execution_or_delisting_return","count":len(missing)});continue
         rets={t:px[t,b]/px[t,a]-1 for t in tickers}
         if any(not math.isfinite(v) or v>2 or v<-1 for v in rets.values()):
@@ -111,12 +125,27 @@ def main():
     for m in expected:
         if m not in accepted:break
         prefix.append(accepted[m])
-    # A gap is not a zero return. Only the contiguous prefix may have statistics.
+    # Independent contiguous segments are useful for diagnosis, never stitch
+    # across missing months or represent a selected segment as the full period.
+    segments=[];segment=[]
+    for m in expected:
+        if m in accepted:segment.append(accepted[m])
+        elif segment:segments.append(segment);segment=[]
+    if segment:segments.append(segment)
+    longest=max(segments,key=len,default=[])
+    diagnostic={}
+    if longest:
+        stats=metrics(longest,keys)
+        diagnostic={"start":longest[0]["month"],"end":longest[-1]["month"],"months":len(longest),
+                    "metrics":{k:{n:v for n,v in x.items() if n!="curve"} for k,x in stats.items()},
+                    "warning":"Longest available contiguous segment, selected by coverage, not the 26-year result."}
+    # A gap is not a zero return. Only the contiguous prefix may have full-start statistics.
     out={"version":1,"stage":"preliminary_historical_replay","source":"Sharadar","start":expected[0],"end":expected[-1],
       "expectedMonths":len(expected),"selectedMonths":selection_count,"validMonths":len(accepted),"contiguousMonths":len(prefix),
       "fullReplayVerified":False,"executionConvention":"first trading session adjusted close to next first session adjusted close",
       "warnings":["Current metadata; primary share class, historical exchange and financial versions not certified.","Delisting/absence or extreme return blocks affected months; no fabricated or skipped-month compounding.","No French risk-free series yet; Sharpe withheld. Excludes costs."],
       "gapReasons":dict(collections.Counter(x["reason"] for x in gaps)),
+      "missingExecutionDetail":dict(missing_detail),"longestSegmentDiagnostic":diagnostic,
       "firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
     print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings")}),flush=True)

@@ -1,0 +1,26 @@
+{
+  "group": "execution-2017-2021",
+  "mode": "execution",
+  "generatedAt": "2026-12-13T09:01:58.272521+00:00",
+  "requestedStart": "2017-01-01",
+  "requestedEnd": "2021-12-31",
+  "expectedPartitions": 2434,
+  "collectedPartitions": 80,
+  "remainingPartitions": 2354,
+  "rawRows": 132318,
+  "byEndpoint": {
+    "stk_limit": {
+      "partitions": 40,
+      "rows": 123470
+    },
+    "suspend_d": {
+      "partitions": 40,
+      "rows": 8848
+    }
+  },
+  "latestCollected": "20170306",
+  "errors": [],
+  "fullV2Verified": false,
+  "state": "partial",
+  "note": "Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification."
+}

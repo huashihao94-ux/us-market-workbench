@@ -9,7 +9,7 @@ bars: [{date,rawClose,volume,adjClose}],
 monthlyAdjusted: {"YYYY-MM": 数值}</pre><p>periods 每项：{month, snapshot, returns: {证券ID: 持有月总收益}, spyReturn, rfReturn}。收益用小数，市值及成交额用美元；含退市收益和分红。输入方须验证月末交易日、全市场范围、各字段可得时间及数据授权。当前程序不会独立认证输入声明。</p><p>原型采用线性分位数、并列平均排名、稳定证券ID打破选股并列、连续交易日相邻复权价计算日收益；交易缺失、极端数据修订及执行细节仍待正式验收。</p></details></section>
 <section><h2>策略结构</h2><div class="grid"><div class="tile"><h3>价值</h3>四种估值倒数百分位平均，前10只。</div><div class="tile"><h3>动量</h3>12-1月累计涨幅，前10只。</div><div class="tile"><h3>低波动</h3>252交易日波动最低10只，FF48每行业最多1只。</div></div><p>共同门槛：NYSE市值70%分位、20日平均成交额500万美元、单季及TTM盈利为正。各组内部按波动率倒数加权，单股上限25%；三组各占三分之一，重复证券合并。</p></section>
 <section><h2>后台研究预览（非正式验收）</h2><p id="previewState" role="status">正在检查后台研究快照…</p><p class="muted">使用已有工作台独立查看密码读取加密的研究结果，无需上传文件。仅显示初步计算的名单与权重，尚非正式策略或交易建议。</p><label>独立查看密码 <input id="previewPassword" type="password" autocomplete="off"></label> <button id="previewLoad">读取最新研究结果</button><div id="previewLegs" class="grid"></div><h3>合并研究组合</h3><div class="scroll" id="previewCombined">尚未读取快照</div></section><section><h2>最新选股及目标权重（正式验收 / 本地输入）</h2><p id="asof">有效信号日期：未接入</p><div id="legs" class="grid"></div><h3>合并目标组合</h3><label>研究本金（美元） <input type="number" id="capital" min="0" value="1000000"></label><div class="scroll" id="combined">暂无已核验输入</div></section>
-<section><h2>历史回测对比</h2><p class="muted">月频总收益研究，暂不含交易成本或动态仓位；需独立核验完整数据及实际执行。缺失任何持有期收益则停止回测。</p><div class="scroll" id="results">暂无实际回测</div><div id="curve"></div></section>
+<section><h2>后台历史回测（研究验收）</h2><p id="replayStatus" role="status">正在检查后台回测…</p><button id="replayLoad">读取历史回测结果</button><div id="replayResults" class="scroll"></div><div id="replayCurve"></div><p class="muted">2000年7月至2026年6月，312个月。缺失执行收益的月份不得当作零收益或跳过；仅连续可核验区间显示研究净值。正式验收前不标为完整回测。</p></section><section><h2>历史回测对比（本地输入）</h2><p class="muted">月频总收益研究，暂不含交易成本或动态仓位；需独立核验完整数据及实际执行。缺失任何持有期收益则停止回测。</p><div class="scroll" id="results">暂无实际回测</div><div id="curve"></div></section>
 <section><h2>动态风控研究版</h2><p>独立于原始满仓组合。将来与投资决策中心的趋势、信用、市场宽度及金融条件信号联动；尚未形成经样本外检验的仓位规则，当前不输出动态仓位。</p></section>
 </main><script src="us-factor-engine.js"></script><script>
 const $=id=>document.getElementById(id);const names={value:"价值",momentum:"动量",lowvol:"低波动",dual:"价值＋低波动",triple:"三因子",SPY:"SPY"};
@@ -55,5 +55,39 @@ function draw(r){const ns="http://www.w3.org/2000/svg",svg=document.createElemen
  get("previewLoad").onclick=()=>{const pw=get("previewPassword").value; if(!pw){state.textContent="请输入原工作台独立查看密码";return}load(pw)};
  let pw="";try{pw=sessionStorage.getItem(key)||""}catch{}
  if(pw)load(pw);else fetch("factor-preview-status.json?v="+Date.now(),{cache:"no-store"}).then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{state.textContent="后台已生成初步快照（"+d.asOf+"），使用原查看密码读取。"}).catch(()=>{state.textContent="后台研究快照尚未发布，正式回测仍待完成。"});
+})();
+</script><script>
+(function(){
+ const state=document.getElementById("replayStatus"),out=document.getElementById("replayResults"),curve=document.getElementById("replayCurve");
+ const labels={value:"价值",momentum:"动量",lowvol:"低波动",dual:"价值＋低波动",triple:"三因子",SPY:"SPY"};
+ const fmt=x=>Number.isFinite(x)?(100*x).toFixed(2)+"%":"未核验";
+ async function status(){
+  try{const res=await fetch("factor-replay-status.json?v="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error();
+    const d=await res.json();state.textContent="历史月份："+d.expectedMonths+"；生成选股："+d.selectedMonths+"；执行收益可用："+d.validMonths+"；从起始月连续可回放："+d.contiguousMonths+"。正式回测尚未验收。";
+  }catch{state.textContent="后台历史回测结果尚未发布。"}
+ }
+ async function load(){
+  out.replaceChildren();curve.replaceChildren();
+  let pw="";try{pw=sessionStorage.getItem("workbench-view-session-v1")||""}catch{}
+  if(!pw){state.textContent="请先在上方使用原工作台独立查看密码读取研究快照。";return}
+  try{
+   const r=await fetch("private-factor-replay.enc?v="+Date.now(),{cache:"no-store"});if(!r.ok)throw Error("后台尚未发布结果");
+   const bytes=new Uint8Array(await r.arrayBuffer()),h=bytes.slice(0,37);
+   if(new TextDecoder().decode(h.slice(0,9))!=="SHARADAR1"||bytes.length<54)throw Error("文件格式错误");
+   const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw.trim()),"PBKDF2",false,["deriveKey"]);
+   const aes=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:h.slice(9,25),iterations:600000},k,{name:"AES-GCM",length:256},false,["decrypt"]);
+   const d=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:h.slice(25,37),additionalData:h},aes,bytes.slice(37))));
+   if(d.version!==1||d.stage!=="preliminary_historical_replay"||d.expectedMonths!==312)throw Error("回测结果格式异常");
+   state.textContent="研究回放：连续 "+d.contiguousMonths+" / 312个月；收益可用 "+d.validMonths+"个月。非正式回测。";
+   if(Object.keys(d.metrics).length){
+     table(out,["组合","连续月数","年化","年化波动","最大回撤","夏普"],Object.entries(d.metrics).map(([k,x])=>[labels[k],x.months,fmt(x.cagr),fmt(x.annualVol),fmt(x.maxDrawdown),"未核验"]));
+     const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 700 270");
+     const keys=["triple","dual","SPY"],colors=["#27668e","#24775f","#9b6d35"],vals=keys.flatMap(k=>[1,...d.metrics[k].curve.map(x=>x.nav)]),min=Math.min(.99,...vals),max=Math.max(1.01,...vals);
+     keys.forEach((k,i)=>{const a=[1,...d.metrics[k].curve.map(x=>x.nav)],p=document.createElementNS(ns,"polyline");p.setAttribute("points",a.map((y,j)=>(25+j*650/(a.length-1))+","+(240-(y-min)*210/(max-min))).join(" "));p.setAttribute("stroke",colors[i]);p.setAttribute("stroke-width","2");p.setAttribute("fill","none");svg.append(p);const t=document.createElementNS(ns,"text");t.setAttribute("x",25+i*210);t.setAttribute("y",18);t.setAttribute("fill",colors[i]);t.textContent=labels[k];svg.append(t)});curve.append(svg);
+   }else{out.textContent="起始月份存在未核验缺口，暂不发布收益曲线或绩效。"}
+   const note=document.createElement("p");note.className="muted";note.textContent="缺口类型："+JSON.stringify(d.gapReasons)+"；夏普及退市收益待核验。";out.append(note);
+  }catch(e){state.textContent="读取失败："+(e.name==="OperationError"?"原查看密码无法解密":e.message);}
+ }
+ document.getElementById("replayLoad").onclick=load;status();
 })();
 </script></body></html>

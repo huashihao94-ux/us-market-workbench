@@ -43,8 +43,13 @@ def attach(db,root,table):
     csv=unpack_table(root/(table+".enc"),root,table)
     # Read as strings to avoid inferring dates or IDs from a partial sample.
     path=str(csv).replace("'","''")
-    db.execute(f"CREATE VIEW {table} AS SELECT * FROM read_csv('{path}',header=true,all_varchar=true)")
-    return csv
+    parquet=root/(table+".parquet")
+    dest=str(parquet).replace("'","''")
+    db.execute(f"COPY (SELECT * FROM read_csv('{path}',header=true,all_varchar=true)) TO '{dest}' (FORMAT PARQUET, COMPRESSION ZSTD)")
+    csv.unlink()
+    (root/(table+".enc")).unlink()
+    db.execute(f"CREATE VIEW {table} AS SELECT * FROM read_parquet('{dest}')")
+    return parquet
 def encrypt_output(source,target):
     from sharadar_bulk_collect import encrypt
     encrypt(source,target,os.environ["WORKBENCH_DATA_KEY"].strip())

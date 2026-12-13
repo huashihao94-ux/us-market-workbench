@@ -1,0 +1,68 @@
+name: Sharadar ETF and factor feature verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sharadar-us-features.yml'
+      - 'scripts/sharadar_private_read.py'
+      - 'scripts/sharadar_us_features.py'
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: sharadar-us-features
+  cancel-in-progress: false
+jobs:
+  prepare:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { module: etf, tables: 'funds tickers' }
+          - { module: factor, tables: 'stocks funds tickers' }
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'duckdb>=1.3,<2' cryptography
+      - name: Restore approved snapshot archives from successful run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TABLES: ${{ matrix.tables }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/sharadar-features"
+          mkdir -p "$root"
+          run_id=49108154412
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.conclusion' | grep -Fx success
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" > "$root/artifacts.json"
+          for table in $TABLES; do
+            id=$(jq -er --arg name "sharadar-encrypted-$table" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing or ambiguous archive") end' "$root/artifacts.json")
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/$table.outer.zip"
+            unzip -p "$root/$table.outer.zip" "$table.enc" > "$root/$table.enc"
+            rm "$root/$table.outer.zip"
+          done
+      - name: Build module data privately and validate actual joins
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          MODULE: ${{ matrix.module }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m py_compile scripts/sharadar_private_read.py scripts/sharadar_us_features.py
+          python -u scripts/sharadar_us_features.py "$MODULE" "$RUNNER_TEMP/sharadar-features"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sharadar-features-${{ matrix.module }}-encrypted
+          path: ${{ runner.temp }}/sharadar-features/features.enc
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/sharadar-features"

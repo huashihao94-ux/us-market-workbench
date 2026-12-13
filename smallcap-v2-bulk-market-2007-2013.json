@@ -1,28 +1,28 @@
 {
   "group": "market-2007-2013",
   "mode": "market",
-  "generatedAt": "2026-12-13T09:58:10.088807+00:00",
+  "generatedAt": "2026-12-13T11:32:20.376386+00:00",
   "requestedStart": "2007-01-01",
   "requestedEnd": "2013-12-31",
   "expectedPartitions": 5097,
-  "collectedPartitions": 160,
-  "remainingPartitions": 4937,
-  "rawRows": 214869,
+  "collectedPartitions": 240,
+  "remainingPartitions": 4857,
+  "rawRows": 323378,
   "byEndpoint": {
     "adj_factor": {
-      "partitions": 53,
-      "rows": 74485
+      "partitions": 80,
+      "rows": 112928
     },
     "daily": {
-      "partitions": 54,
-      "rows": 70860
+      "partitions": 80,
+      "rows": 105225
     },
     "daily_basic": {
-      "partitions": 53,
-      "rows": 69524
+      "partitions": 80,
+      "rows": 105225
     }
   },
-  "latestCollected": "20070327",
+  "latestCollected": "20070509",
   "errors": [],
   "fullV2Verified": false,
   "state": "partial",

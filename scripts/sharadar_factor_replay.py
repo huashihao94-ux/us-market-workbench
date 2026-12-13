@@ -1,0 +1,126 @@
+"""Private historical replay, provisional until historical universe, PIT and corporate actions are certified.
+Every month is audited; missing executions/returns are never silently dropped.
+"""
+import pathlib,sys,json,datetime,statistics,math,re,collections
+import duckdb
+from sharadar_private_read import restore,attach,encrypt_output
+from sharadar_factor_preview import num,positive,capped,ranks
+
+def select(rows,history,asof):
+    basic=[]
+    for r in rows:
+        r["cap"]=num(r.get("marketcap"))
+        if r.get("category") not in ("Domestic Common Stock","Domestic Common Stock Primary Class") or not positive(r["cap"]):continue
+        if not r.get("permaticker") or re.search(r"\bLP\.?$",str(r.get("name","")).strip(),re.I):continue
+        # Do NOT filter by current delisting status in a historical replay.
+        basic.append(r)
+    ny=sorted(r["cap"] for r in basic if r.get("exchange")=="NYSE")
+    if len(ny)<100:raise ValueError("universe")
+    p=(len(ny)-1)*.7;i=int(p);cut=ny[i]+(ny[min(i+1,len(ny)-1)]-ny[i])*(p-i)
+    pool=[];day=datetime.date.fromisoformat(asof)
+    for r in basic:
+        if r["cap"]<cut or r["n20"]!=20 or (num(r["average_dollar_volume20"]) or 0)<5e6:continue
+        if not positive(num(r["quarter_profit"])) or not positive(num(r["ttm_profit"])):continue
+        try:
+            if any(not 0<=(day-datetime.date.fromisoformat(r[k])).days<=270 for k in ("quarter_filing","ttm_filing")):continue
+        except (ValueError,TypeError):continue
+        r["vol"]=num(r["raw_daily_vol252"])
+        if r["return_count252"]<126 or r["extreme_returns252"] or not positive(r["vol"]):continue
+        r["mom"]=num(r["momentum_12_1_unchecked"]);r["ranks"]=[]
+        for k in ("pe","pb","ps","evebitda"):r[k]=num(r[k])
+        pool.append(r)
+    if len({r["permaticker"] for r in pool})!=len(pool):raise ValueError("identity")
+    for k in ("pe","pb","ps","evebitda"):ranks(pool,k)
+    # Source permits averaging available positive multiples, rather than requiring all four.
+    value=sorted((r for r in pool if r["ranks"]),key=lambda r:(-statistics.mean(r["ranks"]),r["ticker"]))[:10]
+    m=day.year*12+day.month-1
+    eligible=[]
+    for r in pool:
+        a=[history.get((r["ticker"],i)) for i in range(m-12,m)]
+        if r["mom"] is not None and all(positive(v) for v in a) and all(abs(y/x-1)<=25 for x,y in zip(a,a[1:])):eligible.append(r)
+    momentum=sorted(eligible,key=lambda r:(-r["mom"],r["ticker"]))[:10]
+    low=[];seen=set()
+    for r in sorted(pool,key=lambda r:(r["vol"],r["ticker"])):
+        ind=r.get("famaindustry")
+        if not ind or ind in seen or r["zero_returns252"]>r["return_count252"]/2:continue
+        seen.add(ind);low.append(r)
+        if len(low)==10:break
+    return {k:capped(v) for k,v in (("value",value),("momentum",momentum),("lowvol",low))}
+def monthindex(s):
+    y,m=map(int,s[:7].split("-"));return y*12+m-1
+def metrics(rows,keys):
+    out={}
+    for k in keys:
+        nav=peak=1.;dd=0.;curve=[];a=[]
+        for r in rows:
+            v=r["returns"][k];a.append(v);nav*=1+v;peak=max(peak,nav);dd=min(dd,nav/peak-1)
+            curve.append({"month":r["month"],"nav":nav})
+        out[k]={"months":len(a),"cagr":nav**(12/len(a))-1,"maxDrawdown":dd,"annualVol":statistics.stdev(a)*math.sqrt(12) if len(a)>1 else None,"sharpe":None,"curve":curve}
+    return out
+def main():
+    root=pathlib.Path(sys.argv[1]);restore(root/"joined.enc",root/"joined.parquet")
+    db=duckdb.connect();db.execute("SET memory_limit='3GB'");db.execute("SET threads=2")
+    spill=str(root/"spill").replace("'","''");db.execute(f"SET temp_directory='{spill}'")
+    p=str(root/"joined.parquet").replace("'","''")
+    db.execute(f"CREATE VIEW joined AS SELECT * FROM read_parquet('{p}')")
+    for table in ("stocks","funds"):attach(db,root,table)
+    # Actual first-session closes, with next month's first session as exit.
+    # This explicit convention is a research assumption, not proof of author execution.
+    cal=dict(db.execute("SELECT substr(date,1,7),min(date) FROM funds WHERE ticker='SPY' GROUP BY 1").fetchall())
+    db.execute("CREATE TEMP TABLE execution_days AS SELECT min(date) AS d FROM funds WHERE ticker='SPY' GROUP BY substr(date,1,7)")
+    db.execute("CREATE TEMP TABLE execution_prices AS SELECT ticker,date,try_cast(closeadj AS DOUBLE) AS p FROM stocks JOIN execution_days ON date=d WHERE try_cast(closeadj AS DOUBLE)>0")
+    db.execute("CREATE TEMP TABLE benchmark AS SELECT date,try_cast(closeadj AS DOUBLE) AS p FROM funds WHERE ticker='SPY'")
+    history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall()}
+    keys=["value","momentum","lowvol","dual","triple","SPY"]
+    result=[];gaps=[];selection_count=0
+    dates=db.execute("SELECT DISTINCT month,date FROM joined WHERE month BETWEEN '2000-06' AND '2026-05' ORDER BY month").fetchall()
+    def ym(i):return f"{i//12:04d}-{i%12+1:02d}"
+    for signal,asof in dates:
+        idx=monthindex(signal);month=ym(idx+1);following=ym(idx+2)
+        if month not in cal or following not in cal:
+            gaps.append({"month":month,"reason":"execution_calendar"});continue
+        a,b=cal[month],cal[following]
+        cur=db.execute("SELECT * FROM joined WHERE month=?",[signal]);cols=[d[0] for d in cur.description]
+        try:legs=select([dict(zip(cols,r)) for r in cur.fetchall()],history,asof)
+        except ValueError as e:
+            gaps.append({"month":month,"reason":"selection_"+str(e)});continue
+        selection_count+=1
+        tickers=sorted({h["ticker"] for rows in legs.values() for h in rows})
+        prices=db.execute("SELECT ticker,date,p FROM execution_prices WHERE date IN (?,?) AND ticker IN (SELECT unnest(?))",[a,b,tickers]).fetchall()
+        px={};duplicate=False
+        for t,d,v in prices:
+            if (t,d) in px:duplicate=True
+            px[t,d]=v
+        if duplicate: gaps.append({"month":month,"reason":"ambiguous_execution"});continue
+        missing=[t for t in tickers if not positive(px.get((t,a))) or not positive(px.get((t,b)))]
+        if missing:
+            gaps.append({"month":month,"reason":"missing_execution_or_delisting_return","count":len(missing)});continue
+        rets={t:px[t,b]/px[t,a]-1 for t in tickers}
+        if any(not math.isfinite(v) or v>2 or v<-1 for v in rets.values()):
+            gaps.append({"month":month,"reason":"extreme_month_return_requires_validation"});continue
+        spy=dict(db.execute("SELECT date,p FROM benchmark WHERE date IN (?,?)",[a,b]).fetchall())
+        if not positive(spy.get(a)) or not positive(spy.get(b)):
+            gaps.append({"month":month,"reason":"benchmark_missing"});continue
+        r={k:sum(h["weight"]*rets[h["ticker"]] for h in v) for k,v in legs.items()}
+        r["dual"]=(r["value"]+r["lowvol"])/2;r["triple"]=(r["value"]+r["momentum"]+r["lowvol"])/3;r["SPY"]=spy[b]/spy[a]-1
+        result.append({"month":month,"returns":r})
+    db.close()
+    expected=[ym(i) for i in range(monthindex("2000-07"),monthindex("2026-06")+1)]
+    accepted={x["month"]:x for x in result}
+    prefix=[]
+    for m in expected:
+        if m not in accepted:break
+        prefix.append(accepted[m])
+    # A gap is not a zero return. Only the contiguous prefix may have statistics.
+    out={"version":1,"stage":"preliminary_historical_replay","source":"Sharadar","start":expected[0],"end":expected[-1],
+      "expectedMonths":len(expected),"selectedMonths":selection_count,"validMonths":len(accepted),"contiguousMonths":len(prefix),
+      "fullReplayVerified":False,"executionConvention":"first trading session adjusted close to next first session adjusted close",
+      "warnings":["Current metadata; primary share class, historical exchange and financial versions not certified.","Delisting/absence or extreme return blocks affected months; no fabricated or skipped-month compounding.","No French risk-free series yet; Sharpe withheld. Excludes costs."],
+      "gapReasons":dict(collections.Counter(x["reason"] for x in gaps)),
+      "firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
+    f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
+    print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings")}),flush=True)
+if __name__=="__main__":
+    try:main()
+    except Exception as e:
+        print(json.dumps({"state":"failed","error_type":type(e).__name__}),flush=True);sys.exit(1)

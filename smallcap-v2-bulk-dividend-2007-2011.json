@@ -1,17 +1,17 @@
 {
   "group": "dividend-2007-2011",
   "mode": "dividend",
-  "generatedAt": "2026-12-13T09:21:23.048811+00:00",
+  "generatedAt": "2026-12-13T10:30:36.576115+00:00",
   "requestedStart": "2007-01-01",
   "requestedEnd": "2011-12-31",
   "expectedPartitions": 1826,
-  "collectedPartitions": 800,
-  "remainingPartitions": 1026,
-  "rawRows": 2716,
+  "collectedPartitions": 1200,
+  "remainingPartitions": 626,
+  "rawRows": 3728,
   "byEndpoint": {
     "dividend": {
-      "partitions": 800,
-      "rows": 2716
+      "partitions": 1200,
+      "rows": 3728
     }
   },
   "latestCollected": "20111231",

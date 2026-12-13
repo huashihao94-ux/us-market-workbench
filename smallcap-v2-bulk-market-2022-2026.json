@@ -1,0 +1,30 @@
+{
+  "group": "market-2022-2026",
+  "mode": "market",
+  "generatedAt": "2026-12-13T08:56:58.066442+00:00",
+  "requestedStart": "2022-01-01",
+  "requestedEnd": "2026-12-11",
+  "expectedPartitions": 3591,
+  "collectedPartitions": 80,
+  "remainingPartitions": 3511,
+  "rawRows": 377417,
+  "byEndpoint": {
+    "adj_factor": {
+      "partitions": 26,
+      "rows": 122262
+    },
+    "daily": {
+      "partitions": 27,
+      "rows": 128446
+    },
+    "daily_basic": {
+      "partitions": 27,
+      "rows": 126709
+    }
+  },
+  "latestCollected": "20220216",
+  "errors": [],
+  "fullV2Verified": false,
+  "state": "partial",
+  "note": "Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification."
+}

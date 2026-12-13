@@ -1,0 +1,64 @@
+name: Sharadar preliminary factor preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sharadar-factor-preview.yml'
+      - 'scripts/sharadar_factor_preview.py'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: sharadar-factor-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Restore authenticated joined research archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/factor-preview"
+          mkdir -p "$root"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49163735396" --jq '.conclusion' | grep -Fx success
+          id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49163735396/artifacts?per_page=100" | jq -er '[.artifacts[]|select(.name=="sharadar-factor-joined-encrypted" and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+          unzip -p "$root/input.zip" joined.enc > "$root/joined.enc"
+          rm "$root/input.zip"
+      - name: Compute and encrypt derived selection only
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m py_compile scripts/sharadar_factor_preview.py
+          python -u scripts/sharadar_factor_preview.py "$RUNNER_TEMP/factor-preview" private-factor-preview.enc | tee "$RUNNER_TEMP/factor-preview/status.json"
+          python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["stage"]=="preliminary_research" and all(v==10 for v in d["legCounts"].values()) and len(d["legCounts"])==3; json.dump(d,open("factor-preview-status.json","w"),indent=2)' "$RUNNER_TEMP/factor-preview/status.json"
+      - name: Publish encrypted derived outputs and aggregate metadata only
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add private-factor-preview.enc factor-preview-status.json
+          git diff --cached --quiet && exit 0
+          git commit -m "ci: encrypted preliminary factor research snapshot"
+          for i in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 3
+          done
+          exit 1
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/factor-preview"

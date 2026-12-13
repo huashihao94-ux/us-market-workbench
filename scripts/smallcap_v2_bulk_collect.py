@@ -14,7 +14,12 @@ FIELDS={
 "balancesheet_vip":"ts_code,ann_date,f_ann_date,end_date,report_type,total_assets,total_hldr_eqy_exc_min_int",
 "cashflow_vip":"ts_code,ann_date,f_ann_date,end_date,report_type,n_cashflow_act",
 "fina_indicator_vip":"ts_code,ann_date,end_date,extra_item",
-"dividend":"ts_code,end_date,div_proc,cash_div_tax,base_share,base_date,record_date,ex_date,pay_date,imp_ann_date"
+"dividend":"ts_code,end_date,div_proc,cash_div_tax,base_share,base_date,record_date,ex_date,pay_date,imp_ann_date",
+"daily":"ts_code,trade_date,close,pre_close,vol,amount",
+"daily_basic":"ts_code,trade_date,total_mv",
+"adj_factor":"ts_code,trade_date,adj_factor",
+"stk_limit":"ts_code,trade_date,up_limit,down_limit",
+"suspend_d":"ts_code,trade_date,suspend_timing,suspend_type"
 }
 MAGIC=b"V2BULK1"
 def restore(archive,db):
@@ -47,6 +52,7 @@ def pagewalk(token,ep,params):
         seen.add(fingerprint)
         if ep.endswith("_vip") and set(d.end_date.astype(str))!={params["period"]}: raise ValueError("Unexpected report period")
         if ep=="dividend" and set(d.ex_date.astype(str))!={params["ex_date"]}: raise ValueError("Unexpected ex date")
+        if "trade_date" in params and set(d.trade_date.astype(str))!={params["trade_date"]}: raise ValueError("Unexpected trading date")
         pages.append(d); offset+=len(d)
         # Always request the next page, even if the service uses its own lower cap.
     raise ValueError("Page walk exceeded safe bound")
@@ -55,7 +61,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--root",required=True);p.add_argument("--group",required=True)
     p.add_argument("--start",required=True);p.add_argument("--end",required=True)
-    p.add_argument("--mode",choices=["finance","dividend"],default="finance")
+    p.add_argument("--mode",choices=["finance","dividend","market","execution"],default="finance")
     p.add_argument("--max-queries",type=int,default=400)
     a=p.parse_args(); root=Path(a.root);root.mkdir(parents=True,exist_ok=True)
     db=root/"v2-bulk.sqlite";arc=root/"v2-bulk.enc";status=Path("smallcap-v2-bulk-"+a.group+".json")
@@ -67,25 +73,40 @@ def main():
         # Last reported natural quarter; future quarters are never requested.
         dates=[q.end_time.strftime("%Y%m%d") for q in pd.period_range(a.start,end,freq="Q") if q.end_time.normalize()<=end]
         tasks=[(ep,d,dict(period=d)) for d in reversed(dates) for ep in FIELDS if ep.endswith("_vip")]
-    else:
+    elif a.mode=="dividend":
         dates=[d.strftime("%Y%m%d") for d in pd.date_range(a.start,end)]
         tasks=[("dividend",d,dict(ex_date=d)) for d in reversed(dates)]
+    else:
+        start=pd.Timestamp(a.start).strftime("%Y%m%d"); stop=end.strftime("%Y%m%d")
+        cal=query(token,"trade_cal",exchange="SSE",start_date=start,end_date=stop,is_open="1",fields="cal_date,is_open")
+        dates=sorted(set(cal.cal_date.astype(str)))
+        if not dates or len(dates)>=6000 or dates[0]<start or dates[-1]>stop or not (cal.is_open.astype(str)=="1").all(): raise ValueError("Invalid source trading calendar")
+        endpoints=("daily","daily_basic","adj_factor") if a.mode=="market" else ("stk_limit","suspend_d")
+        tasks=[(ep,d,dict(trade_date=d)) for d in dates for ep in endpoints]
     errors=[]; processed=0
     with sqlite3.connect(db) as c:
         c.execute("CREATE TABLE IF NOT EXISTS source_data(endpoint TEXT, query_key TEXT, raw TEXT, rows INTEGER, codes INTEGER, PRIMARY KEY(endpoint,query_key))")
-        for ep,d,params in tasks:
+        c.execute("CREATE TABLE IF NOT EXISTS failed_partitions(endpoint TEXT, query_key TEXT, attempts INTEGER, PRIMARY KEY(endpoint,query_key))")
+        retry_counts={(e,d):n for e,d,n in c.execute("SELECT endpoint,query_key,attempts FROM failed_partitions")}
+        # Do not let a persistent source gap starve later historical partitions.
+        for ep,d,params in sorted(tasks,key=lambda t:retry_counts.get((t[0],t[1]),0)):
             if c.execute("SELECT 1 FROM source_data WHERE endpoint=? AND query_key=?",(ep,d)).fetchone(): continue
             if processed>=a.max_queries: break
             processed+=1
             try:
                 f=pagewalk(token,ep,params)
                 if a.mode=="finance" and f.empty: raise ValueError("Empty quarterly data")
+                if ep in ("daily","daily_basic","adj_factor","stk_limit") and f.empty: raise ValueError("Empty required market data")
+                if ep in ("daily","daily_basic","adj_factor") and (f.ts_code.duplicated().any() or len(f)<1000): raise ValueError("Duplicate or insufficient market rows")
                 raw=f.to_json(orient="records",force_ascii=False,double_precision=15)
                 count=int(f.ts_code.nunique())
                 c.execute("INSERT INTO source_data VALUES(?,?,?,?,?)",(ep,d,raw,len(f),count))
+                c.execute("DELETE FROM failed_partitions WHERE endpoint=? AND query_key=?",(ep,d))
                 c.commit()
                 print("COLLECTED",ep,d,len(f),count,flush=True)
             except Exception as e:
+                c.execute("INSERT INTO failed_partitions VALUES(?,?,1) ON CONFLICT(endpoint,query_key) DO UPDATE SET attempts=attempts+1",(ep,d))
+                c.commit()
                 errors.append(dict(endpoint=ep,date=d,error=str(e).replace(token,"[REDACTED]")[:220]))
                 print("FAILED",ep,d,errors[-1]["error"],flush=True)
                 if len(errors)>=8:break
@@ -98,7 +119,7 @@ def main():
         byEndpoint={ep:{"partitions":sum(k[0]==ep for k in done),"rows":sum(records[k][0] for k in done if k[0]==ep)} for ep in sorted(set(t[0] for t in tasks))},
         latestCollected=max((d for e,d in done),default=None),errors=errors,fullV2Verified=False,
         state="collected_not_verified" if len(done)==len(tasks) else "partial",
-        note="Pagination and raw collection only; original/corrected report versions, listing coverage, financial normalization and V2 selection still require verification.")
+        note="Raw source partitions only; empty suspension observations do not certify trading availability. Identity, coverage, historical versions, normalization and V2 replay still require verification.")
     status.write_text(json.dumps(result,ensure_ascii=False,indent=2))
     print("BULK_PROGRESS",result["collectedPartitions"],"/",result["expectedPartitions"],flush=True)
 if __name__=="__main__":main()

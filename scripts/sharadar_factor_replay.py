@@ -231,7 +231,7 @@ def reviewed_closings(db):
     # original raw entry and the final cash claim only, with documented dates
     # bounding identity/event metadata; no same-day exit assumption.
     raw_only = {
-        "PER",
+        "PER", "BMET", "UB", "CHAP",
         "HF",   # tender completed Oct 24; remaining common shares converted Oct 25
         "UDI",  # legal close dated June 24; NYSE Form 25 filed June 29
         "KCI",  # Nov 4 trading and closing; Form 25 filed Nov 8
@@ -255,6 +255,19 @@ def reviewed_closings(db):
     deals["KCI"]=("0000831967","2011-11-04","2011-11-04",68.50,
         "https://www.sec.gov/Archives/edgar/data/831967/000119312511306866/d254921d8k.htm",
         ("2011-11-08",))
+    # Date and consideration are documented; raw-entry mode makes no use of
+    # a terminal close. BMET's issuer confirmed same-day market cessation.
+    deals["BMET"]=("0000351346","2007-09-25","2007-09-25",46.00,
+        "https://www.sec.gov/Archives/edgar/data/351346/000090342307000915/biomet8k_0925.htm",
+        ("2007-09-25",))
+    # NYSE symbol was UB (UNBC is the issuer's abbreviation), Form 25 Nov 5.
+    deals["UB"]=("0001011659","2008-11-03","2008-11-04",73.50,
+        "https://www.sec.gov/Archives/edgar/data/1011659/000119312508224100/d8k.htm",
+        ("2008-11-05",))
+    # Do not confuse Chaparral Steel with the much later reused CHAP symbol.
+    deals["CHAP"]=("0001319048","2007-09-14","2007-09-14",86.00,
+        "https://www.sec.gov/Archives/edgar/data/1203748/000090956707001188/o37752exv99w1.htm",
+        ("2007-09-14",))
     if "secfilings" not in {r[0] for r in db.execute("DESCRIBE tickers").fetchall()}:
         return {}
     out={}

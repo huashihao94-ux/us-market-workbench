@@ -236,7 +236,7 @@ def reviewed_closings(db):
     # original raw entry and the final cash claim only, with documented dates
     # bounding identity/event metadata; no same-day exit assumption.
     raw_only = {
-        "PER", "BMET", "UB", "CHAP", "UVN",
+        "PER", "BMET", "UB", "CHAP", "UVN", "AQNT",
         "HF",   # tender completed Oct 24; remaining common shares converted Oct 25
         "UDI",  # legal close dated June 24; NYSE Form 25 filed June 29
         "KCI",  # Nov 4 trading and closing; Form 25 filed Nov 8
@@ -273,6 +273,12 @@ def reviewed_closings(db):
     deals["CHAP"]=("0001319048","2007-09-14","2007-09-14",86.00,
         "https://www.sec.gov/Archives/edgar/data/1203748/000090956707001188/o37752exv99w1.htm",
         ("2007-09-14",))
+    # Issuer and acquirer filings confirm cash-only common conversion Aug 10.
+    # Nasdaq Form 25 0001354457-07-000241 filed Aug 10. Use the exact
+    # original entry quote and cash-action corroboration, never an Aug 10 close.
+    deals["AQNT"]=("0001071806","2007-08-10","2007-08-10",66.50,
+        "https://www.sec.gov/Archives/edgar/data/1071806/000089102007000238/v32899e8vk.htm",
+        ("2007-08-10",))
     if "secfilings" not in {r[0] for r in db.execute("DESCRIBE tickers").fetchall()}:
         return {}
     out={}

@@ -19,6 +19,7 @@ class ReviewedClosing:
     confirmed_exchange_dates: tuple = ()
     effective_before_open: bool = False
     public_ticker: str | None = None
+    cancelled_dividend: tuple | None = None
 
 
 def reviewed_cash_from_entry(db, entry, exit, ticker, terms):
@@ -40,8 +41,17 @@ def reviewed_cash_from_entry(db, entry, exit, ticker, terms):
     actions = db.execute("""SELECT try_cast(date AS DATE),lower(trim(action)),try_cast(value AS DOUBLE)
         FROM actions WHERE trim(ticker)=?
         AND try_cast(date AS DATE)>? AND try_cast(date AS DATE)<=?""",[ticker,entry,exit]).fetchall()
-    if any(code not in CASH_EVENTS for _,code,_ in actions):
-        return None
+    other = [(day,code,value) for day,code,value in actions if code not in CASH_EVENTS]
+    if other:
+        # Exception is an exact date and amount supported by the issuer's
+        # cancellation announcement, not a generic allowance for dividends.
+        if terms.cancelled_dividend is None or len(other)!=1:
+            return None
+        day,code,value=other[0]
+        cancelled_day,cancelled_amount=terms.cancelled_dividend
+        if (code!="dividend" or day!=cancelled_day or value is None or
+                not math.isclose(value,cancelled_amount,rel_tol=0,abs_tol=.0001)):
+            return None
     cash = [(day,value) for day,code,value in actions if code=="acquisitioncash"]
     if len(cash)!=1 or cash[0][0] not in dates or cash[0][1] is None:
         return None
@@ -67,6 +77,8 @@ def check_cash_exit(db, entry, exit, ticker, identity, terms):
         math.isfinite(terms.amount_usd) and terms.amount_usd > 0
     ):
         return None
+    if terms.cancelled_dividend is not None:
+        return reviewed_cash_from_entry(db, entry, exit, ticker, terms)
     found = db.execute(
         "SELECT last_date FROM execution_identity WHERE ticker=? AND id=? AND first_date<=?",
         [ticker, identity, entry],

@@ -200,7 +200,10 @@ def reviewed_closings(db):
             if any(cik_from_sec_url(url)!=cik for name,id,url in rows if name==alias and id==identity):
                 continue
             out[alias]=ReviewedClosing(alias,identity,dates[0],dates[1],amount,filing,dates[2:],
-                effective_before_open=ticker in at_open,public_ticker=ticker)
+                effective_before_open=ticker in at_open,public_ticker=ticker,
+                # Acquirer confirmed the conditional June 8 dividend was not paid:
+                # https://investors.sherwin-williams.com/press-releases/press-release-details/2017/SHERWIN-WILLIAMS-COMPLETES-ACQUISITION-OF-VALSPAR---CREATES-THE-GLOBAL-LEADER-IN-PAINT-AND-COATINGS/default.aspx
+                cancelled_dividend=(datetime.date(2017,5,30),.37) if ticker=="VAL" else None)
     return out
 
 def reviewed_cash_gate(db, t, identity, terms, entry, exit):

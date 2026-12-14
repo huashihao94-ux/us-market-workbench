@@ -68,6 +68,14 @@ class CashExitTest(unittest.TestCase):
         self.assertNotIn("VAL",cases)
         self.assertEqual(cases["VAL1"].public_ticker,"VAL")
 
+    def test_exact_cancelled_dividend_uses_raw_entry_and_is_not_added(self):
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'dividend',.37)",[self.last])
+        self.db.execute("UPDATE stocks SET closeadj=13 WHERE date=?",[self.a])
+        reviewed=replace(self.terms,confirmed_exchange_dates=(self.effective,),
+                         cancelled_dividend=(self.last,.37))
+        self.assertAlmostEqual(self.resolve(reviewed), .65)
+        self.assertIsNone(self.resolve(replace(reviewed,cancelled_dividend=(self.last,.38))))
+
 
 if __name__ == "__main__":
     unittest.main()

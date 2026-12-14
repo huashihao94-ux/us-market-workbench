@@ -1,8 +1,8 @@
-name: Sharadar historical factor replay
+name: Sharadar verified no-fill cash research
 on:
   workflow_dispatch:
   push:
-    branches: [main, dot/us-factor-execution-identity]
+    branches: [dot/us-factor-no-fill-research]
     paths:
       - '.github/workflows/sharadar-factor-replay.yml'
       - 'scripts/sharadar_factor_replay.py'
@@ -11,9 +11,9 @@ on:
       - 'scripts/test_sharadar_factor_cash_exit.py'
 permissions:
   actions: read
-  contents: write
+  contents: read
 concurrency:
-  group: sharadar-factor-replay
+  group: sharadar-factor-no-fill-research
   cancel-in-progress: false
 jobs:
   replay:
@@ -68,20 +68,5 @@ jobs:
             private-factor-replay.enc
             factor-replay-status.json
           if-no-files-found: error
-      - name: Publish encrypted derived replay and counts only
-        if: github.ref == 'refs/heads/main'
-        run: |
-          set -euo pipefail
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add private-factor-replay.enc factor-replay-status.json
-          git diff --cached --quiet && exit 0
-          git commit -m "ci: encrypted factor historical replay diagnostic"
-          for i in 1 2 3; do
-            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
-            git rebase --abort || true
-            sleep 3
-          done
-          exit 1
       - if: always()
         run: rm -rf "$RUNNER_TEMP/factor-replay"

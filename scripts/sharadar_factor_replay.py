@@ -392,6 +392,38 @@ def missing_sensitivity(rows, expected, keys):
                      "maxWeightInAnyMonth":max(values,default=0.)}
     return {"state":"scenario_only","months":len(rows),"exposure":exposure,"scenarios":result,"note":note}
 
+def no_fill_month(legs, known, proven):
+    """Keep a target sleeve in cash only when impossible execution is proven."""
+    planned={h["ticker"] for sleeve in legs.values() for h in sleeve}
+    if not proven <= planned or proven & set(known):
+        raise ValueError("cash scenario overlaps real fills or unknown targets")
+    wider=exposure_by_strategy(legs, {**known, **dict.fromkeys(proven,0.)})
+    original=exposure_by_strategy(legs,known)
+    return {k:{"cashTargetWeight":max(0.,original[k][1]-open_weight),
+               "unresolvedWeight":open_weight,
+               "grossReturn":base if open_weight < 1e-12 else None}
+            for k,(base,open_weight) in wider.items()}
+
+def no_fill_summary(scenario_rows, expected, strict_count):
+    complete=[x for x in scenario_rows if all(d["grossReturn"] is not None for d in x["sleeves"].values())]
+    keys=("value","momentum","lowvol","dual","triple")
+    return {"state":"research_only_not_formal_replay","affectedMonths":len(scenario_rows),
+            "strictCompleteMonths":strict_count,"expectedMonths":len(expected),
+            "scenarioCompleteMonths":strict_count+len(complete),
+            "sleeves":{k:{"monthsWithProvenUnfilledOrder":sum(x["sleeves"][k]["cashTargetWeight"]>1e-12
+                                                             for x in scenario_rows),
+                          "affectedMonthsRemainingIncomplete":sum(x["sleeves"][k]["grossReturn"] is None
+                                                                  for x in scenario_rows),
+                          "maxAffectedCashWeight":max((x["sleeves"][k]["cashTargetWeight"] for x in scenario_rows),default=0.)}
+                        for k in keys},
+            "completeAffectedMonths":[x["month"] for x in complete],
+            "completeAffectedSleeveReturns":{
+                k:[{"month": x["month"],"grossReturn": x["sleeves"][k]["grossReturn"]}
+                   for x in scenario_rows if x["sleeves"][k]["cashTargetWeight"]>1e-12
+                   and x["sleeves"][k]["grossReturn"] is not None] for k in keys},
+            "fullPeriodReturn":None,
+            "note":"Only proven terminated shares stay in cash. Unknown positions stay missing; no inferred return or comparison to a nonexistent fill."}
+
 def main():
     root=pathlib.Path(sys.argv[1]);restore(root/"joined.enc",root/"joined.parquet")
     db=duckdb.connect();db.execute("SET memory_limit='3GB'");db.execute("SET threads=2")
@@ -427,6 +459,7 @@ def main():
         if positive(v):history[t,monthindex(m)]=v
     keys=["value","momentum","lowvol","dual","triple","SPY"]
     result=[];gaps=[];selection_count=0;missing_detail=collections.Counter(); anomaly_records=[]; alias_resolutions=[]
+    cash_scenario_rows=[]; cash_scenario_case_count=0
     diagnostic_counts=collections.Counter()
     missing_entry_gates=collections.Counter()
     dates=db.execute("SELECT DISTINCT month,date FROM joined WHERE month BETWEEN '2000-06' AND '2026-05' ORDER BY month").fetchall()
@@ -454,6 +487,7 @@ def main():
         executions=resolve_execution(db,holdings,a,b)
         missing=[t for t in tickers if executions[t]["ticker"] is None]
         validated_cash={}
+        proven_unfilled=set()
         for t in missing:
             terms=reviewed.get(t)
             label_is_kellanova=any(h["ticker"]==t and "kellanova" in str(h.get("name") or "").lower()
@@ -472,6 +506,9 @@ def main():
                     # Statistics only; do not silently replace entry with cash.
                     gate="original_entry_after_common_share_termination"
                     no_market_entry_count+=1
+                    if terms.public_ticker in {'PHLY','TE','VAL'}:
+                        proven_unfilled.add(t)
+                        cash_scenario_case_count+=1
                 cash_gates[f"{terms.public_ticker or t}:{gate}"]+=1
                 continue
             value=check_cash_exit(db,datetime.date.fromisoformat(a),datetime.date.fromisoformat(b),
@@ -500,6 +537,8 @@ def main():
             exposure=exposure_by_strategy(legs,known)
             exposure["SPY"]=(spy_pair[b]/spy_pair[a]-1,0.)
             sensitivity_rows.append({"month":month,"exposure":exposure})
+        if proven_unfilled and all(math.isfinite(v) and -1<=v<=2 for v in known.values()):
+            cash_scenario_rows.append({"month":month,"sleeves":no_fill_month(legs,known,proven_unfilled)})
         if missing:
             alternate=compare_month_end(db,{t:holdings[t] for t in missing},
                                         month_ends.get(signal),month_ends.get(month))
@@ -528,6 +567,8 @@ def main():
         r["dual"]=(r["value"]+r["lowvol"])/2;r["triple"]=(r["value"]+r["momentum"]+r["lowvol"])/3;r["SPY"]=spy[b]/spy[a]-1
         result.append({"month":month,"returns":r})
     db.close()
+    if cash_scenario_case_count != 3:
+        raise ValueError("research replay must re-identify all three proven no-fill orders")
     expected=[ym(i) for i in range(monthindex("2000-07"),monthindex("2026-06")+1)]
     accepted={x["month"]:x for x in result}
     prefix=[]
@@ -559,7 +600,8 @@ def main():
         "verifiedNoTradableShareAtOriginalEntry":no_market_entry_count},
       "alternativeDiagnostics":{**{k:diagnostic_counts[k] for k in ("audited","completeMonthEndPairs","anyActionLead","acquisitionLead","monthEndPairAndActionLead")},
           "method":"Same selected holdings at exact market month ends; no inferred terminal prices or settlement. Action records are leads only. Neither is counted as an execution repair."},
-      "missingReturnSensitivity":missing_sensitivity(sensitivity_rows,expected,keys),
+      "provenNoFillCashScenario":no_fill_summary(cash_scenario_rows,expected,len(accepted)),
+
       "verifiedCashCases":settled,"cashValidationGates":dict(cash_gates), "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
     print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps")}),flush=True)

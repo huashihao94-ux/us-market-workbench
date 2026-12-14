@@ -51,7 +51,7 @@ def closing_filings(cik, event, records):
 
 PROVEN_CIKS = {"0000055067", "0001043604", "0000098246", "0001390844", "0001096385"}
 # Closing terms found; distributions / execution gates need their own investigation.
-REVIEWED_SEPARATELY = {"0000102741", "0000350563"}
+REVIEWED_SEPARATELY = {"0000102741", "0000350563", "0000090185", "0000949699", "0000086144"}
 
 def main(root):
     restore(root / "replay.enc", root / "replay.json")

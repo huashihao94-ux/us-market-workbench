@@ -319,6 +319,55 @@ def execution_input_smoke(market, execution):
     return {"signal":signal,"execution":fill,"counts":dict(counts),
             "scope":"input-rules-only-no-strategy-universe-or-orders"}
 
+def archived_volatility_smoke(market):
+    """Validate the original 252-session formula using exact past close/adjustment pairs."""
+    from collections import Counter
+    import math
+    import pandas as pd
+    from smallcap_v2_factors import low_vol
+    signal="20160630"
+    days=[x[0] for x in market.execute(
+        "SELECT query_key FROM source_data WHERE endpoint='daily' AND query_key<=? ORDER BY query_key DESC LIMIT 253",
+        (signal,))][::-1]
+    if len(days)!=253 or days[-1]!=signal:
+        raise ValueError("required trailing price archive is incomplete")
+    source={ep:{} for ep in ("daily","adj_factor")}
+    for ep,day,payload,n in market.execute(
+            "SELECT endpoint,query_key,raw,rows FROM source_data WHERE endpoint IN ('daily','adj_factor') AND query_key BETWEEN ? AND ?",(days[0],days[-1])):
+        rows=json.loads(payload)
+        if len(rows)!=n or any(str(r.get("trade_date"))!=day for r in rows):
+            raise ValueError("wrong trailing price date")
+        mapping={r["ts_code"]: r.get("close" if ep=="daily" else "adj_factor") for r in rows}
+        if len(mapping)!=n:
+            raise ValueError("duplicate trailing price observation")
+        source[ep][day]=mapping
+    if any(set(x)!=set(days) for x in source.values()):
+        raise ValueError("missing trailing price/adjustment partition")
+    rows=[]; counts=Counter()
+    scope=sorted(source["daily"][signal])
+    def positive(x):
+        return isinstance(x,(int,float)) and math.isfinite(x) and x>0
+    for day in days:
+        price,factor=source["daily"][day],source["adj_factor"][day]
+        values={}
+        for code in scope:
+            p,q=price.get(code),factor.get(code)
+            if positive(p) and positive(q):
+                values[code]=p*q
+            elif positive(p):
+                counts["quotedButMissingAdjustment"]+=1
+        rows.append(values)
+    matrix=pd.DataFrame(rows,index=days).reindex(columns=scope)
+    ret=matrix.div(matrix.shift(1))-1  # No forward fills or bridging missing days.
+    out=low_vol(ret.tail(252))
+    if not out.notna().any() or (out.dropna()>0).any():
+        raise AssertionError("invalid volatility score or no real results")
+    counts["signalDayQuotedSecurities"]=len(scope)
+    counts["finiteVolatilityScores"]=int(out.notna().sum())
+    counts["insufficientObservableReturns"]=int(out.isna().sum())
+    return {"signal":signal,"start":days[0],"actualReturnWindowSessions":252,"counts":dict(counts),
+            "scope":"pricing-formula-only-not-eligible-universe-no-portfolio"}
+
 def main(root):
     fixtures=check_selection()
     archive=root/"v2-bulk.enc"
@@ -329,7 +378,7 @@ def main(root):
     execution_db=root/"execution.sqlite"
     restore(root/"execution.enc",execution_db)
     with sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c, sqlite3.connect(f"file:{market_db}?mode=ro",uri=True) as m, sqlite3.connect(f"file:{execution_db}?mode=ro",uri=True) as x:
-        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"usesTushareRequests":False,
+        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"archivedVolatilitySmoke":archived_volatility_smoke(m),"usesTushareRequests":False,
                           "fullV2Verified":False,"scope":"finance-2012-2016"}))
 
 if __name__=="__main__":

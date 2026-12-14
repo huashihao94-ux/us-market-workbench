@@ -83,7 +83,7 @@ def main():
         v=num(v)
         if positive(v):history[t,monthindex(m)]=v
     keys=["value","momentum","lowvol","dual","triple","SPY"]
-    result=[];gaps=[];selection_count=0;missing_detail=collections.Counter()
+    result=[];gaps=[];selection_count=0;missing_detail=collections.Counter(); anomaly_records=[]
     dates=db.execute("SELECT DISTINCT month,date FROM joined WHERE month BETWEEN '2000-06' AND '2026-05' ORDER BY month").fetchall()
     def ym(i):return f"{i//12:04d}-{i%12+1:02d}"
     for signal,asof in dates:
@@ -108,6 +108,9 @@ def main():
             for t in missing:
                 entry=positive(px.get((t,a)));exit=positive(px.get((t,b)))
                 missing_detail["entry_and_exit" if not entry and not exit else "entry_only" if not entry else "exit_only"]+=1
+                identities=[{"permaticker":h.get("permaticker"),"name":h.get("name"),"leg":leg} for leg,holdings in legs.items() for h in holdings if h["ticker"]==t]
+                nearby=db.execute("SELECT date,try_cast(closeadj AS DOUBLE) FROM stocks WHERE ticker=? AND date BETWEEN ? AND ? ORDER BY date",[t,(datetime.date.fromisoformat(a)-datetime.timedelta(days=14)).isoformat(),(datetime.date.fromisoformat(b)+datetime.timedelta(days=14)).isoformat()]).fetchall()
+                anomaly_records.append({"month":month,"ticker":t,"identities":identities,"entry_date":a,"exit_date":b,"entry_present":entry,"exit_present":exit,"nearby_prices":nearby})
             gaps.append({"month":month,"reason":"missing_execution_or_delisting_return","count":len(missing)});continue
         rets={t:px[t,b]/px[t,a]-1 for t in tickers}
         if any(not math.isfinite(v) or v>2 or v<-1 for v in rets.values()):
@@ -146,9 +149,9 @@ def main():
       "warnings":["Current metadata; primary share class, historical exchange and financial versions not certified.","Delisting/absence or extreme return blocks affected months; no fabricated or skipped-month compounding.","No French risk-free series yet; Sharpe withheld. Excludes costs."],
       "gapReasons":dict(collections.Counter(x["reason"] for x in gaps)),
       "missingExecutionDetail":dict(missing_detail),"longestSegmentDiagnostic":diagnostic,
-      "firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
+      "anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
-    print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings")}),flush=True)
+    print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","anomalyRecords","allGaps")}),flush=True)
 if __name__=="__main__":
     try:main()
     except Exception as e:

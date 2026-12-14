@@ -156,13 +156,71 @@ def point_in_time_audit(conn):
         result[endpoint] = {"normalization":dict(reasons[endpoint]), "cutoffs":per_cutoff}
     return result
 
+def real_financial_feature_smoke(conn):
+    """Exercise the production financial formula with real as-of inputs, not a backtest."""
+    from collections import defaultdict
+    from datetime import date
+    import math
+    import pandas as pd
+    from smallcap_v2_financials import financial_features
+
+    signal = date(2016, 6, 30)
+    cutoff = signal.strftime("%Y%m%d")
+    schema = {
+        "income_vip": ("income", ("NI","REV","TR","COST")),
+        "balancesheet_vip": ("balance", ("ASSET","EQUITY")),
+        "cashflow_vip": ("cash", ("OCF",)),
+        "fina_indicator_vip": ("extra", ("EX",)),
+    }
+    per_endpoint = {ep:defaultdict(list) for ep in ENDPOINTS}
+    counts = Counter()
+    for ep,key,encoded in conn.execute("SELECT endpoint,query_key,raw FROM source_data WHERE query_key>=? AND query_key<?",
+                                      ("20120331", cutoff)):
+        _, fields = schema[ep]
+        for raw in json.loads(encoded):
+            item = candidate(ep, raw, key, Counter())
+            if not item:
+                continue
+            (issuer,period),(effective,typ,vals) = item
+            if effective >= signal:
+                counts["excludedNotKnownAtSignal"] += 1
+                continue
+            # Report-type handling for version-specific inputs is an acceptance
+            # blocker, not an implicit transformation of comparative restatements.
+            if typ not in ("1", "indicator"):
+                raise ValueError("sample needs version-specific report-type routing")
+            stamp = effective.strftime("%Y%m%d")
+            per_endpoint[ep][issuer].append(dict(zip(fields,vals), period=period.strftime("%Y%m%d"),
+                                                   ann_date=stamp,f_ann_date=stamp))
+    common = sorted(set.intersection(*(set(x) for x in per_endpoint.values())))
+    if len(common) < 60:
+        raise AssertionError("insufficient covered issuers for feature test")
+    # Evenly sample overlapping archive issuers, not the actual strategy universe.
+    sample = [common[(i * len(common)) // 60] for i in range(60)]
+    metrics = Counter()
+    for issuer in sample:
+        inputs = {schema[ep][0]:pd.DataFrame(rows[issuer]) for ep,rows in per_endpoint.items()}
+        out = financial_features(inputs, signal, float("nan"))
+        if any(math.isfinite(out[k]) for k in ("V1","V2","V3")):
+            raise AssertionError("valuations computed without real market capitalization")
+        for k,v in out.items():
+            if k != "BADsync" and math.isfinite(v):
+                metrics[k] += 1
+        counts["issuersWithFiniteQualityGrowthOrWeaknessMetric"] += any(
+            math.isfinite(out[k]) for k in ("M1","M2","M3","Q1","Q2","Q3","G1","G2"))
+        counts["weakEarningsFlag"] += int(out["BADsync"])
+    if not metrics or not counts["excludedNotKnownAtSignal"]:
+        raise AssertionError("historical financial smoke did not exercise real data")
+    return {"signal":signal.isoformat(),"overlappingArchiveIssuers":len(common),"sampledIssuers":len(sample),
+            "finiteFeatures":dict(metrics),"counts":dict(counts),"scope":"financial-formula-only-no-market-cap"}
+
 def main(root):
     fixtures=check_selection()
     archive=root/"v2-bulk.enc"
     db=root/"audit.sqlite"
     restore(archive,db)
     with sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c:
-        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"usesTushareRequests":False,
+        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c),"usesTushareRequests":False,
                           "fullV2Verified":False,"scope":"finance-2012-2016"}))
 
 if __name__=="__main__":

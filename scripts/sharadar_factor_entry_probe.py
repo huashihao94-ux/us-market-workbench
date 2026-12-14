@@ -87,8 +87,6 @@ def main(root):
         day = date.fromisoformat(row["entry_date"])
         if day < date(2016,1,1):
             counts["before_provider_coverage"] += 1
-        elif not re.fullmatch(r"[A-Z]{1,5}", row["ticker"]):
-            counts["requires_public_historical_symbol_mapping"] += 1
         elif len({str(x["permaticker"]) for x in row["identities"]}) != 1:
             counts["ambiguous_baseline_identity"] += 1
         else:

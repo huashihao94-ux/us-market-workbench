@@ -1,6 +1,6 @@
 """Probe exact-date SIP quotes without recording vendor observations or case-level data."""
 from collections import Counter
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 import json
 import math
 import os
@@ -31,7 +31,7 @@ def valid_bar(rows, day):
 def probe(ticker, day, headers):
     query = urlencode(dict(timeframe="1Day", adjustment="raw", feed="sip",
         start=datetime.combine(day, time.min, NY).isoformat(),
-        end=datetime.combine(day + timedelta(days=1), time.min, NY).isoformat(),
+        end=datetime.combine(day, time(23,59,59), NY).isoformat(),
         asof=day.isoformat(), limit=4))
     try:
         req = Request(f"https://data.alpaca.markets/v2/stocks/{ticker}/bars?{query}",
@@ -41,7 +41,11 @@ def probe(ticker, day, headers):
         if data.get("symbol") != ticker or data.get("next_page_token"):
             return "symbol_or_page_ambiguous"
         bars = data.get("bars")
-        return "candidate_bar" if valid_bar(bars, day) else "no_valid_exact_bar"
+        if not bars:
+            return "provider_returned_no_bars"
+        if not isinstance(bars,list) or len(bars)!=1:
+            return "unexpected_bar_count"
+        return "candidate_bar" if valid_bar(bars, day) else "invalid_exact_bar"
     except HTTPError as exc:
         return f"http_{exc.code}"
     except (URLError, TimeoutError, OSError, ValueError, TypeError, AttributeError):

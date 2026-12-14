@@ -190,6 +190,22 @@ def reviewed_closings(db):
         "https://www.sec.gov/Archives/edgar/data/318819/000089375003000013/exh99_1.txt",
         ("2003-01-10",))
     deals.update(at_open)
+    # The exact final market close is not asserted for these cases. Use the
+    # original raw entry and the final cash claim only, with documented dates
+    # bounding identity/event metadata; no same-day exit assumption.
+    raw_only = {
+        "PER",
+        "HF",   # tender completed Oct 24; remaining common shares converted Oct 25
+        "UDI",  # legal close dated June 24; NYSE Form 25 filed June 29
+    }
+    deals["HF"]=("0000046738","2001-10-24","2001-10-25",53.75,
+        "https://www.sec.gov/Archives/edgar/data/46738/000090951801500430/a11-13_8k.txt",
+        ("2001-10-24","2001-10-25"))
+    # Cash terms: SEC agreement 0000950133-05-000910 (section 2.01).
+    # BAE Systems audited 2005 annual report independently dates closing.
+    deals["UDI"]=("0001051719","2005-06-24","2005-06-24",75.00,
+        "https://www.sec.gov/Archives/edgar/data/1051719/000095015705000518/posam.htm",
+        ("2005-06-24","2005-06-29"))
     if "secfilings" not in {r[0] for r in db.execute("DESCRIBE tickers").fetchall()}:
         return {}
     out={}
@@ -215,7 +231,7 @@ def reviewed_closings(db):
                 # Acquirer confirmed the conditional June 8 dividend was not paid:
                 # https://investors.sherwin-williams.com/press-releases/press-release-details/2017/SHERWIN-WILLIAMS-COMPLETES-ACQUISITION-OF-VALSPAR---CREATES-THE-GLOBAL-LEADER-IN-PAINT-AND-COATINGS/default.aspx
                 cancelled_dividend=(datetime.date(2017,5,30),.37) if ticker=="VAL" else None,
-                use_raw_entry_only=ticker=="PER",
+                use_raw_entry_only=ticker in raw_only,
                 terminal_dividend=(datetime.date(2003,1,9),.2153333,datetime.date(2003,1,25),datetime.date(2003,1,2))
                     if ticker=="AWK" else None,
                 # TECO SEC quarterly report confirms a separate stub dividend.

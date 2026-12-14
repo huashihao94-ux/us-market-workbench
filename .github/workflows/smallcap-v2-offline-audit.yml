@@ -41,4 +41,5 @@ jobs:
           }
           restore_named private-v2-bulk-finance-2012-2016 "$root/v2-bulk.enc"
           restore_named private-v2-bulk-market-2014-2016 "$root/market.enc"
+          restore_named private-v2-bulk-execution-2014-2016 "$root/execution.enc"
           python scripts/smallcap_v2_offline_audit.py "$root"

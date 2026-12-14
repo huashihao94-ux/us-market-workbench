@@ -244,6 +244,81 @@ def real_financial_feature_smoke(conn, market):
     return {"signal":signal.isoformat(),"overlappingArchiveIssuers":len(common),"sampledIssuers":len(sample),
             "finiteFeatures":dict(metrics),"counts":dict(counts),"scope":"financial-formulas-with-real-market-cap-no-universe-or-execution"}
 
+def execution_input_smoke(market, execution):
+    """Inspect actual close inputs across one known signal and next session."""
+    import math
+    from collections import defaultdict
+    from smallcap_v2_account import direction
+
+    signal, fill = "20160630", "20160701"
+    following = market.execute(
+        "SELECT min(query_key) FROM source_data WHERE endpoint='daily' AND query_key>?", (signal,)
+    ).fetchone()[0]
+    if following != fill:
+        raise ValueError("unexpected next session in archive")
+    def rows(db, ep, date):
+        p = db.execute("SELECT raw,rows FROM source_data WHERE endpoint=? AND query_key=?",
+                       (ep,date)).fetchall()
+        if len(p)!=1:
+            raise ValueError("absent or ambiguous execution input partition: " + ep)
+        data=json.loads(p[0][0])
+        if not isinstance(data,list) or len(data)!=p[0][1]:
+            raise ValueError("corrupt execution input partition")
+        result=defaultdict(list)
+        for row in data:
+            if str(row.get("trade_date")) != date or not row.get("ts_code"):
+                raise ValueError("invalid execution input row key")
+            result[row["ts_code"]].append(row)
+        if ep!="suspend_d" and any(len(v)!=1 for v in result.values()):
+            raise ValueError("duplicate market observation")
+        return result
+    prev=rows(market,"daily",signal)
+    now=rows(market,"daily",fill)
+    prev_adj=rows(market,"adj_factor",signal)
+    now_adj=rows(market,"adj_factor",fill)
+    limits=rows(execution,"stk_limit",fill)
+    suspensions=rows(execution,"suspend_d",fill)
+    def pos(record, name):
+        try:
+            v=float(record[name])
+            return v if math.isfinite(v) and v>0 else None
+        except (TypeError,ValueError,KeyError):
+            return None
+    def get(mapping, code):
+        return mapping.get(code, [{}])[0]
+    counts=Counter()
+    for code in sorted(set(now)|set(prev)|set(suspensions)):
+        signal_row,trade_row=get(prev,code),get(now,code)
+        if code in suspensions:
+            counts["suspensionOrResumptionRequiresReconciliation"]+=1
+            continue  # partial timing and competing notices need exact reconciliation
+        close,preclose=pos(trade_row,"close"),pos(trade_row,"pre_close")
+        if not close or not pos(trade_row,"vol"):
+            counts["missingExecutableQuote"]+=1
+            continue
+        if not pos(get(now_adj,code),"adj_factor"):
+            counts["missingExactExecutionAdjustment"]+=1
+            continue
+        boundary=get(limits,code)
+        upper,lower=pos(boundary,"up_limit"),pos(boundary,"down_limit")
+        if not (upper and lower and upper>=lower):
+            counts["unverifiedExactLimits"]+=1
+            continue
+        basis=bool(pos(signal_row,"close") and pos(get(prev_adj,code),"adj_factor"))
+        buy,sell=direction(close,preclose,upper,lower,None,True,False,basis,fill)
+        counts["checkedQuotedSecurities"]+=1
+        counts["buyPermittedByInputChecks"]+=buy
+        counts["sellPermittedByInputChecks"]+=sell
+        counts["noVerifiedSignalBasis"]+=not basis
+        counts["atUpLimit"]+=int(close>=upper-.0049)
+        counts["atDownLimit"]+=int(close<=lower+.0049)
+        if (buy and (not basis or close>=upper-.0049)) or (sell and close<=lower+.0049):
+            raise AssertionError("execution admitted outside known boundaries")
+    if not counts["checkedQuotedSecurities"]:
+        raise AssertionError("no real execution inputs checked")
+    return {"signal":signal,"execution":fill,"counts":dict(counts),
+            "scope":"input-rules-only-no-strategy-universe-or-orders"}
+
 def main(root):
     fixtures=check_selection()
     archive=root/"v2-bulk.enc"
@@ -251,8 +326,10 @@ def main(root):
     restore(archive,db)
     market_db=root/"market.sqlite"
     restore(root/"market.enc",market_db)
-    with sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c, sqlite3.connect(f"file:{market_db}?mode=ro",uri=True) as m:
-        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"usesTushareRequests":False,
+    execution_db=root/"execution.sqlite"
+    restore(root/"execution.enc",execution_db)
+    with sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c, sqlite3.connect(f"file:{market_db}?mode=ro",uri=True) as m, sqlite3.connect(f"file:{execution_db}?mode=ro",uri=True) as x:
+        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"usesTushareRequests":False,
                           "fullV2Verified":False,"scope":"finance-2012-2016"}))
 
 if __name__=="__main__":

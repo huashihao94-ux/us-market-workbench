@@ -53,7 +53,41 @@ PROVEN_CIKS = {"0000055067", "0001043604", "0000098246", "0001390844", "00010963
 # Closing terms found; distributions / execution gates need their own investigation.
 REVIEWED_SEPARATELY = {"0001011659", "0000350563", "0000949699", "0000086144", "0000858339", "0000887207", "0000046738", "0000357261", "0000045379", "0000911421", "0000310569"}
 
+# Issuer-specific common-stock boundaries; the preferred classes and
+# successor securities must not inherit the original common stock result.
+ENTRY_TERMINATION = {
+    "0000038074": ("FRX", "2014-07-01", True,
+        "https://www.sec.gov/Archives/edgar/data/38074/000119312514259565/d749194d8k.htm"),
+    "0000357261": ("FPC", "2000-11-30", False,
+        "https://www.sec.gov/Archives/edgar/data/17797/000102140800003862/0003.txt"),
+    "0000899652": ("CIN", "2006-04-03", False,
+        "https://www.sec.gov/Archives/edgar/data/899652/000110465906023115/a06-8599_18k.htm"),
+    "0001527469": ("ATH", "2022-01-01", False,
+        "https://www.sec.gov/Archives/edgar/data/1858681/000185868122000045/apo-20220630.htm"),
+}
+
+def missing_entry_gate(ticker, entry_date, last_price, evidence):
+    expected, closure, preopen, _ = evidence
+    if not re.fullmatch(re.escape(expected)+r"[0-9]*", ticker):
+        return "class_or_historical_symbol_requires_review"
+    entry, last, end = map(dt.date.fromisoformat, (entry_date, last_price, closure))
+    if last >= entry or last > end or (preopen and last == end):
+        return "archive_last_price_conflicts_with_no_fill"
+    if entry > end or (entry == end and preopen):
+        return "terminal_before_scheduled_buy"
+    if entry == end:
+        return "effective_intraday_boundary_requires_review"
+    return "entry_precedes_merger_check_true_quotes"
+
+def _check_entry_gate():
+    frx=ENTRY_TERMINATION["0000038074"]
+    assert missing_entry_gate("FRX", "2014-07-01", "2014-06-30", frx)=="terminal_before_scheduled_buy"
+    assert missing_entry_gate("FRX", "2014-07-01", "2014-07-01", frx)=="archive_last_price_conflicts_with_no_fill"
+    assert missing_entry_gate("ATH-PA", "2022-01-03", "2021-12-31", ENTRY_TERMINATION["0001527469"])=="class_or_historical_symbol_requires_review"
+    assert missing_entry_gate("CIN", "2006-04-03", "2006-03-31", ENTRY_TERMINATION["0000899652"])=="effective_intraday_boundary_requires_review"
+
 def main(root):
+    _check_entry_gate()
     restore(root / "replay.enc", root / "replay.json")
     snapshot = json.loads((root / "replay.json").read_text())
     anomalies = snapshot["anomalyRecords"]
@@ -94,6 +128,8 @@ def main(root):
     # certify that an entry really traded. Keep private symbols out of logs.
     missing_buy_ciks=set()
     buy_gate_counts=Counter()
+    termination_counts=Counter()
+    reviewed_sources=set()
     for row in anomalies:
         if row["entry_present"]:
             continue
@@ -101,10 +137,10 @@ def main(root):
         if len(identities)!=1:
             buy_gate_counts["non_unique_identity"]+=1
             continue
-        found=db.execute("""SELECT DISTINCT secfilings FROM tickers
+        found=db.execute("""SELECT DISTINCT secfilings, CAST(lastpricedate AS VARCHAR) FROM tickers
             WHERE lower("table") IN ('stocks','sep','sharadar/sep') AND trim(permaticker)=?
             AND trim(ticker)=?""",[next(iter(identities)),row["ticker"]]).fetchall()
-        ciks={cik_from_sec_url(url) for url, in found}
+        ciks={cik_from_sec_url(url) for url, _ in found}
         if len(ciks)!=1 or None in ciks:
             buy_gate_counts["no_unique_public_cik"]+=1
             continue
@@ -114,9 +150,19 @@ def main(root):
             continue
         buy_gate_counts["unique_public_cik_remaining"]+=1
         missing_buy_ciks.add(cik)
+        evidence=ENTRY_TERMINATION.get(cik)
+        if evidence:
+            reviewed_sources.add(evidence[-1])
+            stamps={stamp for _,stamp in found}
+            if len(stamps)!=1 or not all(stamps):
+                termination_counts["missing_or_conflicting_archive_last_date"]+=1
+            else:
+                termination_counts[missing_entry_gate(row["ticker"],row["entry_date"],next(iter(stamps)),evidence)]+=1
     report["missingEntryPublicDirectory"]=[f"https://data.sec.gov/submissions/CIK{cik}.json"
                                           for cik in sorted(missing_buy_ciks)]
     report["missingEntryIdentityEvidenceCounts"]=dict(buy_gate_counts)
+    report["newEntryTerminationEvidenceCounts"]=dict(termination_counts)
+    report["reviewedTerminationPublicSources"]=sorted(reviewed_sources)
     db.close()
 
     user_agent = os.environ.get("SEC_USER_AGENT") or "StockPoolResearch huashihao94-ux@users.noreply.github.com"

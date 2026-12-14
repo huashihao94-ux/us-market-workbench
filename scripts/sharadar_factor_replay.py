@@ -223,6 +223,9 @@ def reviewed_closings(db):
     at_open["MON"]=("0001110783","2018-06-06","2018-06-07",128.00,
         "https://www.sec.gov/Archives/edgar/data/1110783/000119312518188226/d587681d8k.htm",
         ("2018-06-18",))
+    at_open["PHLY"]=("0000909109","2008-11-28","2008-12-01",61.50,
+        "https://www.sec.gov/Archives/edgar/data/909109/000089322008003112/w71812exv99w1.htm",
+        ("2008-12-01",))  # issuer confirmed pre-open cessation; Nasdaq Form 25
     deals.update(at_open)
     # The exact final market close is not asserted for these cases. Use the
     # original raw entry and the final cash claim only, with documented dates
@@ -231,6 +234,7 @@ def reviewed_closings(db):
         "PER",
         "HF",   # tender completed Oct 24; remaining common shares converted Oct 25
         "UDI",  # legal close dated June 24; NYSE Form 25 filed June 29
+        "KCI",  # Nov 4 trading and closing; Form 25 filed Nov 8
         "SFG",  # share conversion March 7; Form 25 filed March 8
         "VSEA", # formal suspension Nov 10; independent trade history ends Nov 9
     }
@@ -248,6 +252,9 @@ def reviewed_closings(db):
     deals["VSEA"]=("0001079023","2011-11-09","2011-11-10",63.00,
         "https://www.sec.gov/Archives/edgar/data/1079023/000119312511315504/d257437d8k.htm",
         ("2011-11-10",))
+    deals["KCI"]=("0000831967","2011-11-04","2011-11-04",68.50,
+        "https://www.sec.gov/Archives/edgar/data/831967/000119312511306866/d254921d8k.htm",
+        ("2011-11-08",))
     if "secfilings" not in {r[0] for r in db.execute("DESCRIBE tickers").fetchall()}:
         return {}
     out={}

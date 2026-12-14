@@ -16,23 +16,17 @@ class ReviewedClosing:
     effective: dt.date
     amount_usd: float
     completion_filing: str
+    confirmed_exchange_dates: tuple = ()
 
 
-def kellanova_cash_from_entry(db, entry, exit, ticker, terms):
-    """Reviewed original K common only: recover from conflicting terminal dates.
+def reviewed_cash_from_entry(db, entry, exit, ticker, terms):
+    """Use exact raw entry only when evidence pins documented exchange dates.
 
-    NYSE Form 25 records suspension/conversion Dec 11 and formal removal Dec 22:
-    https://www.sec.gov/Archives/edgar/data/55067/000087666125000958/ruleprovisionnotice.htm
-    The SEC closing report verifies all-cash USD terms. No closing quote is used
-    for settlement. Require exact raw entry, archive agreement on the cash
-    amount and no other economic events after the entry close.
+    Any other event after entry close needs separate audited treatment.
     """
-    if (ticker, terms.effective, terms.amount_usd, terms.completion_filing) != (
-        "K", dt.date(2025,12,11), 83.50,
-        "https://www.sec.gov/Archives/edgar/data/55067/000119312525315130/d90636d8k.htm",
-    ):
+    if not terms.confirmed_exchange_dates:
         return None
-    dates = {terms.last_trade, terms.effective, dt.date(2025,12,22)}
+    dates = {terms.last_trade, terms.effective, *terms.confirmed_exchange_dates}
     metadata = db.execute("""SELECT last_date FROM execution_identity
         WHERE ticker=? AND id=? AND first_date<=?""", [ticker,terms.identity,entry]).fetchall()
     if len(metadata)!=1 or metadata[0][0] not in dates:
@@ -75,7 +69,7 @@ def check_cash_exit(db, entry, exit, ticker, identity, terms):
         [ticker, identity, entry],
     ).fetchall()
     if found != [(terms.last_trade,)]:
-        return kellanova_cash_from_entry(db, entry, exit, ticker, terms)
+        return reviewed_cash_from_entry(db, entry, exit, ticker, terms)
 
     rows = db.execute("""
         SELECT try_cast(date AS DATE), try_cast(closeadj AS DOUBLE),

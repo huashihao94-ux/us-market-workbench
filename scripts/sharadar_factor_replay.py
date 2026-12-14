@@ -145,20 +145,35 @@ def action_leads(db, ticker, identity, entry, exit):
     """,[ticker,identity,entry,exit]).fetchall()]
 
 def reviewed_closings(db):
-    # SEC Items 2.01 and 3.01; NYSE confirmed suspension December 11.
-    # Bind the public ordinary-share record to the same archived security.
+    # Audited public USD-only common-share terms. Original archive identity,
+    # date window, entry and matching cash action still have to pass.
+    deals = {
+        "K": ("0000055067","2025-12-10","2025-12-11",83.50,
+              "https://www.sec.gov/Archives/edgar/data/55067/000119312525315130/d90636d8k.htm",
+              ("2025-12-22",)),  # NYSE Form 25 accession 0000876661-25-000958
+        "JNPR": ("0001043604","2025-07-01","2025-07-02",40.00,
+                 "https://www.sec.gov/Archives/edgar/data/1043604/000119312525154400/d912160d8k.htm",
+                 ("2025-07-14",)),  # NYSE Form 25 accession 0000876661-25-000489
+        "TIF": ("0000098246","2021-01-06","2021-01-07",131.50,
+                "https://www.sec.gov/Archives/edgar/data/98246/000119312521004213/d301758d8k.htm",
+                ("2021-01-18",)),  # NYSE Form 25 accession 0000876661-21-000016
+        "WBC": ("0001390844","2020-05-28","2020-05-29",136.50,
+                "https://www.sec.gov/Archives/edgar/data/1390844/000119312520155112/d928343d8k.htm",
+                ("2020-06-09",)),  # NYSE Form 25 accession 0000876661-20-000455
+    }
     if "secfilings" not in {r[0] for r in db.execute("DESCRIBE tickers").fetchall()}:
         return {}
-    rows=db.execute("""SELECT DISTINCT i.id, m.secfilings FROM execution_identity i
-        JOIN tickers m ON trim(m.ticker)=i.ticker AND trim(m.permaticker)=i.id
-        WHERE i.ticker='K' AND lower(m."table") IN ('stocks','sep','sharadar/sep')""").fetchall()
-    ids={id for id,url in rows if cik_from_sec_url(url)=="0000055067"}
-    if len(ids)!=1 or any(cik_from_sec_url(url)!="0000055067" for _,url in rows):
-        return {}
-    identity=next(iter(ids))
-    return {"K":ReviewedClosing("K",identity,
-        datetime.date(2025,12,10),datetime.date(2025,12,11),83.50,
-        "https://www.sec.gov/Archives/edgar/data/55067/000119312525315130/d90636d8k.htm")}
+    out={}
+    for ticker,(cik,last,close,amount,filing,admin_dates) in deals.items():
+        rows=db.execute("""SELECT DISTINCT i.id, m.secfilings FROM execution_identity i
+            JOIN tickers m ON trim(m.ticker)=i.ticker AND trim(m.permaticker)=i.id
+            WHERE i.ticker=? AND lower(m."table") IN ('stocks','sep','sharadar/sep')""",[ticker]).fetchall()
+        ids={id for id,url in rows if cik_from_sec_url(url)==cik}
+        if len(ids)!=1 or any(cik_from_sec_url(url)!=cik for _,url in rows):
+            continue
+        out[ticker]=ReviewedClosing(ticker,next(iter(ids)),datetime.date.fromisoformat(last),
+            datetime.date.fromisoformat(close),amount,filing,tuple(map(datetime.date.fromisoformat,admin_dates)))
+    return out
 
 def reviewed_cash_gate(db, t, identity, terms, entry, exit):
     """Safe reason codes only; no archive observations leave the replay."""
@@ -287,7 +302,7 @@ def main():
             label_is_kellanova=any(h["ticker"]==t and "kellanova" in str(h.get("name") or "").lower()
                                   for leg in legs.values() for h in leg)
             if not terms:
-                if t=="K" or label_is_kellanova:
+                if t in {"K","JNPR","TIF","WBC"} or label_is_kellanova:
                     cash_gates["ticker_alias_or_cik_mapping_not_unique"]+=1
                 continue
             if not positive(executions[t]["entry"]) or positive(executions[t]["exit"]):

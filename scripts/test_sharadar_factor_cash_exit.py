@@ -45,6 +45,15 @@ class CashExitTest(unittest.TestCase):
         self.db.execute("INSERT INTO stocks VALUES ('EX',?,15,30)",[self.last])
         self.assertIsNone(self.resolve(self.terms))
 
+    def test_reviewed_raw_entry_fallback_does_not_use_terminal_close(self):
+        reviewed=replace(self.terms,confirmed_exchange_dates=(self.effective,))
+        self.db.execute("UPDATE execution_identity SET last_date=?",[self.effective])
+        self.db.execute("DELETE FROM stocks WHERE date=?",[self.last])
+        self.assertAlmostEqual(self.resolve(reviewed), .65)
+        self.assertIsNone(self.resolve(self.terms))
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'dividend',1)",[self.last])
+        self.assertIsNone(self.resolve(reviewed))
+
 
 if __name__ == "__main__":
     unittest.main()

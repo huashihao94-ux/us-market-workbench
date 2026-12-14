@@ -211,6 +211,18 @@ def reviewed_closings(db):
     at_open["AWK"]=("0000318819","2003-01-09","2003-01-10",46.00,
         "https://www.sec.gov/Archives/edgar/data/318819/000089375003000013/exh99_1.txt",
         ("2003-01-10",))
+    # Nasdaq alerts ECA2020-64 and ECA2020-73 independently give the actual
+    # last trading sessions and distinguish them from the formal suspension.
+    deals["CY"]=("0000791915","2020-04-15","2020-04-16",23.85,
+        "https://www.sec.gov/Archives/edgar/data/791915/000110465920047540/tm2015973d1_8k.htm",
+        ("2020-04-17",))
+    deals["MLNX"]=("0001356104","2020-04-24","2020-04-27",125.00,
+        "https://www.sec.gov/Archives/edgar/data/1045810/000104581020000052/form8-kmellanoxclosing.htm",
+        ("2020-04-28",))
+    # NYSE Form 25 exhibit 0000876661-18-000681 confirms before-open closing.
+    at_open["MON"]=("0001110783","2018-06-06","2018-06-07",128.00,
+        "https://www.sec.gov/Archives/edgar/data/1110783/000119312518188226/d587681d8k.htm",
+        ("2018-06-18",))
     deals.update(at_open)
     # The exact final market close is not asserted for these cases. Use the
     # original raw entry and the final cash claim only, with documented dates

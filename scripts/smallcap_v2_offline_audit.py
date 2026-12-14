@@ -156,7 +156,7 @@ def point_in_time_audit(conn):
         result[endpoint] = {"normalization":dict(reasons[endpoint]), "cutoffs":per_cutoff}
     return result
 
-def real_financial_feature_smoke(conn, market):
+def real_financial_feature_smoke(conn, market, pool=None):
     """Exercise the production financial formula with real as-of inputs, not a backtest."""
     from collections import defaultdict
     from datetime import date
@@ -223,6 +223,13 @@ def real_financial_feature_smoke(conn, market):
     # Evenly sample overlapping archive issuers, not the actual strategy universe.
     sample = [common[(i * len(common)) // 60] for i in range(60)]
     metrics = Counter()
+    if pool is not None:
+        row_inputs = []
+        for code, mc, industry in pool.itertuples(index=False, name=None):
+            inputs = {schema[ep][0]:pd.DataFrame(rows.get(code, []), columns=[*schema[ep][1], 'period', 'ann_date', 'f_ann_date'])
+                      for ep,rows in per_endpoint.items()}
+            row_inputs.append(dict(code=code, MC=mc, industry=industry, **financial_features(inputs, signal, mc)))
+        return pd.DataFrame(row_inputs)
     for issuer in sample:
         inputs = {schema[ep][0]:pd.DataFrame(rows[issuer]) for ep,rows in per_endpoint.items()}
         mc = market_caps[issuer]
@@ -319,7 +326,7 @@ def execution_input_smoke(market, execution):
     return {"signal":signal,"execution":fill,"counts":dict(counts),
             "scope":"input-rules-only-no-strategy-universe-or-orders"}
 
-def archived_volatility_smoke(market):
+def archived_volatility_smoke(market, codes=None):
     """Validate the original 252-session formula using exact past close/adjustment pairs."""
     from collections import Counter
     import math
@@ -350,7 +357,7 @@ def archived_volatility_smoke(market):
     if any(set(x)!=set(days) for x in source.values()):
         raise ValueError("missing trailing price/adjustment partition")
     rows=[]; counts=Counter()
-    scope=sorted(source["daily"][signal])
+    scope=sorted(source["daily"][signal] if codes is None else codes)
     def positive(x):
         return isinstance(x,(int,float)) and math.isfinite(x) and x>0
     for day in days:
@@ -374,10 +381,12 @@ def archived_volatility_smoke(market):
     counts["signalDayQuotedSecurities"]=len(scope)
     counts["finiteVolatilityScores"]=int(out.notna().sum())
     counts["insufficientObservableReturns"]=int(out.isna().sum())
+    if codes is not None:
+        return out
     return {"signal":signal,"start":days[0],"actualReturnWindowSessions":252,"counts":dict(counts),
             "scope":"pricing-formula-only-not-eligible-universe-no-portfolio"}
 
-def archived_dividend_smoke(market, archive):
+def archived_dividend_smoke(market, archive, caps=None):
     """Check one exact ex-date window; archive-only silence is not assumed zero."""
     from collections import Counter, defaultdict
     from datetime import date, timedelta
@@ -401,6 +410,9 @@ def archived_dividend_smoke(market, archive):
                 known[r["ts_code"]]=c
         except (TypeError,ValueError):
             continue
+    if caps is not None:
+        known = caps
+    yields = {}
     by_code=defaultdict(list)
     rejected=set()
     seen=set()
@@ -436,6 +448,8 @@ def archived_dividend_smoke(market, archive):
     counts["noEventObservedNotCertifiedZero"]=len(set(known)-set(by_code)-rejected)
     counts["eventIssuersWithNormalizedInputs"]=len(set(by_code)-rejected)
     if seen!=days:
+        if caps is not None:
+            raise ValueError("incomplete dividend window for candidate diagnostic")
         return {"counts":dict(counts),"state":"window_incomplete_no_yields",
                 "scope":"not_a_portfolio_or_verified_no_dividend"}
     for code, events in by_code.items():
@@ -443,14 +457,17 @@ def archived_dividend_smoke(market, archive):
             continue
         value=dividend_yield(pd.DataFrame(events),signal,known[code],coverage_verified=True)
         if math.isfinite(value):
+            yields[code] = value
             counts["finiteYieldsFromObservedEvents"]+=1
             counts["positiveYieldsFromObservedEvents"]+=int(value>0)
         else:
             counts["conflictingNormalizedEventHistories"]+=1
+    if caps is not None:
+        return yields
     return {"counts":dict(counts),"state":"archived_event_issuers_only",
             "scope":"not_a_portfolio_or_verified_no_dividend"}
 
-def archived_universe_smoke(market, path):
+def archived_universe_smoke(market, path, for_candidates=False):
     """Reuse authenticated listings and dated industry intervals, without live requests."""
     import base64, hashlib, os, math
     from collections import Counter, defaultdict
@@ -533,9 +550,37 @@ def archived_universe_smoke(market, path):
             counts["conflictingRetrospectiveIndustryIntervals"]+=1
     if not counts["uniqueActiveListing"] or not counts["uniqueRetrospectiveIndustryInterval"]:
         raise AssertionError("no historical metadata validated")
+    if for_candidates:
+        pool = by_size.loc[by_size.size_group.eq("small"), ["code", "MC"]].copy()
+        pool["industry"] = [next(iter(industries[code])) if len(industries.get(code, ())) == 1 else None
+                            for code in pool.code]
+        return pool
     return {"counts":dict(counts),"signal":mark,
             "taxonomy":"SW2021 retrospective cross-check, not certified historical industry",
             "stFilterApplied":False,"fullUniverseVerified":False,"olderMarketCapsBefore2014NotSearched":True}
+
+def archived_candidate_inputs(conn, market, dividend, metadata):
+    """Join original signal-day inputs; report only aggregate non-final diagnostics."""
+    import math
+    from smallcap_v2_factors import REQUIRED, candidate_scores
+
+    universe = archived_universe_smoke(market, metadata, for_candidates=True)
+    frame = real_financial_feature_smoke(conn, market, pool=universe)
+    finite_caps = {code: mc for code, mc in zip(frame.code, frame.MC)
+                   if math.isfinite(mc) and mc > 0}
+    frame["D"] = frame.code.map(archived_dividend_smoke(market, dividend, caps=finite_caps))
+    frame["Lraw"] = frame.code.map(archived_volatility_smoke(market, codes=set(frame.code)))
+    # Residual momentum has not been replayed; neutral J is an internal
+    # placeholder for candidate-filter diagnostics only, never for selection.
+    frame["Jraw"] = float("nan")
+    _, _, audit = candidate_scores(frame)
+    if len(frame) != frame.code.nunique() or not 0 < audit["candidates"] <= len(frame):
+        raise AssertionError("universe join did not produce valid diagnostic candidates")
+    return {"signal": "2016-06-30", "smallPool": len(frame),
+            "missingInputs": {k: int(frame[k].isna().sum()) for k in REQUIRED + ["Lraw", "industry"]},
+            "conditionalDiagnostic": audit, "dividendSilenceAssumedZero": False,
+            "residualMomentumReplayed": False, "historicalIndustryCertified": False,
+            "selectionExecuted": False, "returnsComputed": False}
 
 def main(root):
     fixtures=check_selection()
@@ -549,7 +594,7 @@ def main(root):
     dividend_db=root/"dividend.sqlite"
     restore(root/"dividend.enc",dividend_db)
     with sqlite3.connect(f"file:{dividend_db}?mode=ro",uri=True) as d, sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c, sqlite3.connect(f"file:{market_db}?mode=ro",uri=True) as m, sqlite3.connect(f"file:{execution_db}?mode=ro",uri=True) as x:
-        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"archivedVolatilitySmoke":archived_volatility_smoke(m),"archivedDividendSmoke":archived_dividend_smoke(m,d),"archivedUniverseSmoke":archived_universe_smoke(m,root/"metadata.enc.json"),"usesTushareRequests":False,
+        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"archivedVolatilitySmoke":archived_volatility_smoke(m),"archivedDividendSmoke":archived_dividend_smoke(m,d),"archivedUniverseSmoke":archived_universe_smoke(m,root/"metadata.enc.json"),"archivedCandidateInputs":archived_candidate_inputs(c,m,d,root/"metadata.enc.json"),"usesTushareRequests":False,
                           "fullV2Verified":False,"scope":"finance-2012-2016"}))
 
 if __name__=="__main__":

@@ -156,7 +156,7 @@ def point_in_time_audit(conn):
         result[endpoint] = {"normalization":dict(reasons[endpoint]), "cutoffs":per_cutoff}
     return result
 
-def real_financial_feature_smoke(conn):
+def real_financial_feature_smoke(conn, market):
     """Exercise the production financial formula with real as-of inputs, not a backtest."""
     from collections import defaultdict
     from datetime import date
@@ -192,7 +192,32 @@ def real_financial_feature_smoke(conn):
             stamp = effective.strftime("%Y%m%d")
             per_endpoint[ep][issuer].append(dict(zip(fields,vals), period=period.strftime("%Y%m%d"),
                                                    ann_date=stamp,f_ann_date=stamp))
-    common = sorted(set.intersection(*(set(x) for x in per_endpoint.values())))
+    # Exact-date close market cap, in CNY 10,000s per Tushare daily_basic doc 32.
+    found = market.execute("SELECT raw, rows FROM source_data WHERE endpoint=? AND query_key=?",
+                           ("daily_basic",cutoff)).fetchall()
+    if len(found) != 1:
+        raise ValueError("exact-date market cap partition missing or ambiguous")
+    mrows=json.loads(found[0][0])
+    if len(mrows) != found[0][1] or not mrows:
+        raise ValueError("invalid market cap partition")
+    market_caps = {}
+    seen_codes=set()
+    for row in mrows:
+        issuer = row["ts_code"]
+        if str(row["trade_date"]) != cutoff or issuer in seen_codes:
+            raise ValueError("market cap rows have wrong date or duplicate code")
+        seen_codes.add(issuer)
+        try:
+            mc=float(row["total_mv"])*10000
+        except (ValueError,TypeError):
+            continue
+        if math.isfinite(mc) and mc > 0:
+            market_caps[issuer]=mc
+    original = set.intersection(*(set(x) for x in per_endpoint.values()))
+    common = sorted(original.intersection(market_caps))
+    counts["exactSignalDateMarketCaps"] = len(market_caps)
+    counts["financialIssuerOverlapBeforeMarketJoin"] = len(original)
+    counts["financialIssuersWithoutExactSignalMarketCap"] = len(original) - len(common)
     if len(common) < 60:
         raise AssertionError("insufficient covered issuers for feature test")
     # Evenly sample overlapping archive issuers, not the actual strategy universe.
@@ -200,27 +225,34 @@ def real_financial_feature_smoke(conn):
     metrics = Counter()
     for issuer in sample:
         inputs = {schema[ep][0]:pd.DataFrame(rows[issuer]) for ep,rows in per_endpoint.items()}
-        out = financial_features(inputs, signal, float("nan"))
-        if any(math.isfinite(out[k]) for k in ("V1","V2","V3")):
-            raise AssertionError("valuations computed without real market capitalization")
+        mc = market_caps[issuer]
+        out = financial_features(inputs, signal, mc)
+        check = financial_features(inputs, signal, mc*2)
+        for k in ("V1","V2","V3"):
+            if math.isfinite(out[k]):
+                if not math.isclose(out[k],check[k]*2,rel_tol=1e-12):
+                    raise AssertionError("valuation denominator not applied")
+                counts["verifiedFiniteValuationRatios"] += 1
         for k,v in out.items():
             if k != "BADsync" and math.isfinite(v):
                 metrics[k] += 1
         counts["issuersWithFiniteQualityGrowthOrWeaknessMetric"] += any(
             math.isfinite(out[k]) for k in ("M1","M2","M3","Q1","Q2","Q3","G1","G2"))
         counts["weakEarningsFlag"] += int(out["BADsync"])
-    if not metrics or not counts["excludedNotKnownAtSignal"]:
+    if not counts["verifiedFiniteValuationRatios"] or not counts["excludedNotKnownAtSignal"]:
         raise AssertionError("historical financial smoke did not exercise real data")
     return {"signal":signal.isoformat(),"overlappingArchiveIssuers":len(common),"sampledIssuers":len(sample),
-            "finiteFeatures":dict(metrics),"counts":dict(counts),"scope":"financial-formula-only-no-market-cap"}
+            "finiteFeatures":dict(metrics),"counts":dict(counts),"scope":"financial-formulas-with-real-market-cap-no-universe-or-execution"}
 
 def main(root):
     fixtures=check_selection()
     archive=root/"v2-bulk.enc"
     db=root/"audit.sqlite"
     restore(archive,db)
-    with sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c:
-        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c),"usesTushareRequests":False,
+    market_db=root/"market.sqlite"
+    restore(root/"market.enc",market_db)
+    with sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c, sqlite3.connect(f"file:{market_db}?mode=ro",uri=True) as m:
+        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"usesTushareRequests":False,
                           "fullV2Verified":False,"scope":"finance-2012-2016"}))
 
 if __name__=="__main__":

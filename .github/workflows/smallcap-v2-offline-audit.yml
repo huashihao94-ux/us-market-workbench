@@ -30,10 +30,15 @@ jobs:
           umask 077
           root=$(mktemp -d)
           trap 'rm -rf "$root"' EXIT
-          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name=="private-v2-bulk-finance-2012-2016" and .expired==false) | [.created_at,.id] | @tsv' > "$root/checkpoints"
-          id=$(sort -r "$root/checkpoints" | head -1 | cut -f2)
-          test -n "$id"
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
-          unzip -p "$root/input.zip" v2-bulk.enc > "$root/v2-bulk.enc"
-          test -s "$root/v2-bulk.enc"
+          restore_named() {
+            local name="$1" dest="$2" id
+            gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.name==\"$name\" and .expired==false) | [.created_at,.id] | @tsv" > "$root/checkpoints"
+            id=$(sort -r "$root/checkpoints" | head -1 | cut -f2)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$dest"
+            test -s "$dest"
+          }
+          restore_named private-v2-bulk-finance-2012-2016 "$root/v2-bulk.enc"
+          restore_named private-v2-bulk-market-2014-2016 "$root/market.enc"
           python scripts/smallcap_v2_offline_audit.py "$root"

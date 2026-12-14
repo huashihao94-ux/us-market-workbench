@@ -1,7 +1,7 @@
 """Private historical replay, provisional until historical universe, PIT and corporate actions are certified.
 Every month is audited; missing executions/returns are never silently dropped.
 """
-import pathlib,sys,json,datetime,statistics,math,re,collections
+import pathlib,sys,json,datetime,statistics,math,re,collections,traceback
 import duckdb
 from sharadar_private_read import restore,attach,encrypt_output
 from sharadar_factor_preview import num,positive,capped,ranks
@@ -45,7 +45,14 @@ def select(rows,history,asof):
         if not ind or ind in seen or r["zero_returns252"]>r["return_count252"]/2:continue
         seen.add(ind);low.append(r)
         if len(low)==10:break
-    return {k:capped(v) for k,v in (("value",value),("momentum",momentum),("lowvol",low))}
+    legs={}
+    for key,rows_in_leg in (("value",value),("momentum",momentum),("lowvol",low)):
+        identities={r["ticker"]:r for r in rows_in_leg}
+        if len(identities)!=len(rows_in_leg):
+            raise ValueError("duplicate selected ticker")
+        legs[key]=[{**h,"permaticker":identities[h["ticker"]]["permaticker"],
+                   "name":identities[h["ticker"]].get("name")} for h in capped(rows_in_leg)]
+    return legs
 def monthindex(s):
     y,m=map(int,s[:7].split("-"));return y*12+m-1
 def metrics(rows,keys):
@@ -216,4 +223,7 @@ def main():
 if __name__=="__main__":
     try:main()
     except Exception as e:
-        print(json.dumps({"state":"failed","error_type":type(e).__name__}),flush=True);sys.exit(1)
+        frames=traceback.extract_tb(e.__traceback__)
+        print(json.dumps({"state":"failed","error_type":type(e).__name__,
+                          "locations":[[pathlib.Path(f.filename).name,f.lineno] for f in frames[-5:]]}),flush=True)
+        sys.exit(1)

@@ -2,7 +2,7 @@ import unittest
 
 import duckdb
 
-from sharadar_factor_replay import prepare_execution_identity, resolve_execution
+from sharadar_factor_replay import monthindex, prepare_execution_identity, resolve_execution, select
 
 
 class ExecutionIdentityTest(unittest.TestCase):
@@ -27,6 +27,33 @@ class ExecutionIdentityTest(unittest.TestCase):
     def resolve(self, t="ORIGINAL", id="1"):
         prepare_execution_identity(self.db)
         return resolve_execution(self.db, {t: id}, self.a, self.b)[t]
+
+    def test_selection_retains_identity_through_execution(self):
+        rows=[]
+        history={}
+        m=monthindex("2000-06")
+        for i in range(110):
+            t=f"T{i:03d}"
+            rows.append(dict(ticker=t,permaticker=str(i+1),name=t,marketcap=1e9+i*1e6,
+                category="Domestic Common Stock",exchange="NYSE",n20=20,
+                average_dollar_volume20=6e6,quarter_profit=1,ttm_profit=4,
+                quarter_filing="2000-05-15",ttm_filing="2000-05-15",raw_daily_vol252=.3,
+                return_count252=200,extreme_returns252=0,zero_returns252=0,
+                momentum_12_1_unchecked=.1,pe=15,pb=1,ps=2,evebitda=3,
+                famaindustry=t))
+            history.update({(t,j):10 for j in range(m-12,m)})
+            self.meta(t,str(i+1))
+            self.both(t)
+        legs=select(rows,history,"2000-06-30")
+        for holdings in legs.values():
+            self.assertEqual(len(holdings),10)
+            self.assertAlmostEqual(sum(h["weight"] for h in holdings),1.)
+            self.assertTrue(all(h["permaticker"] and h["name"]==h["ticker"] for h in holdings))
+        holdings={h["ticker"]:h["permaticker"] for leg in legs.values() for h in leg}
+        prepare_execution_identity(self.db)
+        ex=resolve_execution(self.db,holdings,self.a,self.b)
+        self.assertEqual(set(ex),set(holdings))
+        self.assertTrue(all(x["reason"]=="exact_series" for x in ex.values()))
 
     def test_exact_series(self):
         self.meta("ORIGINAL", "1")

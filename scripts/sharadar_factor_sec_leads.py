@@ -2,6 +2,7 @@
 import datetime as dt
 from collections import Counter
 import json
+import math
 import os
 import pathlib
 import re
@@ -163,6 +164,34 @@ def main(root):
     report["missingEntryIdentityEvidenceCounts"]=dict(buy_gate_counts)
     report["newEntryTerminationEvidenceCounts"]=dict(termination_counts)
     report["reviewedTerminationPublicSources"]=sorted(reviewed_sources)
+    attach(db, root, "actions")
+    payment_cases = {"PRE": ("2016-03", {"acquisitioncash": (137.50,), "dividend": (3., .13)}),
+                     "KSE": ("2007-08", {"acquisitioncash": (42.,), "dividend": (.237,)})}
+    payments={}
+    for symbol,(month,expected) in payment_cases.items():
+        cases=[row for row in anomalies if re.fullmatch(symbol+r"[0-9]*",row["ticker"]) and row["month"]==month
+                   and row["entry_present"] and not row["exit_present"]]
+        if len(cases)!=1:
+            payments[symbol]={"matchingReplayCases":len(cases)}
+            continue
+        row=cases[0]
+        ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
+        if len(ids)!=1:
+            payments[symbol]={"identityUnresolved":True}
+            continue
+        events=db.execute("""SELECT lower(trim(action)),try_cast(value AS DOUBLE)
+                 FROM actions WHERE trim(ticker)=? AND try_cast(date AS DATE)>try_cast(? AS DATE)
+                 AND try_cast(date AS DATE)<=try_cast(? AS DATE)""",
+                 [row["ticker"],row["entry_date"],row["exit_date"]]).fetchall()
+        matched={}
+        for typ,amounts in expected.items():
+            matched[typ]={"matchingPublicAmounts":[sum(v is not None and math.isclose(v,k,rel_tol=0,abs_tol=.0001)
+                           for code,v in events if code==typ) for k in amounts],
+                          "archiveEventsOfType":sum(code==typ for code,_ in events)}
+        payments[symbol]={"matchingReplayCases":1,"matchedAmounts":matched,
+                          "otherActionTypes":dict(Counter(typ for typ,_ in events if typ not in expected)),
+                          "archiveActionsEstablishPaymentDate":False}
+    report["terminalDistributionAudit"]=payments
     db.close()
 
     user_agent = os.environ.get("SEC_USER_AGENT") or "StockPoolResearch huashihao94-ux@users.noreply.github.com"
@@ -182,17 +211,6 @@ def main(root):
     frequencies=Counter(month_counts.values())
     report["unresolvedMonthsByRemainingTradeCount"]={str(n):v for n,v in sorted(frequencies.items())}
     report["fullyUnlockableWithOneRepair"] = frequencies.get(1,0)
-    for case in anomalies:
-        if not re.fullmatch(r"KSE[0-9]*",case["ticker"]):
-            continue
-        gate=Counter()
-        for item in case.get("actionLeads",[]):
-            typ=item.get("action","")
-            if typ=="acquisitioncash": gate["cashEventSeen"]+=1
-            if typ=="dividend": gate["dividendEventSeen"]+=1
-            if typ=="dividend" and item.get("date") in {"2007-08-20","2007-08-21","2007-08-22","2007-08-23","2007-08-24"}:
-                gate["terminalWindowDividendSeen"]+=1
-        report["knownPublicKeyspanEvidence"] = dict(gate)
     public_links = []
     for _,event,cik in sorted(candidates, reverse=True)[:12]:
         try:

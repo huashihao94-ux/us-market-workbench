@@ -41,6 +41,7 @@ jobs:
           }
           restore_input 49364201139 factor-replay-identity-validation private-factor-replay.enc replay.enc
           restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
+          restore_input 49108154412 sharadar-encrypted-actions actions.enc actions.enc
       - name: Find public filing links without revealing archive rows
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}

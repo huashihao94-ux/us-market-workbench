@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import duckdb
 from sharadar_factor_cash_exit import ReviewedClosing, check_cash_exit
+from sharadar_factor_replay import reviewed_closings
 
 
 class CashExitTest(unittest.TestCase):
@@ -53,6 +54,19 @@ class CashExitTest(unittest.TestCase):
         self.assertIsNone(self.resolve(self.terms))
         self.db.execute("INSERT INTO actions VALUES ('EX',?,'dividend',1)",[self.last])
         self.assertIsNone(self.resolve(reviewed))
+
+    def test_cash_settlement_on_scheduled_exit_requires_before_open_evidence(self):
+        self.assertIsNone(check_cash_exit(self.db,self.a,self.effective,"EX","1",self.terms))
+        proven=replace(self.terms,effective_before_open=True)
+        self.assertAlmostEqual(check_cash_exit(self.db,self.a,self.effective,"EX","1",proven),.65)
+
+    def test_recycled_ticker_binds_the_suffix_and_reviewed_cik_only(self):
+        self.db.execute('CREATE TABLE tickers ("table" VARCHAR,ticker VARCHAR,permaticker VARCHAR,secfilings VARCHAR)')
+        self.db.execute("INSERT INTO execution_identity VALUES ('VAL','10','2021-01-01','2026-06-01'),('VAL1','11','2000-01-01','2017-06-01')")
+        self.db.execute("INSERT INTO tickers VALUES ('stocks','VAL','10','https://www.sec.gov/?CIK=9999'),('stocks','VAL1','11','https://www.sec.gov/?CIK=102741')")
+        cases=reviewed_closings(self.db)
+        self.assertNotIn("VAL",cases)
+        self.assertEqual(cases["VAL1"].public_ticker,"VAL")
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@ class ReviewedClosing:
     amount_usd: float
     completion_filing: str
     confirmed_exchange_dates: tuple = ()
+    effective_before_open: bool = False
+    public_ticker: str | None = None
 
 
 def reviewed_cash_from_entry(db, entry, exit, ticker, terms):
@@ -58,7 +60,8 @@ def check_cash_exit(db, entry, exit, ticker, identity, terms):
     """
     if terms is None or (terms.ticker, terms.identity) != (ticker, identity):
         return None
-    if not (entry <= terms.last_trade < terms.effective < exit):
+    if not (entry <= terms.last_trade < terms.effective and
+            (terms.effective < exit or terms.effective == exit and terms.effective_before_open)):
         return None
     if not SEC_FILING.fullmatch(terms.completion_filing) or not (
         math.isfinite(terms.amount_usd) and terms.amount_usd > 0

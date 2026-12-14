@@ -161,18 +161,43 @@ def reviewed_closings(db):
                 "https://www.sec.gov/Archives/edgar/data/1390844/000119312520155112/d928343d8k.htm",
                 ("2020-06-09",)),  # NYSE Form 25 accession 0000876661-20-000455
     }
+    # Listed common shares were suspended at or before market open, as
+    # confirmed in Item 3.01. These three cash settlements can therefore
+    # replace the scheduled sale on that same session, but never earlier.
+    at_open = {
+        "VVC": ("0001096385","2019-01-31","2019-02-01",72.00,
+                "https://www.sec.gov/Archives/edgar/data/1096385/000119312519025987/d699426d8k.htm",
+                ("2019-02-12",)),  # NYSE Form 25 0000876661-19-000086
+        "VAL": ("0000102741","2017-05-31","2017-06-01",113.00,
+                "https://www.sec.gov/Archives/edgar/data/102741/000119312517191056/d383000d8k.htm",
+                ("2017-06-12",)),  # NYSE Form 25 0000876661-17-000287
+        "TE": ("0000350563","2016-06-30","2016-07-01",27.55,
+               "https://www.sec.gov/Archives/edgar/data/350563/000119312516639262/d210786d8k.htm",
+               ("2016-07-12",)),  # NYSE Form 25 0000876661-16-001067
+    }
+    deals.update(at_open)
     if "secfilings" not in {r[0] for r in db.execute("DESCRIBE tickers").fetchall()}:
         return {}
     out={}
     for ticker,(cik,last,close,amount,filing,admin_dates) in deals.items():
-        rows=db.execute("""SELECT DISTINCT i.id, m.secfilings FROM execution_identity i
+        dates=tuple(map(datetime.date.fromisoformat,(last,close,*admin_dates)))
+        rows=db.execute("""SELECT DISTINCT i.ticker,i.id,m.secfilings FROM execution_identity i
             JOIN tickers m ON trim(m.ticker)=i.ticker AND trim(m.permaticker)=i.id
-            WHERE i.ticker=? AND lower(m."table") IN ('stocks','sep','sharadar/sep')""",[ticker]).fetchall()
-        ids={id for id,url in rows if cik_from_sec_url(url)==cik}
-        if len(ids)!=1 or any(cik_from_sec_url(url)!=cik for _,url in rows):
+            WHERE i.last_date IN (SELECT unnest(?))
+            AND starts_with(i.ticker,?) AND lower(m."table") IN ('stocks','sep','sharadar/sep')""",
+            [list(dates),ticker]).fetchall()
+        # Vendor may suffix a recycled public ticker with a number. Still
+        # require the independently checked CIK, lifecycle and one share class.
+        candidates={(alias,id) for alias,id,url in rows
+                    if re.fullmatch(re.escape(ticker)+r"[0-9]*",alias) and cik_from_sec_url(url)==cik}
+        ids={id for _,id in candidates}
+        if len(ids)!=1:
             continue
-        out[ticker]=ReviewedClosing(ticker,next(iter(ids)),datetime.date.fromisoformat(last),
-            datetime.date.fromisoformat(close),amount,filing,tuple(map(datetime.date.fromisoformat,admin_dates)))
+        for alias,identity in candidates:
+            if any(cik_from_sec_url(url)!=cik for name,id,url in rows if name==alias and id==identity):
+                continue
+            out[alias]=ReviewedClosing(alias,identity,dates[0],dates[1],amount,filing,dates[2:],
+                effective_before_open=ticker in at_open,public_ticker=ticker)
     return out
 
 def reviewed_cash_gate(db, t, identity, terms, entry, exit):
@@ -180,7 +205,8 @@ def reviewed_cash_gate(db, t, identity, terms, entry, exit):
     if identity!=terms.identity:
         return "different_share_class"
     a,b=map(datetime.date.fromisoformat,(entry,exit))
-    if not (a<=terms.last_trade<terms.effective<b):
+    if not (a<=terms.last_trade<terms.effective and
+            (terms.effective<b or terms.effective==b and terms.effective_before_open)):
         return "not_in_original_holding_window"
     if db.execute("SELECT last_date FROM execution_identity WHERE ticker=? AND id=? AND first_date<=?",
         [t,identity,a]).fetchall()!=[(terms.last_trade,)]:
@@ -302,7 +328,7 @@ def main():
             label_is_kellanova=any(h["ticker"]==t and "kellanova" in str(h.get("name") or "").lower()
                                   for leg in legs.values() for h in leg)
             if not terms:
-                if t in {"K","JNPR","TIF","WBC"} or label_is_kellanova:
+                if t in {"K","JNPR","TIF","WBC","VVC","VAL","TE"} or label_is_kellanova:
                     cash_gates["ticker_alias_or_cik_mapping_not_unique"]+=1
                 continue
             if not positive(executions[t]["entry"]) or positive(executions[t]["exit"]):
@@ -314,7 +340,7 @@ def main():
                 cash_gates[reviewed_cash_gate(db,t,holdings[t],terms,a,b)]+=1
             else:
                 validated_cash[t]=value
-                settled.append({"ticker":t,"month":month,"entry_date":a,
+                settled.append({"ticker":terms.public_ticker or t,"month":month,"entry_date":a,
                     "scheduled_exit_date":b,"closing_date":terms.effective.isoformat(),
                     "filing":terms.completion_filing})
         missing=[t for t in missing if t not in validated_cash]

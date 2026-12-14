@@ -51,16 +51,21 @@ def closing_filings(cik, event, records):
 
 PROVEN_CIKS = {"0000055067", "0001043604", "0000098246", "0001390844", "0001096385", "0000090185", "0000102741", "0000894253", "0000811669", "0000318819", "0001051719", "0001356104", "0000791915", "0001110783", "0001079577", "0001079023", "0000831967", "0000909109"}
 # Closing terms found; distributions / execution gates need their own investigation.
-REVIEWED_SEPARATELY = {"0000350563", "0000949699", "0000086144", "0000858339", "0000887207", "0000046738", "0000357261", "0000045379", "0000911421", "0000310569"}
+REVIEWED_SEPARATELY = {"0001011659", "0000350563", "0000949699", "0000086144", "0000858339", "0000887207", "0000046738", "0000357261", "0000045379", "0000911421", "0000310569"}
 
 def main(root):
     restore(root / "replay.enc", root / "replay.json")
-    anomalies = json.loads((root / "replay.json").read_text())["anomalyRecords"]
-    report = {"originalCases": len(anomalies), "filingCandidates": [], "secLookupUnavailable":0, "secErrorCounts":{},
+    snapshot = json.loads((root / "replay.json").read_text())
+    anomalies = snapshot["anomalyRecords"]
+    settled = snapshot.get("verifiedCashCases", [])
+    unresolved = {(row["ticker"], row["month"]) for row in anomalies}
+    verified = {(row["ticker"], row["month"]) for row in settled}
+    if (len(unresolved) != len(anomalies) or len(verified) != len(settled)
+            or unresolved & verified or len(unresolved) + len(verified) != 64):
+        raise ValueError("unexpected baseline anomaly reconciliation")
+    report = {"originalCases": 64, "remainingCases": len(anomalies), "filingCandidates": [], "secLookupUnavailable":0, "secErrorCounts":{},
               "publicIssuerLookup":None,
               "note": "Public SEC filings to review. No payout or case is certified by this scan."}
-    if len(anomalies) != 64:
-        raise ValueError("unexpected baseline anomaly count")
     db = duckdb.connect()
     attach(db, root, "tickers")
     candidates = set()

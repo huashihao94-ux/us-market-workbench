@@ -230,8 +230,16 @@ def reviewed_cash_gate(db, t, identity, terms, entry, exit):
         return "cash_action_last_trade_mismatch"
     if cash[0][1] is None or not math.isclose(cash[0][1],terms.amount_usd,rel_tol=0,abs_tol=.0001):
         return "cash_amount_mismatch"
-    if any(code not in CASH_EVENTS for _,code,_ in actions):
-        return "other_same_window_action"
+    blocking_action_types={code for _,code,_ in actions if code not in CASH_EVENTS}
+    if blocking_action_types:
+        # Explicit documented event codes only, never vendor values/dates.
+        safe_types={"dividend","split","spinoff","spinoffdividend","acquisitionstock",
+                    "acquisitionelectcash","acquisitionelectstock","tickerto","tickerfrom",
+                    "listed","initiated","regulatorydelisting","bankruptcyliquidation",
+                    "exchangefrom","exchangeto","relation","mergerfrom","acquisitionof",
+                    "namechangefrom","namechangeto","sicchangefrom","sicchangeto"}
+        codes=sorted({code if code in safe_types else "other" for code in blocking_action_types})
+        return "other_same_window_action:"+",".join(codes)
     return "return_out_of_bounds_or_unverified"
 
 def exposure_by_strategy(legs, known):
@@ -332,12 +340,14 @@ def main():
                     cash_gates["ticker_alias_or_cik_mapping_not_unique"]+=1
                 continue
             if not positive(executions[t]["entry"]) or positive(executions[t]["exit"]):
-                cash_gates["original_entry_missing_or_exit_already_present"]+=1
+                gate="original_entry_missing" if not positive(executions[t]["entry"]) else "original_exit_already_present"
+                cash_gates[f"{terms.public_ticker or t}:{gate}"]+=1
                 continue
             value=check_cash_exit(db,datetime.date.fromisoformat(a),datetime.date.fromisoformat(b),
                                   t,holdings[t],terms)
             if value is None:
-                cash_gates[reviewed_cash_gate(db,t,holdings[t],terms,a,b)]+=1
+                gate=reviewed_cash_gate(db,t,holdings[t],terms,a,b)
+                cash_gates[f"{terms.public_ticker or t}:{gate}"]+=1
             else:
                 validated_cash[t]=value
                 settled.append({"ticker":terms.public_ticker or t,"month":month,"entry_date":a,

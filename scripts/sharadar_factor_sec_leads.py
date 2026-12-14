@@ -61,7 +61,8 @@ ENTRY_TERMINATION = {
         "https://www.sec.gov/Archives/edgar/data/38074/000119312514259565/d749194d8k.htm"),
     "0000357261": ("FPC", "2000-11-30", False,
         "https://www.sec.gov/Archives/edgar/data/17797/000102140800003862/0003.txt"),
-    "0000899652": ("CIN", "2006-04-03", False,
+    # Delaware-certified Article SIXTH: effective 09:00 local, before the NYSE open.
+    "0000899652": ("CIN", "2006-04-03", True,
         "https://www.sec.gov/Archives/edgar/data/899652/000110465906023115/a06-8599_18k.htm"),
     "0001527469": ("ATH", "2022-01-01", False,
         "https://www.sec.gov/Archives/edgar/data/1858681/000185868122000045/apo-20220630.htm"),
@@ -85,7 +86,7 @@ def _check_entry_gate():
     assert missing_entry_gate("FRX", "2014-07-01", "2014-06-30", frx)=="terminal_before_scheduled_buy"
     assert missing_entry_gate("FRX", "2014-07-01", "2014-07-01", frx)=="archive_last_price_conflicts_with_no_fill"
     assert missing_entry_gate("ATH-PA", "2022-01-03", "2021-12-31", ENTRY_TERMINATION["0001527469"])=="class_or_historical_symbol_requires_review"
-    assert missing_entry_gate("CIN", "2006-04-03", "2006-03-31", ENTRY_TERMINATION["0000899652"])=="effective_intraday_boundary_requires_review"
+    assert missing_entry_gate("CIN", "2006-04-03", "2006-03-31", ENTRY_TERMINATION["0000899652"])=="terminal_before_scheduled_buy"
 
 def main(root):
     _check_entry_gate()
@@ -163,6 +164,8 @@ def main(root):
                                           for cik in sorted(missing_buy_ciks)]
     report["missingEntryIdentityEvidenceCounts"]=dict(buy_gate_counts)
     report["newEntryTerminationEvidenceCounts"]=dict(termination_counts)
+    if "0000899652" in missing_buy_ciks:
+        reviewed_sources.add("https://psc.ky.gov/pscscf/2011%20cases/2011-00124/20110404_duke_application_volume_3_of_4.pdf#page=38")
     report["reviewedTerminationPublicSources"]=sorted(reviewed_sources)
     attach(db, root, "actions")
     payment_cases = {"PRE": ("2016-03", {"acquisitioncash": (137.50,), "dividend": (3., .13)}),

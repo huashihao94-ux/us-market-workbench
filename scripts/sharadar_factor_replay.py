@@ -136,7 +136,9 @@ def action_leads(db, ticker, identity, entry, exit):
       FROM actions a JOIN execution_identity i ON trim(a.ticker)=i.ticker
       WHERE i.ticker=? AND i.id=?
         AND try_cast(a.date AS DATE) BETWEEN try_cast(? AS DATE) AND try_cast(? AS DATE)
-        AND lower(trim(a.action)) IN ('acquisitioncash','acquisitionstock','delisting','tickerchange')
+        AND lower(trim(a.action)) IN ('acquisitioncash','acquisitionstock','acquisitionelectcash','acquisitionelectstock',
+          'acquisitionby','mergerto','delisted','regulatorydelisting','bankruptcyliquidation',
+          'tickerfrom','tickerto','exchangeto')
       ORDER BY 1,2
     """,[ticker,identity,entry,exit]).fetchall()]
 

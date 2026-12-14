@@ -18,8 +18,8 @@ class CashExitTest(unittest.TestCase):
         self.db.execute("INSERT INTO execution_identity VALUES ('EX','1','1999-01-01',?)",[self.last])
         self.db.execute("CREATE TABLE stocks(ticker VARCHAR,date DATE,closeadj FLOAT,closeunadj FLOAT)")
         self.db.execute("INSERT INTO stocks VALUES ('EX',?,10,20),('EX',?,15,30)",[self.a,self.last])
-        self.db.execute("CREATE TABLE actions(ticker VARCHAR,date DATE,action VARCHAR)")
-        self.db.execute("INSERT INTO actions VALUES ('EX',?,'acquisitioncash')",[self.effective])
+        self.db.execute("CREATE TABLE actions(ticker VARCHAR,date DATE,action VARCHAR,value DOUBLE)")
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'acquisitioncash',33)",[self.last])
 
     def resolve(self, terms):
         return check_cash_exit(self.db,self.a,self.b,"EX","1",terms)
@@ -30,10 +30,11 @@ class CashExitTest(unittest.TestCase):
     def test_missing_or_wrong_evidence_never_counts(self):
         self.assertIsNone(self.resolve(None))
         self.assertIsNone(self.resolve(replace(self.terms,identity="2")))
+        self.assertIsNone(self.resolve(replace(self.terms,amount_usd=34)))
         self.assertIsNone(self.resolve(replace(self.terms,effective=self.b)))
 
     def test_ambiguous_or_mixed_terms_never_count_as_cash(self):
-        self.db.execute("INSERT INTO actions VALUES ('EX',?,'acquisitionstock')",[self.effective])
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'acquisitionstock',0.5)",[self.last])
         self.assertIsNone(self.resolve(self.terms))
 
     def test_unexplained_missing_entry_not_inferred(self):

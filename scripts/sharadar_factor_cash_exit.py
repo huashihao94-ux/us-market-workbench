@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 
 SEC_FILING = re.compile(r"https://www\.sec\.gov/Archives/edgar/data/\d+/\d{18}/[A-Za-z0-9_.-]+")
-CASH_EVENTS = {"acquisitioncash", "delisting", "halted"}
+CASH_EVENTS = {"acquisitioncash", "acquisitionby", "delisted", "mergerto"}
 
 
 @dataclass(frozen=True)
@@ -27,7 +27,7 @@ def check_cash_exit(db, entry, exit, ticker, identity, terms):
     """
     if terms is None or (terms.ticker, terms.identity) != (ticker, identity):
         return None
-    if not (entry <= terms.last_trade < terms.effective <= exit):
+    if not (entry <= terms.last_trade < terms.effective < exit):
         return None
     if not SEC_FILING.fullmatch(terms.completion_filing) or not (
         math.isfinite(terms.amount_usd) and terms.amount_usd > 0
@@ -53,13 +53,17 @@ def check_cash_exit(db, entry, exit, ticker, identity, terms):
     if not all(x is not None and math.isfinite(x) and x > 0 for x in (entry_adj, last_adj, last_raw)):
         return None
     actions = db.execute("""
-        SELECT try_cast(date AS DATE), lower(trim(action))
+        SELECT try_cast(date AS DATE), lower(trim(action)), try_cast(value AS DOUBLE)
         FROM actions WHERE trim(ticker)=?
-        AND try_cast(date AS DATE) > ? AND try_cast(date AS DATE) <= ?
+        AND try_cast(date AS DATE) >= ? AND try_cast(date AS DATE) <= ?
         """, [ticker, terms.last_trade, exit]).fetchall()
-    if any(action not in CASH_EVENTS for _, action in actions):
+    if any(action not in CASH_EVENTS for _, action, _ in actions):
         return None
-    if sum(day == terms.effective and action == "acquisitioncash" for day, action in actions) != 1:
+    # Sharadar stamps acquisition terms on the final trade date, not closing.
+    cash = [(day, value) for day, action, value in actions if action == "acquisitioncash"]
+    if len(cash) != 1 or cash[0][0] != terms.last_trade or cash[0][1] is None:
+        return None
+    if not math.isclose(cash[0][1], terms.amount_usd, rel_tol=0, abs_tol=0.0001):
         return None
     # The cash proceeds remain cash until the original scheduled exit.
     value = (last_adj / entry_adj) * (terms.amount_usd / last_raw) - 1

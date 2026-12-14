@@ -7,6 +7,8 @@ on:
       - '.github/workflows/sharadar-factor-replay.yml'
       - 'scripts/sharadar_factor_replay.py'
       - 'scripts/test_sharadar_factor_execution.py'
+      - 'scripts/sharadar_factor_cash_exit.py'
+      - 'scripts/test_sharadar_factor_cash_exit.py'
 permissions:
   actions: read
   contents: write
@@ -25,7 +27,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install 'duckdb>=1.3,<2' cryptography
-      - run: python -m unittest discover -s scripts -p test_sharadar_factor_execution.py
+      - run: python -m unittest discover -s scripts -p 'test_sharadar_factor*.py'
       - name: Restore authenticated joined and price archives
         env:
           GH_TOKEN: ${{ github.token }}

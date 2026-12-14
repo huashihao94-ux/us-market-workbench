@@ -467,7 +467,7 @@ def archived_dividend_smoke(market, archive, caps=None):
     return {"counts":dict(counts),"state":"archived_event_issuers_only",
             "scope":"not_a_portfolio_or_verified_no_dividend"}
 
-def archived_universe_smoke(market, path, for_candidates=False):
+def archived_universe_smoke(market, path, for_candidates=False, mark="20160630", for_members=False):
     """Reuse authenticated listings and dated industry intervals, without live requests."""
     import base64, hashlib, os, math
     from collections import Counter, defaultdict
@@ -480,7 +480,7 @@ def archived_universe_smoke(market, path, for_candidates=False):
     dec=lambda field:base64.b64decode(enc[field],validate=True)
     key=hashlib.pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),dec("salt"),600000,32)
     data=json.loads(AESGCM(key).decrypt(dec("iv"),dec("ciphertext"),None))
-    signal=date(2016,6,30); mark="20160630"
+    signal=datetime.strptime(mark,"%Y%m%d").date()
     listing=defaultdict(set)
     industries=defaultdict(set)
     for r in data["listing"]:
@@ -550,14 +550,85 @@ def archived_universe_smoke(market, path, for_candidates=False):
             counts["conflictingRetrospectiveIndustryIntervals"]+=1
     if not counts["uniqueActiveListing"] or not counts["uniqueRetrospectiveIndustryInterval"]:
         raise AssertionError("no historical metadata validated")
-    if for_candidates:
-        pool = by_size.loc[by_size.size_group.eq("small"), ["code", "MC"]].copy()
+    if for_candidates or for_members:
+        pool = (by_size if for_members else by_size.loc[by_size.size_group.eq("small")]).copy()
         pool["industry"] = [next(iter(industries[code])) if len(industries.get(code, ())) == 1 else None
                             for code in pool.code]
-        return pool
+        return pool if for_members else pool[["code","MC","industry"]]
     return {"counts":dict(counts),"signal":mark,
             "taxonomy":"SW2021 retrospective cross-check, not certified historical industry",
             "stFilterApplied":False,"fullUniverseVerified":False,"olderMarketCapsBefore2014NotSearched":True}
+
+def archived_residual_inputs(market, metadata, target_codes):
+    """Fit the documented residual factor; all candidate results stay private."""
+    import numpy as np
+    import pandas as pd
+    from smallcap_v2_factors import explanation, monthly_returns, residual_momentum
+    mark="20160630"
+    price_by_day={}; factor_by_day={}
+    def positive(value):
+        return isinstance(value,(int,float)) and np.isfinite(value) and value>0
+    for ep, day, raw, n in market.execute(
+            "SELECT endpoint,query_key,raw,rows FROM source_data "
+            "WHERE endpoint IN ('daily','adj_factor') AND query_key BETWEEN '20130701' AND ?",(mark,)):
+        rows=json.loads(raw)
+        if len(rows)!=n or len({row["ts_code"] for row in rows})!=n or any(row["trade_date"]!=day for row in rows):
+            raise ValueError("invalid historical return observations")
+        if ep=="daily":
+            price_by_day[day]={row["ts_code"]:row["close"] for row in rows
+                               if positive(row.get("vol")) and positive(row.get("close"))}
+        else:
+            factor_by_day[day]={row["ts_code"]:row["adj_factor"] for row in rows if positive(row.get("adj_factor"))}
+    if set(price_by_day)!=set(factor_by_day) or not price_by_day or max(price_by_day)!=mark:
+        raise ValueError("price and adjustment archive dates disagree")
+    days=sorted(price_by_day)
+    adjusted=[]; gaps=[]
+    for day in days:
+        price,factor=price_by_day.pop(day),factor_by_day.pop(day)
+        adjusted.append({code:p*factor[code] for code,p in price.items() if code in factor})
+        gaps.append({code:True for code in price.keys()-factor.keys()})
+    df=pd.DataFrame(adjusted,index=days,dtype=float)
+    grouping=pd.PeriodIndex(pd.to_datetime(days,format="%Y%m%d"),freq="M")
+    last_day=dict(zip(grouping,days))
+    published=pd.DataFrame(gaps,index=days).eq(True)
+    has_gap=published.groupby(grouping).any().reindex(columns=df.columns,fill_value=False)
+    prev=df.ffill().shift(1)
+    had_prior=prev.groupby(grouping).nth(0).notna()
+    had_prior.index=pd.PeriodIndex(pd.to_datetime(had_prior.index,format="%Y%m%d"),freq="M")
+    r=monthly_returns(df.div(prev)-1).where(had_prior & ~has_gap)
+    t=pd.Period("2016-06",freq="M")
+    usable=[]
+    xs={}
+    for month in r.index:
+        preceding=last_day.get(month-1)
+        if preceding is None:
+            continue
+        members=archived_universe_smoke(market,metadata,mark=preceding,for_members=True)
+        ret=r.loc[month].where(r.loc[month]>-1)
+        mkt,smb,industry=explanation(members,ret)
+        if not (np.isfinite(mkt) and np.isfinite(smb)):
+            continue
+        valid_codes=set(members.loc[members.size_group!="micro","code"])
+        xs[month]=(mkt,smb,industry,ret.where(ret.index.isin(valid_codes)))
+        usable.append(month)
+    score={}
+    finite_input=[]
+    for code in target_codes:
+        h=pd.DataFrame.from_dict({month: {"R":ret.get(code,np.nan),"MKT":mkt,"SMB":smb,
+                        "IND":ind.get(code,np.nan)} for month,(mkt,smb,ind,ret) in xs.items()},orient="index")
+        n=int(h[["R","MKT","SMB"]].notna().all(axis=1).sum()) if not h.empty else 0
+        finite_input.append(n)
+        if n>=24:
+            j=residual_momentum(h,t)
+            if np.isfinite(j):
+                score[code]=j
+    if not usable or (max(finite_input,default=0)>=24 and not score):
+        raise AssertionError("no residual input or estimable score")
+    return score, {"archiveStart":days[0],"archiveEnd":days[-1],"explanationMonths":len(usable),
+                   "firstExplanationMonth":str(min(usable)), "lastExplanationMonth":str(max(usable)),
+                   "targetNames":len(target_codes),"targetsWith24Observations":sum(n>=24 for n in finite_input),
+                   "finiteScores":len(score),"noAdjustmentMonthlyExclusions":int(has_gap.sum().sum()),
+                   "historicalIndustryCertified":False,"archiveOnlyNotOfficialModel":True}
 
 def archived_candidate_inputs(conn, market, dividend, metadata):
     """Join original signal-day inputs; report only aggregate non-final diagnostics."""
@@ -570,16 +641,15 @@ def archived_candidate_inputs(conn, market, dividend, metadata):
                    if math.isfinite(mc) and mc > 0}
     frame["D"] = frame.code.map(archived_dividend_smoke(market, dividend, caps=finite_caps))
     frame["Lraw"] = frame.code.map(archived_volatility_smoke(market, codes=set(frame.code)))
-    # Residual momentum has not been replayed; neutral J is an internal
-    # placeholder for candidate-filter diagnostics only, never for selection.
-    frame["Jraw"] = float("nan")
+    scores, residual = archived_residual_inputs(market, metadata, set(frame.code))
+    frame["Jraw"] = frame.code.map(scores)
     _, _, audit = candidate_scores(frame)
     if len(frame) != frame.code.nunique() or not 0 < audit["candidates"] <= len(frame):
         raise AssertionError("universe join did not produce valid diagnostic candidates")
     return {"signal": "2016-06-30", "smallPool": len(frame),
-            "missingInputs": {k: int(frame[k].isna().sum()) for k in REQUIRED + ["Lraw", "industry"]},
+            "missingInputs": {k: int(frame[k].isna().sum()) for k in REQUIRED + ["Lraw", "Jraw", "industry"]},
             "conditionalDiagnostic": audit, "dividendSilenceAssumedZero": False,
-            "residualMomentumReplayed": False, "historicalIndustryCertified": False,
+            "residualDiagnostics": residual, "residualMomentumReplayed": bool(scores), "historicalIndustryCertified": False,
             "selectionExecuted": False, "returnsComputed": False}
 
 def main(root):

@@ -1,0 +1,49 @@
+import datetime as dt
+import unittest
+from dataclasses import replace
+
+import duckdb
+from sharadar_factor_cash_exit import ReviewedClosing, check_cash_exit
+
+
+class CashExitTest(unittest.TestCase):
+    def setUp(self):
+        self.db = duckdb.connect()
+        self.addCleanup(self.db.close)
+        self.a, self.last, self.effective, self.b = map(
+            dt.date.fromisoformat, ("2000-07-03","2000-07-27","2000-07-28","2000-08-01"))
+        self.terms = ReviewedClosing("EX","1",self.last,self.effective,33,
+            "https://www.sec.gov/Archives/edgar/data/1234/012345678900000001/close.htm")
+        self.db.execute("CREATE TABLE execution_identity(ticker VARCHAR,id VARCHAR,first_date DATE,last_date DATE)")
+        self.db.execute("INSERT INTO execution_identity VALUES ('EX','1','1999-01-01',?)",[self.last])
+        self.db.execute("CREATE TABLE stocks(ticker VARCHAR,date DATE,closeadj FLOAT,closeunadj FLOAT)")
+        self.db.execute("INSERT INTO stocks VALUES ('EX',?,10,20),('EX',?,15,30)",[self.a,self.last])
+        self.db.execute("CREATE TABLE actions(ticker VARCHAR,date DATE,action VARCHAR)")
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'acquisitioncash')",[self.effective])
+
+    def resolve(self, terms):
+        return check_cash_exit(self.db,self.a,self.b,"EX","1",terms)
+
+    def test_translates_independently_reviewed_cash_to_adjusted_basis(self):
+        self.assertAlmostEqual(self.resolve(self.terms), .65)
+
+    def test_missing_or_wrong_evidence_never_counts(self):
+        self.assertIsNone(self.resolve(None))
+        self.assertIsNone(self.resolve(replace(self.terms,identity="2")))
+        self.assertIsNone(self.resolve(replace(self.terms,effective=self.b)))
+
+    def test_ambiguous_or_mixed_terms_never_count_as_cash(self):
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'acquisitionstock')",[self.effective])
+        self.assertIsNone(self.resolve(self.terms))
+
+    def test_unexplained_missing_entry_not_inferred(self):
+        self.db.execute("DELETE FROM stocks WHERE date=?",[self.a])
+        self.assertIsNone(self.resolve(self.terms))
+
+    def test_duplicate_or_conflicting_last_trade_not_used(self):
+        self.db.execute("INSERT INTO stocks VALUES ('EX',?,15,30)",[self.last])
+        self.assertIsNone(self.resolve(self.terms))
+
+
+if __name__ == "__main__":
+    unittest.main()

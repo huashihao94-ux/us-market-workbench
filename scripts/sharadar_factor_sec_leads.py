@@ -49,7 +49,9 @@ def closing_filings(cik, event, records):
     return sorted(set(results))
 
 
-PROVEN_CIKS = {"0000055067", "0001043604", "0000098246", "0001390844"}
+PROVEN_CIKS = {"0000055067", "0001043604", "0000098246", "0001390844", "0001096385"}
+# Closing terms found; distributions / execution gates need their own investigation.
+REVIEWED_SEPARATELY = {"0000102741", "0000350563"}
 
 def main(root):
     restore(root / "replay.enc", root / "replay.json")
@@ -80,7 +82,7 @@ def main(root):
         ciks = {cik_from_sec_url(url) for url, in meta}
         if len(ciks) == 1 and None not in ciks:
             cik = next(iter(ciks))
-            if cik not in PROVEN_CIKS:
+            if cik not in PROVEN_CIKS and cik not in REVIEWED_SEPARATELY:
                 event = dt.date.fromisoformat(next(iter(dates)))
                 candidates.add((month_counts[row["month"]]==1, event, cik))
     db.close()

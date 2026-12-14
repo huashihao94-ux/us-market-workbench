@@ -1,5 +1,6 @@
 """Select public SEC closing-filing links for manual review of private replay leads."""
 import datetime as dt
+from collections import Counter
 import json
 import os
 import pathlib
@@ -48,6 +49,8 @@ def closing_filings(cik, event, records):
     return sorted(set(results))
 
 
+PROVEN_CIKS = {"0000055067"}
+
 def main(root):
     restore(root / "replay.enc", root / "replay.json")
     anomalies = json.loads((root / "replay.json").read_text())["anomalyRecords"]
@@ -59,11 +62,12 @@ def main(root):
     db = duckdb.connect()
     attach(db, root, "tickers")
     candidates = set()
+    month_counts = Counter(row['month'] for row in anomalies)
     for row in anomalies:
         if not row["entry_present"] or row["exit_present"]:
             continue
         codes = row.get("actionLeads", [])
-        if any(v["action"] == "acquisitionstock" for v in codes):
+        if any(v["action"] in {"acquisitionstock","acquisitionelectcash","acquisitionelectstock"} for v in codes):
             continue
         dates = {v["date"] for v in codes if v["action"] == "acquisitioncash"}
         identities = {str(v["permaticker"]).strip() for v in row["identities"]}
@@ -75,7 +79,10 @@ def main(root):
                 [row["ticker"], next(iter(identities)), next(iter(dates))]).fetchall()
         ciks = {cik_from_sec_url(url) for url, in meta}
         if len(ciks) == 1 and None not in ciks:
-            candidates.add((dt.date.fromisoformat(next(iter(dates))), next(iter(ciks))))
+            cik = next(iter(ciks))
+            if cik not in PROVEN_CIKS:
+                event = dt.date.fromisoformat(next(iter(dates)))
+                candidates.add((month_counts[row["month"]]==1, event, cik))
     db.close()
 
     user_agent = os.environ.get("SEC_USER_AGENT") or "StockPoolResearch huashihao94-ux@users.noreply.github.com"
@@ -92,7 +99,7 @@ def main(root):
         return cache[filename]
 
     public_links = []
-    for event,cik in sorted(candidates, reverse=True)[:12]:
+    for _,event,cik in sorted(candidates, reverse=True)[:12]:
         try:
             filings = load(f"CIK{cik}.json")["filings"]
             matches = closing_filings(cik,event,filings["recent"])
@@ -113,10 +120,12 @@ def main(root):
     if not public_links and candidates:
         # Preserve an official public issuer directory link only, not dates,
         # archive prices, vendor-specific identifiers or the private shortlist.
-        _, cik = max(candidates)
-        report['publicIssuerLookup'] = f'https://data.sec.gov/submissions/CIK{cik}.json'
+        prioritized = dict.fromkeys(cik for _,_,cik in sorted(candidates,reverse=True))
+        report['publicIssuerLookup'] = [f'https://data.sec.gov/submissions/CIK{cik}.json'
+                                        for cik in list(prioritized)[:3]]
     report["filingCandidates"] = list(dict.fromkeys(public_links))[:4]
     report["cashLeadsWithUnambiguousCik"] = len(candidates)
+    report["singleGapCashLeads"] = sum(single for single,_,_ in candidates)
     print(json.dumps(report), flush=True)
 
 

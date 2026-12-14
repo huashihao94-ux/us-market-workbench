@@ -231,6 +231,8 @@ def reviewed_closings(db):
         "PER",
         "HF",   # tender completed Oct 24; remaining common shares converted Oct 25
         "UDI",  # legal close dated June 24; NYSE Form 25 filed June 29
+        "SFG",  # share conversion March 7; Form 25 filed March 8
+        "VSEA", # formal suspension Nov 10; independent trade history ends Nov 9
     }
     deals["HF"]=("0000046738","2001-10-24","2001-10-25",53.75,
         "https://www.sec.gov/Archives/edgar/data/46738/000090951801500430/a11-13_8k.txt",
@@ -240,6 +242,12 @@ def reviewed_closings(db):
     deals["UDI"]=("0001051719","2005-06-24","2005-06-24",75.00,
         "https://www.sec.gov/Archives/edgar/data/1051719/000095015705000518/posam.htm",
         ("2005-06-24","2005-06-29"))
+    deals["SFG"]=("0001079577","2016-03-07","2016-03-07",115.00,
+        "https://www.sec.gov/Archives/edgar/data/1079577/000119312516495246/d149553d8k.htm",
+        ("2016-03-08",))
+    deals["VSEA"]=("0001079023","2011-11-09","2011-11-10",63.00,
+        "https://www.sec.gov/Archives/edgar/data/1079023/000119312511315504/d257437d8k.htm",
+        ("2011-11-10",))
     if "secfilings" not in {r[0] for r in db.execute("DESCRIBE tickers").fetchall()}:
         return {}
     out={}

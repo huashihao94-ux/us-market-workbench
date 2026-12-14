@@ -1,0 +1,52 @@
+name: Sharadar factor exact-entry data availability
+on:
+  push:
+    branches: [dot/us-factor-execution-identity]
+    paths:
+      - '.github/workflows/sharadar-factor-entry-probe.yml'
+      - 'scripts/sharadar_factor_entry_probe.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/dot/us-factor-execution-identity'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography
+      - name: Check the exact-date bar validator
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          from datetime import date
+          from sharadar_factor_entry_probe import valid_bar
+          day = date(2017,6,1)
+          good = {"t":"2017-06-01T04:00:00Z","c":5,"v":100}
+          assert valid_bar([good], day)
+          assert not valid_bar([good,good], day)
+          assert not valid_bar([{**good,"t":"2017-06-01T00:00:00Z"}],day)
+          assert not valid_bar([{**good,"c":"NaN"}],day)
+          assert not valid_bar([{**good,"v":0}],day)
+          PY
+      - name: Restore encrypted original anomalies and probe only eligible dates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/factor-entry"
+          mkdir -p "$root"
+          trap 'rm -rf "$root"' EXIT
+          id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49229109318/artifacts?per_page=100" --jq '[.artifacts[]|select(.name=="factor-replay-identity-validation" and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+          unzip -p "$root/input.zip" private-factor-replay.enc > "$root/replay.enc"
+          test -s "$root/replay.enc"
+          python scripts/sharadar_factor_entry_probe.py "$root"

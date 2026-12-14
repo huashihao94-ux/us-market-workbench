@@ -254,11 +254,20 @@ def main():
         validated_cash={}
         for t in missing:
             terms=reviewed.get(t)
-            if not terms or not positive(executions[t]["entry"]) or positive(executions[t]["exit"]):
+            label_is_kellanova=any(h["ticker"]==t and "kellanova" in str(h.get("name") or "").lower()
+                                  for leg in legs.values() for h in leg)
+            if not terms:
+                if t=="K" or label_is_kellanova:
+                    cash_gates["ticker_alias_or_cik_mapping_not_unique"]+=1
+                continue
+            if not positive(executions[t]["entry"]) or positive(executions[t]["exit"]):
+                cash_gates["original_entry_missing_or_exit_already_present"]+=1
                 continue
             value=check_cash_exit(db,datetime.date.fromisoformat(a),datetime.date.fromisoformat(b),
                                   t,holdings[t],terms)
-            if value is not None:
+            if value is None:
+                cash_gates[reviewed_cash_gate(db,t,holdings[t],terms,a,b)]+=1
+            else:
                 validated_cash[t]=value
                 settled.append({"ticker":t,"month":month,"entry_date":a,
                     "scheduled_exit_date":b,"closing_date":terms.effective.isoformat(),

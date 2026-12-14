@@ -1,79 +1,64 @@
 {
-  "sessions": 2414,
-  "asOf": "2026-12-11",
+  "sessions": 2415,
+  "asOf": "2026-12-14",
   "simulatedMemberships": true,
   "memberSnapshots": {
-    "chinext100": 12,
-    "star50": 24
+    "chinext100": 13,
+    "star50": 25
   },
-  "missingMarkets": [],
+  "missingMarkets": [
+    "chinext100"
+  ],
   "lowConstituentCoverage": [],
-  "brokenBaskets": {},
-  "industryCoverage": 0.9927806581205977,
+  "brokenBaskets": {
+    "chinext100": {
+      "date": "2026-12-14",
+      "reason": "missing prior close or cap at rebalance",
+      "codes": [
+        "301611.SZ"
+      ]
+    }
+  },
+  "industryCoverage": 0.9961493713167928,
   "industryLatestCoverage": 1.0,
   "industrySeries": 31,
-  "industryMedian": 0.5051842717835062,
-  "industryBelowEMA20": 13,
+  "industryMedian": 1.1052249219821388,
+  "industryBelowEMA20": 10,
   "fullPDFVerified": false,
   "basketPriceRepair": {
     "verifiedSuspensionMarks": 148,
     "verifiedSuspensionMarketCap": 1
   },
   "industrySupplementLookup": {
-    "officialSourceFailure": "ReadTimeout"
+    "officialArchiveVerified": true,
+    "officialArchiveSHA256": "7cf486a6e6de70b2d014f5b17c4dff8afeb0eebb6731dcbacb3de8b2700b70a7",
+    "officialRows": 11803,
+    "officialStocks": 5161,
+    "officialSourceCutoff": "20220929",
+    "officialFilledObservations": 31944
   },
-  "industryMissingObservations": 68499,
-  "industryMissingStockCount": 1148,
+  "industryMissingObservations": 36555,
+  "industryMissingStockCount": 610,
   "industryAmbiguousObservations": 0,
   "industryGapLargestCounts": [
     1848,
     1382,
-    1234,
-    1232,
-    1222,
-    1207,
-    1161,
-    995,
-    995,
-    994
+    994,
+    993,
+    993,
+    993,
+    993,
+    993,
+    992,
+    990
   ],
   "industryDateCoverage": {
-    "daysBelow995": 997,
+    "daysBelow995": 996,
     "worstDates": [
       {
         "date": "2021-07-29",
-        "known": 3405,
+        "known": 3728,
         "eligible": 3957
-      },
-      {
-        "date": "2022-07-28",
-        "known": 4198,
-        "eligible": 4433
-      },
-      {
-        "date": "2019-07-23",
-        "known": 3277,
-        "eligible": 3422
-      },
-      {
-        "date": "2018-07-12",
-        "known": 3071,
-        "eligible": 3198
-      },
-      {
-        "date": "2018-06-15",
-        "known": 3037,
-        "eligible": 3120
-      },
-      {
-        "date": "2017-09-21",
-        "known": 2611,
-        "eligible": 2678
-      },
-      {
-        "date": "2017-09-22",
-        "known": 2621,
-        "eligible": 2687
       },
       {
         "date": "2024-07-29",
@@ -81,208 +66,238 @@
         "eligible": 4929
       },
       {
+        "date": "2019-07-23",
+        "known": 3353,
+        "eligible": 3422
+      },
+      {
+        "date": "2018-07-12",
+        "known": 3145,
+        "eligible": 3198
+      },
+      {
+        "date": "2023-07-03",
+        "known": 4663,
+        "eligible": 4741
+      },
+      {
+        "date": "2026-06-30",
+        "known": 4873,
+        "eligible": 4939
+      },
+      {
+        "date": "2018-04-19",
+        "known": 3011,
+        "eligible": 3050
+      },
+      {
         "date": "2017-10-20",
-        "known": 2704,
+        "known": 2736,
         "eligible": 2771
       },
       {
         "date": "2017-10-23",
-        "known": 2705,
+        "known": 2737,
         "eligible": 2772
+      },
+      {
+        "date": "2017-10-24",
+        "known": 2749,
+        "eligible": 2784
       }
     ]
   },
   "industryLocalSeries": {
     "交通运输": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 71
     },
     "传媒": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 67
     },
     "公用事业": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 72
+      "minimumKnownMembers": 73
     },
     "农林牧渔": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 53
+      "minimumKnownMembers": 54
     },
     "医药生物": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 169
+      "minimumKnownMembers": 175
     },
     "商贸零售": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 68
     },
     "国防军工": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 43
     },
     "基础化工": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 167
     },
     "家用电器": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 40
+      "minimumKnownMembers": 41
     },
     "建筑材料": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 45
+      "minimumKnownMembers": 47
     },
     "建筑装饰": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 75
+      "minimumKnownMembers": 77
     },
     "房地产": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 84
     },
     "有色金属": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 62
+      "minimumKnownMembers": 66
     },
     "机械设备": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 205
+      "minimumKnownMembers": 207
     },
     "汽车": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 93
     },
     "煤炭": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 21
     },
     "环保": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 35
     },
     "电力设备": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 97
     },
     "电子": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
-      "minimumKnownMembers": 100
+      "minimumKnownMembers": 103
     },
     "石油石化": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 25
     },
     "社会服务": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 28
     },
     "纺织服饰": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 61
     },
     "综合": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 14
     },
     "美容护理": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 5
     },
     "计算机": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 121
     },
     "轻工制造": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 54
     },
     "通信": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 37
     },
     "钢铁": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 23
     },
     "银行": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 21
     },
     "非银金融": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 34
     },
     "食品饮料": {
-      "sessionsWithMembers": 2294,
+      "sessionsWithMembers": 2295,
       "sessionsWithoutMembers": 0,
       "firstDate": "2017-07-04",
       "minimumKnownMembers": 64
     }
   },
   "industryLocalCoverageIdentifiable": false,
-  "industryOverallThresholdMet": false,
-  "generatedAt": "2026-12-14T12:23:04.855694+08:00",
+  "industryOverallThresholdMet": true,
+  "generatedAt": "2026-12-14T20:29:23.616538+08:00",
   "state": "partial_pdf_model",
   "moduleAcceptance": {
     "marketAggregates": [
@@ -290,7 +305,7 @@
       "chinext",
       "star"
     ],
-    "industryBias": false,
+    "industryBias": true,
     "officialIndexMembershipHistory": false
   }
 }

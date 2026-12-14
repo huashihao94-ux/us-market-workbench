@@ -2,10 +2,11 @@ name: Sharadar historical factor replay
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, dot/us-factor-execution-identity]
     paths:
       - '.github/workflows/sharadar-factor-replay.yml'
       - 'scripts/sharadar_factor_replay.py'
+      - 'scripts/test_sharadar_factor_execution.py'
 permissions:
   actions: read
   contents: write
@@ -24,6 +25,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install 'duckdb>=1.3,<2' cryptography
+      - run: python -m unittest discover -s scripts -p test_sharadar_factor_execution.py
       - name: Restore authenticated joined and price archives
         env:
           GH_TOKEN: ${{ github.token }}
@@ -44,6 +46,7 @@ jobs:
           restore_input 49163735396 sharadar-factor-joined-encrypted joined.enc joined.enc
           restore_input 49108154412 sharadar-encrypted-stocks stocks.enc stocks.enc
           restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
+          restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
       - name: Audit 312 monthly selections and actual execution returns
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
@@ -53,7 +56,17 @@ jobs:
           python -m py_compile scripts/sharadar_factor_replay.py
           python -u scripts/sharadar_factor_replay.py "$RUNNER_TEMP/factor-replay" private-factor-replay.enc | tee factor-replay-status.json
           python -c 'import json; d=json.load(open("factor-replay-status.json")); assert d["stage"]=="preliminary_historical_replay" and d["expectedMonths"]==312 and 0<=d["contiguousMonths"]<=d["validMonths"]<=312'
+      - name: Save branch diagnostics without changing main
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: factor-replay-identity-validation
+          path: |
+            private-factor-replay.enc
+            factor-replay-status.json
+          if-no-files-found: error
       - name: Publish encrypted derived replay and counts only
+        if: github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           git config user.name github-actions[bot]

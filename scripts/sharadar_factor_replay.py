@@ -57,18 +57,69 @@ def metrics(rows,keys):
             curve.append({"month":r["month"],"nav":nav})
         out[k]={"months":len(a),"cagr":nav**(12/len(a))-1,"maxDrawdown":dd,"annualVol":statistics.stdev(a)*math.sqrt(12) if len(a)>1 else None,"sharpe":None,"curve":curve}
     return out
+def prepare_execution_identity(db):
+    """Bind archive quotes to stable share-class IDs; never guess a recycled ticker."""
+    db.execute("""
+      CREATE TEMP TABLE execution_identity AS
+      WITH meta AS (
+        SELECT trim(ticker) AS ticker, nullif(trim(permaticker), '') AS id,
+               try_cast(firstpricedate AS DATE) AS first_date,
+               try_cast(lastpricedate AS DATE) AS last_date
+        FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep')
+      )
+      SELECT ticker, min(id) AS id, min(first_date) AS first_date, max(last_date) AS last_date
+      FROM meta GROUP BY ticker
+      HAVING count(DISTINCT id)=1 AND count(*)=count(id)
+         AND count(*)=count(first_date) AND count(*)=count(last_date)
+         AND min(first_date)<=max(last_date)
+    """)
+    db.execute("""
+      CREATE TEMP TABLE execution_prices AS
+      SELECT m.id, m.ticker, s.date, min(try_cast(s.closeadj AS DOUBLE)) AS p
+      FROM stocks s JOIN execution_days e ON s.date=e.d
+      JOIN execution_identity m ON s.ticker=m.ticker
+      WHERE try_cast(s.date AS DATE) BETWEEN m.first_date AND m.last_date
+      GROUP BY m.id,m.ticker,s.date
+      HAVING count(*)=1 AND isfinite(min(try_cast(s.closeadj AS DOUBLE)))
+        AND min(try_cast(s.closeadj AS DOUBLE))>0
+    """)
+
+def resolve_execution(db, holdings, entry, exit):
+    # One ticker must carry both closes, so the adjusted-price denominator and
+    # numerator use a consistent source series. Joining different alias levels
+    # could create a false return if the vendor adjusted each series separately.
+    ids=sorted(set(holdings.values()))
+    rows=db.execute(
+        "SELECT id,ticker,date,p FROM execution_prices "
+        "WHERE date IN (?,?) AND id IN (SELECT unnest(?))", [entry,exit,ids]
+    ).fetchall()
+    quotes=collections.defaultdict(dict)
+    for id,t,d,p in rows:
+        quotes[id][t,d]=p
+    resolved={}
+    for t,id in holdings.items():
+        q=quotes[id]
+        complete=sorted(alias for alias,d in q if d==entry and (alias,exit) in q)
+        chosen=t if t in complete else complete[0] if len(complete)==1 else None
+        resolved[t]={"ticker":chosen,"entry":q.get((chosen or t,entry)),
+                     "exit":q.get((chosen or t,exit)),
+                     "reason":("exact_series" if chosen==t else "verified_alias" if chosen
+                               else "ambiguous_alias" if len(complete)>1
+                               else "no_complete_same_identity_series")}
+    return resolved
+
 def main():
     root=pathlib.Path(sys.argv[1]);restore(root/"joined.enc",root/"joined.parquet")
     db=duckdb.connect();db.execute("SET memory_limit='3GB'");db.execute("SET threads=2")
     spill=str(root/"spill").replace("'","''");db.execute(f"SET temp_directory='{spill}'")
     p=str(root/"joined.parquet").replace("'","''")
     db.execute(f"CREATE VIEW joined AS SELECT * FROM read_parquet('{p}')")
-    for table in ("stocks","funds"):attach(db,root,table)
+    for table in ("stocks","funds","tickers"):attach(db,root,table)
     # Actual first-session closes, with next month's first session as exit.
     # This explicit convention is a research assumption, not proof of author execution.
     cal=dict(db.execute("SELECT substr(date,1,7),min(date) FROM funds WHERE ticker='SPY' GROUP BY 1").fetchall())
     db.execute("CREATE TEMP TABLE execution_days AS SELECT min(date) AS d FROM funds WHERE ticker='SPY' GROUP BY substr(date,1,7)")
-    db.execute("CREATE TEMP TABLE execution_prices AS SELECT ticker,date,try_cast(closeadj AS DOUBLE) AS p FROM stocks JOIN execution_days ON date=d WHERE try_cast(closeadj AS DOUBLE)>0")
+    prepare_execution_identity(db)
     db.execute("CREATE TEMP TABLE benchmark AS SELECT date,try_cast(closeadj AS DOUBLE) AS p FROM funds WHERE ticker='SPY'")
     history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall()}
     # The joined feature export starts in December 1999. The first 2000
@@ -83,7 +134,7 @@ def main():
         v=num(v)
         if positive(v):history[t,monthindex(m)]=v
     keys=["value","momentum","lowvol","dual","triple","SPY"]
-    result=[];gaps=[];selection_count=0;missing_detail=collections.Counter(); anomaly_records=[]
+    result=[];gaps=[];selection_count=0;missing_detail=collections.Counter(); anomaly_records=[]; alias_resolutions=[]
     dates=db.execute("SELECT DISTINCT month,date FROM joined WHERE month BETWEEN '2000-06' AND '2026-05' ORDER BY month").fetchall()
     def ym(i):return f"{i//12:04d}-{i%12+1:02d}"
     for signal,asof in dates:
@@ -96,23 +147,33 @@ def main():
         except ValueError as e:
             gaps.append({"month":month,"reason":"selection_"+str(e)});continue
         selection_count+=1
-        tickers=sorted({h["ticker"] for rows in legs.values() for h in rows})
-        prices=db.execute("SELECT ticker,date,p FROM execution_prices WHERE date IN (?,?) AND ticker IN (SELECT unnest(?))",[a,b,tickers]).fetchall()
-        px={};duplicate=False
-        for t,d,v in prices:
-            if (t,d) in px:duplicate=True
-            px[t,d]=v
-        if duplicate: gaps.append({"month":month,"reason":"ambiguous_execution"});continue
-        missing=[t for t in tickers if not positive(px.get((t,a))) or not positive(px.get((t,b)))]
+        holdings={}
+        conflict=False
+        for rows in legs.values():
+            for h in rows:
+                t,id=h["ticker"],str(h["permaticker"]).strip()
+                if t in holdings and holdings[t]!=id:conflict=True
+                holdings[t]=id
+        if conflict:
+            gaps.append({"month":month,"reason":"conflicting_selected_identity"});continue
+        tickers=sorted(holdings)
+        executions=resolve_execution(db,holdings,a,b)
+        missing=[t for t in tickers if executions[t]["ticker"] is None]
+        for t in tickers:
+            ex=executions[t]
+            if ex["reason"]=="verified_alias":
+                alias_resolutions.append({"month":month,"ticker":t,"permaticker":holdings[t],
+                   "archive_ticker":ex["ticker"],"entry_date":a,"exit_date":b,
+                   "method":"same share class, both dates on one adjusted source series"})
         if missing:
             for t in missing:
-                entry=positive(px.get((t,a)));exit=positive(px.get((t,b)))
+                entry=positive(executions[t]["entry"]);exit=positive(executions[t]["exit"])
                 missing_detail["entry_and_exit" if not entry and not exit else "entry_only" if not entry else "exit_only"]+=1
                 identities=[{"permaticker":h.get("permaticker"),"name":h.get("name"),"leg":leg} for leg,holdings in legs.items() for h in holdings if h["ticker"]==t]
                 nearby=db.execute("SELECT date,try_cast(closeadj AS DOUBLE) FROM stocks WHERE ticker=? AND date BETWEEN ? AND ? ORDER BY date",[t,(datetime.date.fromisoformat(a)-datetime.timedelta(days=14)).isoformat(),(datetime.date.fromisoformat(b)+datetime.timedelta(days=14)).isoformat()]).fetchall()
-                anomaly_records.append({"month":month,"ticker":t,"identities":identities,"entry_date":a,"exit_date":b,"entry_present":entry,"exit_present":exit,"nearby_prices":nearby})
+                anomaly_records.append({"month":month,"ticker":t,"identities":identities,"entry_date":a,"exit_date":b,"entry_present":entry,"exit_present":exit,"identity_reason":executions[t]["reason"],"nearby_prices":nearby})
             gaps.append({"month":month,"reason":"missing_execution_or_delisting_return","count":len(missing)});continue
-        rets={t:px[t,b]/px[t,a]-1 for t in tickers}
+        rets={t:executions[t]["exit"]/executions[t]["entry"]-1 for t in tickers}
         if any(not math.isfinite(v) or v>2 or v<-1 for v in rets.values()):
             gaps.append({"month":month,"reason":"extreme_month_return_requires_validation"});continue
         spy=dict(db.execute("SELECT date,p FROM benchmark WHERE date IN (?,?)",[a,b]).fetchall())
@@ -149,9 +210,9 @@ def main():
       "warnings":["Current metadata; primary share class, historical exchange and financial versions not certified.","Delisting/absence or extreme return blocks affected months; no fabricated or skipped-month compounding.","No French risk-free series yet; Sharpe withheld. Excludes costs."],
       "gapReasons":dict(collections.Counter(x["reason"] for x in gaps)),
       "missingExecutionDetail":dict(missing_detail),"longestSegmentDiagnostic":diagnostic,
-      "anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
+      "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
-    print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","anomalyRecords","allGaps")}),flush=True)
+    print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps")}),flush=True)
 if __name__=="__main__":
     try:main()
     except Exception as e:

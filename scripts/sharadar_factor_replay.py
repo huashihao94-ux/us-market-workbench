@@ -148,6 +148,9 @@ def reviewed_closings(db):
     # Audited public USD-only common-share terms. Original archive identity,
     # date window, entry and matching cash action still have to pass.
     deals = {
+        "SIAL": ("0000090185","2015-11-17","2015-11-18",140.00,
+                 "https://www.sec.gov/Archives/edgar/data/90185/000009018515000153/exhibita.htm",
+                 ("2015-11-18",)), # Completed merger; last session & closing day kept separate
         "K": ("0000055067","2025-12-10","2025-12-11",83.50,
               "https://www.sec.gov/Archives/edgar/data/55067/000119312525315130/d90636d8k.htm",
               ("2025-12-22",)),  # NYSE Form 25 accession 0000876661-25-000958
@@ -336,7 +339,7 @@ def main():
             label_is_kellanova=any(h["ticker"]==t and "kellanova" in str(h.get("name") or "").lower()
                                   for leg in legs.values() for h in leg)
             if not terms:
-                if t in {"K","JNPR","TIF","WBC","VVC","VAL","TE"} or label_is_kellanova:
+                if t in {"K","JNPR","TIF","WBC","VVC","VAL","TE","SIAL"} or label_is_kellanova:
                     cash_gates["ticker_alias_or_cik_mapping_not_unique"]+=1
                 continue
             if not positive(executions[t]["entry"]) or positive(executions[t]["exit"]):

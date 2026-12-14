@@ -251,7 +251,7 @@ def real_financial_feature_smoke(conn, market, pool=None):
     return {"signal":signal.isoformat(),"overlappingArchiveIssuers":len(common),"sampledIssuers":len(sample),
             "finiteFeatures":dict(metrics),"counts":dict(counts),"scope":"financial-formulas-with-real-market-cap-no-universe-or-execution"}
 
-def execution_input_smoke(market, execution):
+def execution_input_smoke(market, execution, orders=None):
     """Inspect actual close inputs across one known signal and next session."""
     import math
     from collections import defaultdict
@@ -294,7 +294,8 @@ def execution_input_smoke(market, execution):
     def get(mapping, code):
         return mapping.get(code, [{}])[0]
     counts=Counter()
-    for code in sorted(set(now)|set(prev)|set(suspensions)):
+    codes=set(now)|set(prev)|set(suspensions) if orders is None else set(orders)
+    for code in sorted(codes):
         signal_row,trade_row=get(prev,code),get(now,code)
         if code in suspensions:
             counts["suspensionOrResumptionRequiresReconciliation"]+=1
@@ -321,6 +322,18 @@ def execution_input_smoke(market, execution):
         counts["atDownLimit"]+=int(close<=lower+.0049)
         if (buy and (not basis or close>=upper-.0049)) or (sell and close<=lower+.0049):
             raise AssertionError("execution admitted outside known boundaries")
+    if orders is not None:
+        pending_inputs=sum(counts[k] for k in ("suspensionOrResumptionRequiresReconciliation","missingExecutableQuote",
+                                             "missingExactExecutionAdjustment","unverifiedExactLimits"))
+        check_count=counts["checkedQuotedSecurities"]
+        if len(codes)!=20 or check_count+pending_inputs!=len(codes):
+            raise AssertionError("not all 20 diagnostic orders reconciled")
+        return {"execution":fill,"targets":len(codes),
+                "passesBuyInputGate":counts["buyPermittedByInputChecks"],
+                "verifiedInputButBuyDisallowed":check_count-counts["buyPermittedByInputChecks"],
+                "unresolvedTradeInputs":pending_inputs,
+                "diagnosticCounts":dict(counts),
+                "actualOrdersSent":False,"accountNAVComputed":False}
     if not counts["checkedQuotedSecurities"]:
         raise AssertionError("no real execution inputs checked")
     return {"signal":signal,"execution":fill,"counts":dict(counts),
@@ -630,10 +643,11 @@ def archived_residual_inputs(market, metadata, target_codes):
                    "finiteScores":len(score),"noAdjustmentMonthlyExclusions":int(has_gap.sum().sum()),
                    "historicalIndustryCertified":False,"archiveOnlyNotOfficialModel":True}
 
-def archived_candidate_inputs(conn, market, dividend, metadata):
+def archived_candidate_inputs(conn, market, dividend, metadata, execution):
     """Join original signal-day inputs; report only aggregate non-final diagnostics."""
     import math
-    from smallcap_v2_factors import REQUIRED, candidate_scores
+    import pandas as pd
+    from smallcap_v2_factors import FIVE, REQUIRED, candidate_scores, dynamic_weights, select
 
     universe = archived_universe_smoke(market, metadata, for_candidates=True)
     frame = real_financial_feature_smoke(conn, market, pool=universe)
@@ -643,10 +657,23 @@ def archived_candidate_inputs(conn, market, dividend, metadata):
     frame["Lraw"] = frame.code.map(archived_volatility_smoke(market, codes=set(frame.code)))
     scores, residual = archived_residual_inputs(market, metadata, set(frame.code))
     frame["Jraw"] = frame.code.map(scores)
-    _, _, audit = candidate_scores(frame)
+    candidates, _, audit = candidate_scores(frame)
     if len(frame) != frame.code.nunique() or not 0 < audit["candidates"] <= len(frame):
         raise AssertionError("universe join did not produce valid diagnostic candidates")
+    # A disconnected research exercise on verified inputs only, not the
+    # original full universe. The PDF's fallback weights apply because the
+    # rolling IC is not available for this first integrated test.
+    weights, weight_audit=dynamic_weights(pd.DataFrame(columns=FIVE),"2016-06")
+    if not weight_audit["fallback"]:
+        raise AssertionError("missing IC unexpectedly yielded optimized weights")
+    chosen=select(candidates,weights)
+    diagnostic=execution_input_smoke(market,execution,orders=chosen.code)
+    diagnostic.update(usesDocumentFallback=True,officialSelection=False,
+                      missingResidualInTargets=int(chosen.Jraw.isna().sum()),
+                      missingLowVolInTargets=int(chosen.Lraw.isna().sum()),
+                      missingIndustryInTargets=int(chosen.industry.isna().sum()))
     return {"signal": "2016-06-30", "smallPool": len(frame),
+            "conditionalTargetOrderChecks":diagnostic,
             "missingInputs": {k: int(frame[k].isna().sum()) for k in REQUIRED + ["Lraw", "Jraw", "industry"]},
             "conditionalDiagnostic": audit, "dividendSilenceAssumedZero": False,
             "residualDiagnostics": residual, "residualMomentumReplayed": bool(scores), "historicalIndustryCertified": False,
@@ -664,7 +691,7 @@ def main(root):
     dividend_db=root/"dividend.sqlite"
     restore(root/"dividend.enc",dividend_db)
     with sqlite3.connect(f"file:{dividend_db}?mode=ro",uri=True) as d, sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c, sqlite3.connect(f"file:{market_db}?mode=ro",uri=True) as m, sqlite3.connect(f"file:{execution_db}?mode=ro",uri=True) as x:
-        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"archivedVolatilitySmoke":archived_volatility_smoke(m),"archivedDividendSmoke":archived_dividend_smoke(m,d),"archivedUniverseSmoke":archived_universe_smoke(m,root/"metadata.enc.json"),"archivedCandidateInputs":archived_candidate_inputs(c,m,d,root/"metadata.enc.json"),"usesTushareRequests":False,
+        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"archivedVolatilitySmoke":archived_volatility_smoke(m),"archivedDividendSmoke":archived_dividend_smoke(m,d),"archivedUniverseSmoke":archived_universe_smoke(m,root/"metadata.enc.json"),"archivedCandidateInputs":archived_candidate_inputs(c,m,d,root/"metadata.enc.json",x),"usesTushareRequests":False,
                           "fullV2Verified":False,"scope":"finance-2012-2016"}))
 
 if __name__=="__main__":

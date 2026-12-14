@@ -184,6 +184,11 @@ def reviewed_closings(db):
                "https://www.sec.gov/Archives/edgar/data/350563/000119312516639262/d210786d8k.htm",
                ("2016-07-12",)),  # NYSE Form 25 0000876661-16-001067
     }
+    # Legacy NYSE AWK (not the current listing). Closing release specifies a
+    # separate unconditional stub dividend, record at the last trade.
+    at_open["AWK"]=("0000318819","2003-01-09","2003-01-10",46.00,
+        "https://www.sec.gov/Archives/edgar/data/318819/000089375003000013/exh99_1.txt",
+        ("2003-01-10",))
     deals.update(at_open)
     if "secfilings" not in {r[0] for r in db.execute("DESCRIBE tickers").fetchall()}:
         return {}
@@ -211,6 +216,8 @@ def reviewed_closings(db):
                 # https://investors.sherwin-williams.com/press-releases/press-release-details/2017/SHERWIN-WILLIAMS-COMPLETES-ACQUISITION-OF-VALSPAR---CREATES-THE-GLOBAL-LEADER-IN-PAINT-AND-COATINGS/default.aspx
                 cancelled_dividend=(datetime.date(2017,5,30),.37) if ticker=="VAL" else None,
                 use_raw_entry_only=ticker=="PER",
+                terminal_dividend=(datetime.date(2003,1,9),.2153333,datetime.date(2003,1,25),datetime.date(2003,1,2))
+                    if ticker=="AWK" else None,
                 # TECO SEC quarterly report confirms a separate stub dividend.
                 # Until the exact entitlement per original share is reconciled,
                 # the $27.55 merger consideration alone is incomplete.

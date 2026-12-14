@@ -93,6 +93,17 @@ class CashExitTest(unittest.TestCase):
         self.db.execute("INSERT INTO actions VALUES ('EX',?,'tickerchangeto',NULL)",[self.last])
         self.assertIsNone(self.resolve(self.terms))
 
+    def test_verified_terminal_dividend_replaces_adjusted_ratio_without_double_count(self):
+        reviewed=replace(self.terms,confirmed_exchange_dates=(self.effective,),
+                         terminal_dividend=(self.last,.25,self.effective,self.a))
+        self.assertAlmostEqual(self.resolve(reviewed),33.25/20-1)
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'dividend',.25)",[self.last])
+        self.assertAlmostEqual(self.resolve(reviewed),33.25/20-1)
+        self.assertIsNone(self.resolve(replace(reviewed,terminal_dividend=(self.last,.25,self.b,self.a))))
+        self.assertIsNone(check_cash_exit(self.db,self.last,self.b,"EX","1",reviewed))
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'dividend',.25)",[self.last])
+        self.assertIsNone(self.resolve(reviewed))
+
     def test_public_stub_dividend_cannot_be_ignored_even_if_archive_lacks_it(self):
         self.assertIsNone(self.resolve(replace(self.terms,review_hold_reason="unresolved_distribution")))
 

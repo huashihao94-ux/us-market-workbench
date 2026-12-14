@@ -148,6 +148,12 @@ def reviewed_closings(db):
     # Audited public USD-only common-share terms. Original archive identity,
     # date window, entry and matching cash action still have to pass.
     deals = {
+        "UST": ("0000811669","2009-01-05","2009-01-06",69.50,
+                "https://www.sec.gov/Archives/edgar/data/811669/000134100409000040/form8k.htm",
+                ("2009-01-20",)), # NYSE Form 25 accession 0000876661-09-000050
+        "PER": ("0000894253","2009-11-03","2009-11-03",30.00,
+                "https://www.sec.gov/Archives/edgar/data/894253/000095012309056987/d69889e8vk.htm",
+                ("2009-11-04","2009-11-16")), # NYSE halted the next open; no terminal quote used
         "SIAL": ("0000090185","2015-11-17","2015-11-18",140.00,
                  "https://www.sec.gov/Archives/edgar/data/90185/000009018515000153/exhibita.htm",
                  ("2015-11-18",)), # Completed merger; last session & closing day kept separate
@@ -203,7 +209,8 @@ def reviewed_closings(db):
                 effective_before_open=ticker in at_open,public_ticker=ticker,
                 # Acquirer confirmed the conditional June 8 dividend was not paid:
                 # https://investors.sherwin-williams.com/press-releases/press-release-details/2017/SHERWIN-WILLIAMS-COMPLETES-ACQUISITION-OF-VALSPAR---CREATES-THE-GLOBAL-LEADER-IN-PAINT-AND-COATINGS/default.aspx
-                cancelled_dividend=(datetime.date(2017,5,30),.37) if ticker=="VAL" else None)
+                cancelled_dividend=(datetime.date(2017,5,30),.37) if ticker=="VAL" else None,
+                use_raw_entry_only=ticker=="PER")
     return out
 
 def reviewed_cash_gate(db, t, identity, terms, entry, exit):
@@ -211,7 +218,9 @@ def reviewed_cash_gate(db, t, identity, terms, entry, exit):
     if identity!=terms.identity:
         return "different_share_class"
     a,b=map(datetime.date.fromisoformat,(entry,exit))
-    if not (a<=terms.last_trade<terms.effective and
+    last_is_valid=(a<=terms.last_trade<terms.effective or
+                   terms.use_raw_entry_only and a<terms.last_trade==terms.effective)
+    if not (last_is_valid and
             (terms.effective<b or terms.effective==b and terms.effective_before_open)):
         return "not_in_original_holding_window"
     if db.execute("SELECT last_date FROM execution_identity WHERE ticker=? AND id=? AND first_date<=?",
@@ -342,7 +351,7 @@ def main():
             label_is_kellanova=any(h["ticker"]==t and "kellanova" in str(h.get("name") or "").lower()
                                   for leg in legs.values() for h in leg)
             if not terms:
-                if t in {"K","JNPR","TIF","WBC","VVC","VAL","TE","SIAL"} or label_is_kellanova:
+                if t in {"K","JNPR","TIF","WBC","VVC","VAL","TE","SIAL","PER","UST"} or label_is_kellanova:
                     cash_gates["ticker_alias_or_cik_mapping_not_unique"]+=1
                 continue
             if not positive(executions[t]["entry"]) or positive(executions[t]["exit"]):

@@ -76,6 +76,15 @@ class CashExitTest(unittest.TestCase):
         self.assertAlmostEqual(self.resolve(reviewed), .65)
         self.assertIsNone(self.resolve(replace(reviewed,cancelled_dividend=(self.last,.38))))
 
+    def test_same_day_terminal_quote_is_not_used_and_entry_must_precede_closing(self):
+        self.db.execute("UPDATE execution_identity SET last_date=?",[self.effective])
+        self.db.execute("UPDATE actions SET date=?",[self.effective])
+        reviewed=replace(self.terms,last_trade=self.effective,
+                         confirmed_exchange_dates=(self.effective,),use_raw_entry_only=True)
+        self.assertAlmostEqual(self.resolve(reviewed),.65)
+        self.assertIsNone(self.resolve(replace(reviewed,use_raw_entry_only=False)))
+        self.assertIsNone(check_cash_exit(self.db,self.effective,self.b,"EX","1",reviewed))
+
 
 if __name__ == "__main__":
     unittest.main()

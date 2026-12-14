@@ -20,6 +20,7 @@ class ReviewedClosing:
     effective_before_open: bool = False
     public_ticker: str | None = None
     cancelled_dividend: tuple | None = None
+    use_raw_entry_only: bool = False
 
 
 def reviewed_cash_from_entry(db, entry, exit, ticker, terms):
@@ -70,14 +71,16 @@ def check_cash_exit(db, entry, exit, ticker, identity, terms):
     """
     if terms is None or (terms.ticker, terms.identity) != (ticker, identity):
         return None
-    if not (entry <= terms.last_trade < terms.effective and
+    last_is_valid=(entry <= terms.last_trade < terms.effective or
+                   terms.use_raw_entry_only and entry < terms.last_trade == terms.effective)
+    if not (last_is_valid and
             (terms.effective < exit or terms.effective == exit and terms.effective_before_open)):
         return None
     if not SEC_FILING.fullmatch(terms.completion_filing) or not (
         math.isfinite(terms.amount_usd) and terms.amount_usd > 0
     ):
         return None
-    if terms.cancelled_dividend is not None:
+    if terms.cancelled_dividend is not None or terms.use_raw_entry_only:
         return reviewed_cash_from_entry(db, entry, exit, ticker, terms)
     found = db.execute(
         "SELECT last_date FROM execution_identity WHERE ticker=? AND id=? AND first_date<=?",

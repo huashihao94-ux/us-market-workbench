@@ -90,6 +90,33 @@ def main(root):
             if cik not in PROVEN_CIKS and cik not in REVIEWED_SEPARATELY:
                 event = dt.date.fromisoformat(next(iter(dates)))
                 candidates.add((month_counts[row["month"]]==1, event, cik))
+    # Exact dates and class identity only; public directory links do not
+    # certify that an entry really traded. Keep private symbols out of logs.
+    missing_buy_ciks=set()
+    buy_gate_counts=Counter()
+    for row in anomalies:
+        if row["entry_present"]:
+            continue
+        identities={str(v.get("permaticker") or "").strip() for v in row["identities"]}-{""}
+        if len(identities)!=1:
+            buy_gate_counts["non_unique_identity"]+=1
+            continue
+        found=db.execute("""SELECT DISTINCT secfilings FROM tickers
+            WHERE lower("table") IN ('stocks','sep','sharadar/sep') AND trim(permaticker)=?
+            AND trim(ticker)=?""",[next(iter(identities)),row["ticker"]]).fetchall()
+        ciks={cik_from_sec_url(url) for url, in found}
+        if len(ciks)!=1 or None in ciks:
+            buy_gate_counts["no_unique_public_cik"]+=1
+            continue
+        cik=next(iter(ciks))
+        if cik in {"0000909109","0000350563","0000102741"}:
+            buy_gate_counts["previously_reviewed_termination_issuer"]+=1
+            continue
+        buy_gate_counts["unique_public_cik_remaining"]+=1
+        missing_buy_ciks.add(cik)
+    report["missingEntryPublicDirectory"]=[f"https://data.sec.gov/submissions/CIK{cik}.json"
+                                          for cik in sorted(missing_buy_ciks)]
+    report["missingEntryIdentityEvidenceCounts"]=dict(buy_gate_counts)
     db.close()
 
     user_agent = os.environ.get("SEC_USER_AGENT") or "StockPoolResearch huashihao94-ux@users.noreply.github.com"

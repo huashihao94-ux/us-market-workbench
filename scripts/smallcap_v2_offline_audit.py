@@ -332,12 +332,18 @@ def archived_volatility_smoke(market):
     if len(days)!=253 or days[-1]!=signal:
         raise ValueError("required trailing price archive is incomplete")
     source={ep:{} for ep in ("daily","adj_factor")}
+    def valid_volume(row):
+        try:
+            value=float(row.get("vol"))
+            return math.isfinite(value) and value>0
+        except (ValueError,TypeError):
+            return False
     for ep,day,payload,n in market.execute(
             "SELECT endpoint,query_key,raw,rows FROM source_data WHERE endpoint IN ('daily','adj_factor') AND query_key BETWEEN ? AND ?",(days[0],days[-1])):
         rows=json.loads(payload)
         if len(rows)!=n or any(str(r.get("trade_date"))!=day for r in rows):
             raise ValueError("wrong trailing price date")
-        mapping={r["ts_code"]: r.get("close" if ep=="daily" else "adj_factor") for r in rows}
+        mapping={r["ts_code"]: (r.get("close") if valid_volume(r) else None) if ep=="daily" else r.get("adj_factor") for r in rows}
         if len(mapping)!=n:
             raise ValueError("duplicate trailing price observation")
         source[ep][day]=mapping
@@ -358,7 +364,10 @@ def archived_volatility_smoke(market):
                 counts["quotedButMissingAdjustment"]+=1
         rows.append(values)
     matrix=pd.DataFrame(rows,index=days).reindex(columns=scope)
-    ret=matrix.div(matrix.shift(1))-1  # No forward fills or bridging missing days.
+    # Use the previous valid adjusted quote for the next observed date;
+    # a missing session itself still has no return. This is factor logic,
+    # not the account rule that carries unchanged values through suspensions.
+    ret=matrix.div(matrix.ffill().shift(1))-1
     out=low_vol(ret.tail(252))
     if not out.notna().any() or (out.dropna()>0).any():
         raise AssertionError("invalid volatility score or no real results")
@@ -472,24 +481,49 @@ def archived_universe_smoke(market, path):
                 industries[r["ts_code"]].add(industry)
     def active(code):
         return [(lo,hi) for lo,hi in listing.get(code,()) if lo<=signal and (hi is None or signal<hi)]
-    pos=market.execute("SELECT raw FROM source_data WHERE endpoint='daily_basic' AND query_key=?",(mark,)).fetchone()
-    if not pos:
-        raise ValueError("no exact-date market cap partition")
+    from smallcap_v2_factors import split_market
+    import pandas as pd
     counts=Counter()
-    for r in json.loads(pos[0]):
-        code=r["ts_code"]
-        try:
-            cap=float(r["total_mv"])
-        except (TypeError,ValueError):
+    token_for_interval=lambda d:d.strftime("%Y%m%d")
+    eligible=set()
+    for code in listing:
+        if not code.endswith((".SH",".SZ")) or code[:3] in {"200","900","689"}:
             continue
-        if not math.isfinite(cap) or cap<=0:
-            continue
-        counts["exactDateMarketCap"]+=1
         status=active(code)
-        if len(status)!=1:
-            counts["missingOrConflictingListingInterval"]+=1
-            continue
-        counts["uniqueActiveListing"]+=1
+        if len(status)>1:
+            counts["conflictingListingIntervals"]+=1
+        if len(status)==1:
+            eligible.add(code)
+    exact=set()
+    caps={}
+    for d,raw,n in market.execute("SELECT query_key,raw,rows FROM source_data WHERE endpoint='daily_basic' AND query_key<=? ORDER BY query_key DESC",(mark,)):
+        payload=json.loads(raw)
+        if not isinstance(payload,list) or len(payload)!=n or any(str(r.get("trade_date"))!=d for r in payload):
+            raise ValueError("invalid exact-date or fallback market cap records")
+        if len({r["ts_code"] for r in payload})!=n:
+            raise ValueError("duplicate market cap snapshot")
+        for r in payload:
+            code=r["ts_code"]
+            if code not in eligible or code in caps or d < token_for_interval(active(code)[0][0]):
+                continue
+            try:
+                cap=float(r["total_mv"])*10000
+            except (TypeError,ValueError):
+                continue
+            if math.isfinite(cap) and cap>0:
+                caps[code]=cap
+                if d==mark:
+                    exact.add(code)
+        if len(caps)==len(eligible):
+            break
+    counts["uniqueActiveListing"]=len(eligible)
+    counts["exactDateMarketCap"]=len(exact)
+    counts["priorObservedPositiveMarketCap"]=len(caps)-len(exact)
+    counts["marketCapNotFoundInAvailableArchive"]=len(eligible)-len(caps)
+    by_size=split_market(pd.DataFrame([{"code":code,"MC":caps.get(code)} for code in sorted(eligible)]))
+    groups=by_size.size_group.value_counts()
+    counts.update({name+"SizeGroup":int(n) for name,n in groups.items()})
+    for code in eligible:
         n=len(industries.get(code,set()))
         if n==1:
             counts["uniqueRetrospectiveIndustryInterval"]+=1
@@ -501,7 +535,7 @@ def archived_universe_smoke(market, path):
         raise AssertionError("no historical metadata validated")
     return {"counts":dict(counts),"signal":mark,
             "taxonomy":"SW2021 retrospective cross-check, not certified historical industry",
-            "historicalSTVerified":False,"fullUniverseVerified":False}
+            "stFilterApplied":False,"fullUniverseVerified":False,"olderMarketCapsBefore2014NotSearched":True}
 
 def main(root):
     fixtures=check_selection()

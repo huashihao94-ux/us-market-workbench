@@ -18,6 +18,43 @@ class ReviewedClosing:
     completion_filing: str
 
 
+def kellanova_cash_from_entry(db, entry, exit, ticker, terms):
+    """Reviewed original K common only: recover from conflicting terminal dates.
+
+    NYSE Form 25 records suspension/conversion Dec 11 and formal removal Dec 22:
+    https://www.sec.gov/Archives/edgar/data/55067/000087666125000958/ruleprovisionnotice.htm
+    The SEC closing report verifies all-cash USD terms. No closing quote is used
+    for settlement. Require exact raw entry, archive agreement on the cash
+    amount and no other economic events after the entry close.
+    """
+    if (ticker, terms.effective, terms.amount_usd, terms.completion_filing) != (
+        "K", dt.date(2025,12,11), 83.50,
+        "https://www.sec.gov/Archives/edgar/data/55067/000119312525315130/d90636d8k.htm",
+    ):
+        return None
+    dates = {terms.last_trade, terms.effective, dt.date(2025,12,22)}
+    metadata = db.execute("""SELECT last_date FROM execution_identity
+        WHERE ticker=? AND id=? AND first_date<=?""", [ticker,terms.identity,entry]).fetchall()
+    if len(metadata)!=1 or metadata[0][0] not in dates:
+        return None
+    quotes = db.execute("""SELECT try_cast(closeunadj AS DOUBLE)
+        FROM stocks WHERE ticker=? AND try_cast(date AS DATE)=?""", [ticker,entry]).fetchall()
+    if len(quotes)!=1 or quotes[0][0] is None or not math.isfinite(quotes[0][0]) or quotes[0][0]<=0:
+        return None
+    actions = db.execute("""SELECT try_cast(date AS DATE),lower(trim(action)),try_cast(value AS DOUBLE)
+        FROM actions WHERE trim(ticker)=?
+        AND try_cast(date AS DATE)>? AND try_cast(date AS DATE)<=?""",[ticker,entry,exit]).fetchall()
+    if any(code not in CASH_EVENTS for _,code,_ in actions):
+        return None
+    cash = [(day,value) for day,code,value in actions if code=="acquisitioncash"]
+    if len(cash)!=1 or cash[0][0] not in dates or cash[0][1] is None:
+        return None
+    if not math.isclose(cash[0][1],terms.amount_usd,rel_tol=0,abs_tol=.0001):
+        return None
+    value = terms.amount_usd/quotes[0][0]-1
+    return value if math.isfinite(value) and -1 <= value <= 2 else None
+
+
 def check_cash_exit(db, entry, exit, ticker, identity, terms):
     """Use reviewed closing evidence for one exact share class; fail closed.
 
@@ -38,7 +75,7 @@ def check_cash_exit(db, entry, exit, ticker, identity, terms):
         [ticker, identity, entry],
     ).fetchall()
     if found != [(terms.last_trade,)]:
-        return None
+        return kellanova_cash_from_entry(db, entry, exit, ticker, terms)
 
     rows = db.execute("""
         SELECT try_cast(date AS DATE), try_cast(closeadj AS DOUBLE),

@@ -226,12 +226,17 @@ def reviewed_closings(db):
     at_open["PHLY"]=("0000909109","2008-11-28","2008-12-01",61.50,
         "https://www.sec.gov/Archives/edgar/data/909109/000089322008003112/w71812exv99w1.htm",
         ("2008-12-01",))  # issuer confirmed pre-open cessation; Nasdaq Form 25
+    # UVN listed Class A; NYSE Form 25 and issuer release confirm pre-open cessation.
+    # https://www.sec.gov/Archives/edgar/data/1017008/000087666107000326/primary_doc.xml
+    at_open["UVN"]=("0001017008","2007-03-28","2007-03-29",36.25,
+        "https://www.sec.gov/Archives/edgar/data/1017008/000119312507074568/dex991.htm",
+        ("2007-03-29",))
     deals.update(at_open)
     # The exact final market close is not asserted for these cases. Use the
     # original raw entry and the final cash claim only, with documented dates
     # bounding identity/event metadata; no same-day exit assumption.
     raw_only = {
-        "PER", "BMET", "UB", "CHAP",
+        "PER", "BMET", "UB", "CHAP", "UVN",
         "HF",   # tender completed Oct 24; remaining common shares converted Oct 25
         "UDI",  # legal close dated June 24; NYSE Form 25 filed June 29
         "KCI",  # Nov 4 trading and closing; Form 25 filed Nov 8

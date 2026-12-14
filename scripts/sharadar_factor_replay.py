@@ -5,6 +5,8 @@ import pathlib,sys,json,datetime,statistics,math,re,collections,traceback
 import duckdb
 from sharadar_private_read import restore,attach,encrypt_output
 from sharadar_factor_preview import num,positive,capped,ranks
+from sharadar_factor_cash_exit import ReviewedClosing,check_cash_exit
+from sharadar_factor_sec_leads import cik_from_sec_url
 
 def select(rows,history,asof):
     basic=[]
@@ -142,6 +144,22 @@ def action_leads(db, ticker, identity, entry, exit):
       ORDER BY 1,2
     """,[ticker,identity,entry,exit]).fetchall()]
 
+def reviewed_closings(db):
+    # SEC Items 2.01 and 3.01; NYSE confirmed suspension December 11.
+    # Bind the public ordinary-share record to the same archived security.
+    if "secfilings" not in {r[0] for r in db.execute("DESCRIBE tickers").fetchall()}:
+        return {}
+    rows=db.execute("""SELECT DISTINCT i.id, m.secfilings FROM execution_identity i
+        JOIN tickers m ON trim(m.ticker)=i.ticker AND trim(m.permaticker)=i.id
+        WHERE i.ticker='K' AND lower(m."table") IN ('stocks','sep','sharadar/sep')""").fetchall()
+    ids={id for id,url in rows if cik_from_sec_url(url)=="0000055067"}
+    if len(rows)!=1 or len(ids)!=1:
+        return {}
+    identity=next(iter(ids))
+    return {"K":ReviewedClosing("K",identity,
+        datetime.date(2025,12,10),datetime.date(2025,12,11),83.50,
+        "https://www.sec.gov/Archives/edgar/data/55067/000119312525315130/d90636d8k.htm")}
+
 def main():
     root=pathlib.Path(sys.argv[1]);restore(root/"joined.enc",root/"joined.parquet")
     db=duckdb.connect();db.execute("SET memory_limit='3GB'");db.execute("SET threads=2")
@@ -157,6 +175,8 @@ def main():
         SELECT min(date) AS d FROM funds WHERE ticker='SPY' GROUP BY substr(date,1,7)
         UNION SELECT max(date) AS d FROM funds WHERE ticker='SPY' GROUP BY substr(date,1,7)""")
     prepare_execution_identity(db)
+    reviewed=reviewed_closings(db)
+    settled=[]
     db.execute("CREATE TEMP TABLE benchmark AS SELECT date,try_cast(closeadj AS DOUBLE) AS p FROM funds WHERE ticker='SPY'")
     history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall()}
     # The joined feature export starts in December 1999. The first 2000
@@ -197,6 +217,19 @@ def main():
         tickers=sorted(holdings)
         executions=resolve_execution(db,holdings,a,b)
         missing=[t for t in tickers if executions[t]["ticker"] is None]
+        validated_cash={}
+        for t in missing:
+            terms=reviewed.get(t)
+            if not terms or not positive(executions[t]["entry"]) or positive(executions[t]["exit"]):
+                continue
+            value=check_cash_exit(db,datetime.date.fromisoformat(a),datetime.date.fromisoformat(b),
+                                  t,holdings[t],terms)
+            if value is not None:
+                validated_cash[t]=value
+                settled.append({"ticker":t,"month":month,"entry_date":a,
+                    "scheduled_exit_date":b,"closing_date":terms.effective.isoformat(),
+                    "filing":terms.completion_filing})
+        missing=[t for t in missing if t not in validated_cash]
         for t in tickers:
             ex=executions[t]
             if ex["reason"]=="verified_alias":
@@ -219,7 +252,7 @@ def main():
                 nearby=db.execute("SELECT date,try_cast(closeadj AS DOUBLE) FROM stocks WHERE ticker=? AND date BETWEEN ? AND ? ORDER BY date",[t,(datetime.date.fromisoformat(a)-datetime.timedelta(days=14)).isoformat(),(datetime.date.fromisoformat(b)+datetime.timedelta(days=14)).isoformat()]).fetchall()
                 anomaly_records.append({"month":month,"ticker":t,"identities":identities,"entry_date":a,"exit_date":b,"entry_present":entry,"exit_present":exit,"identity_reason":executions[t]["reason"],"nearby_prices":nearby,"monthEndComparison":alternate.get(t),"actionLeads":events})
             gaps.append({"month":month,"reason":"missing_execution_or_delisting_return","count":len(missing)});continue
-        rets={t:executions[t]["exit"]/executions[t]["entry"]-1 for t in tickers}
+        rets={t:(validated_cash[t] if t in validated_cash else executions[t]["exit"]/executions[t]["entry"]-1) for t in tickers}
         if any(not math.isfinite(v) or v>2 or v<-1 for v in rets.values()):
             gaps.append({"month":month,"reason":"extreme_month_return_requires_validation"});continue
         spy=dict(db.execute("SELECT date,p FROM benchmark WHERE date IN (?,?)",[a,b]).fetchall())
@@ -258,7 +291,7 @@ def main():
       "missingExecutionDetail":dict(missing_detail),"longestSegmentDiagnostic":diagnostic,
       "alternativeDiagnostics":{**{k:diagnostic_counts[k] for k in ("audited","completeMonthEndPairs","anyActionLead","acquisitionLead","monthEndPairAndActionLead")},
           "method":"Same selected holdings at exact market month ends; no inferred terminal prices or settlement. Action records are leads only. Neither is counted as an execution repair."},
-      "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
+      "verifiedCashCases":settled, "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
     print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps")}),flush=True)
 if __name__=="__main__":

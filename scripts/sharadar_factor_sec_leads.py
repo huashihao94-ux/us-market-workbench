@@ -105,6 +105,21 @@ def main(root):
                 cache[filename] = json.load(res)
         return cache[filename]
 
+    # Aggregate triage; do not expose selected symbols or vendor rows.
+    frequencies=Counter(month_counts.values())
+    report["unresolvedMonthsByRemainingTradeCount"]={str(n):v for n,v in sorted(frequencies.items())}
+    report["fullyUnlockableWithOneRepair"] = frequencies.get(1,0)
+    for case in anomalies:
+        if not re.fullmatch(r"KSE[0-9]*",case["ticker"]):
+            continue
+        gate=Counter()
+        for item in case.get("actionLeads",[]):
+            typ=item.get("action","")
+            if typ=="acquisitioncash": gate["cashEventSeen"]+=1
+            if typ=="dividend": gate["dividendEventSeen"]+=1
+            if typ=="dividend" and item.get("date") in {"2007-08-20","2007-08-21","2007-08-22","2007-08-23","2007-08-24"}:
+                gate["terminalWindowDividendSeen"]+=1
+        report["knownPublicKeyspanEvidence"] = dict(gate)
     public_links = []
     for _,event,cik in sorted(candidates, reverse=True)[:12]:
         try:

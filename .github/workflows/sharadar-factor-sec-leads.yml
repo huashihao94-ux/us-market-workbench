@@ -39,7 +39,7 @@ jobs:
             test -s "$root/$dest"
             rm "$root/input.zip"
           }
-          restore_input 49301567010 factor-replay-identity-validation private-factor-replay.enc replay.enc
+          restore_input 49364201139 factor-replay-identity-validation private-factor-replay.enc replay.enc
           restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
       - name: Find public filing links without revealing archive rows
         env:

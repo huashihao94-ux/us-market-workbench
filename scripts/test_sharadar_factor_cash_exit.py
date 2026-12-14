@@ -118,6 +118,20 @@ class CashExitTest(unittest.TestCase):
         self.assertEqual(reviewed_cash_gate(self.db,"EX","1",reviewed,
                          self.a.isoformat(),self.b.isoformat()),"raw_entry_quote_invalid_or_non_unique")
 
+    def test_raw_cash_action_failures_are_distinct_and_fail_closed(self):
+        reviewed=replace(self.terms,confirmed_exchange_dates=(self.effective,),use_raw_entry_only=True)
+        def gate():
+            return reviewed_cash_gate(self.db,"EX","1",reviewed,self.a.isoformat(),self.b.isoformat())
+        self.db.execute("DELETE FROM actions")
+        self.assertEqual(gate(),"raw_cash_action_missing")
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'acquisitioncash',33)",[self.b])
+        self.assertEqual(gate(),"raw_cash_action_outside_documented_dates")
+        self.db.execute("UPDATE actions SET date=?,value=NULL",[self.last])
+        self.assertEqual(gate(),"raw_cash_action_without_amount")
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'acquisitioncash',33)",[self.last])
+        self.assertEqual(gate(),"raw_cash_action_non_unique")
+        self.assertIsNone(self.resolve(reviewed))
+
     def test_public_stub_dividend_cannot_be_ignored_even_if_archive_lacks_it(self):
         self.assertIsNone(self.resolve(replace(self.terms,review_hold_reason="unresolved_distribution")))
 

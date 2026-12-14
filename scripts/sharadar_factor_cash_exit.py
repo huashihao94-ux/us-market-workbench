@@ -87,8 +87,14 @@ def reviewed_cash_raw_result(db, entry, exit, ticker, terms):
                 not math.isclose(value,event_amount,rel_tol=0,abs_tol=.0001)):
             return (None, "raw_dividend_action_mismatch")
     cash = [(day,value) for day,code,value in actions if code=="acquisitioncash"]
-    if len(cash)!=1 or cash[0][0] not in dates or cash[0][1] is None:
-        return (None, "raw_cash_action_missing_duplicate_or_wrong_date")
+    if not cash:
+        return (None, "raw_cash_action_missing")
+    if len(cash)!=1:
+        return (None, "raw_cash_action_non_unique")
+    if cash[0][0] not in dates:
+        return (None, "raw_cash_action_outside_documented_dates")
+    if cash[0][1] is None:
+        return (None, "raw_cash_action_without_amount")
     if not math.isclose(cash[0][1],terms.amount_usd,rel_tol=0,abs_tol=.0001):
         return (None, "raw_cash_amount_mismatch")
     value = (terms.amount_usd+extra)/quotes[0][0]-1

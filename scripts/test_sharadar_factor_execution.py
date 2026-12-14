@@ -2,7 +2,7 @@ import unittest
 
 import duckdb
 
-from sharadar_factor_replay import monthindex, prepare_execution_identity, resolve_execution, select
+from sharadar_factor_replay import action_leads, compare_month_end, monthindex, prepare_execution_identity, resolve_execution, select
 
 
 class ExecutionIdentityTest(unittest.TestCase):
@@ -90,6 +90,27 @@ class ExecutionIdentityTest(unittest.TestCase):
         self.meta("ORIGINAL", "1", end="2000-07-04")
         self.both("ORIGINAL")
         self.assertIsNone(self.resolve()["ticker"])
+
+    def test_month_end_comparison_requires_both_exact_dates(self):
+        self.meta("ORIGINAL","1",end="2000-07-04")
+        self.both("ORIGINAL")
+        prepare_execution_identity(self.db)
+        self.assertEqual(compare_month_end(self.db,{"ORIGINAL":"1"},self.a,self.b),{})
+        self.db.execute("UPDATE tickers SET lastpricedate='2001-01-01'")
+        self.db.execute("DROP TABLE execution_identity; DROP TABLE execution_prices")
+        prepare_execution_identity(self.db)
+        self.assertEqual(set(compare_month_end(self.db,{"ORIGINAL":"1"},self.a,self.b)),{"ORIGINAL"})
+        self.assertEqual(compare_month_end(self.db,{"ORIGINAL":"1"},self.a,"2000-08-02"),{})
+
+    def test_action_lead_rejects_wrong_identity_or_outside_period(self):
+        self.meta("ORIGINAL","1")
+        self.db.execute("CREATE TABLE actions (ticker VARCHAR,date VARCHAR,action VARCHAR)")
+        self.db.execute("""INSERT INTO actions VALUES ('ORIGINAL','2000-07-15','acquisitioncash'),
+            ('ORIGINAL','2000-08-02','acquisitionstock'),('OTHER','2000-07-15','acquisitioncash')""")
+        prepare_execution_identity(self.db)
+        self.assertEqual(action_leads(self.db,"ORIGINAL","1",self.a,self.b),
+                         [{"date":"2000-07-15","action":"acquisitioncash"}])
+        self.assertEqual(action_leads(self.db,"ORIGINAL","2",self.a,self.b),[])
 
     def test_ambiguous_alias_pairs(self):
         for ticker in ("ALIAS", "ALIAS2"):

@@ -115,17 +115,45 @@ def resolve_execution(db, holdings, entry, exit):
                                else "no_complete_same_identity_series")}
     return resolved
 
+def compare_month_end(db, holdings, signal_end, holding_end):
+    """Check exact month-end pairs only; a terminal quote is not settlement."""
+    if not signal_end or not holding_end or signal_end >= holding_end:
+        return {}
+    out={}
+    for ticker, row in resolve_execution(db, holdings, signal_end, holding_end).items():
+        if row["ticker"] is None:
+            continue
+        ret=row["exit"]/row["entry"]-1
+        if math.isfinite(ret) and -1 <= ret <= 2:
+            out[ticker]={"archive_ticker":row["ticker"],"start":signal_end,
+                         "end":holding_end,"adjusted_return":ret}
+    return out
+
+def action_leads(db, ticker, identity, entry, exit):
+    """Find dated events on the selected symbol; not proof of terms or a fill."""
+    return [{"date":day,"action":code} for day,code in db.execute("""
+      SELECT DISTINCT a.date,lower(trim(a.action))
+      FROM actions a JOIN execution_identity i ON trim(a.ticker)=i.ticker
+      WHERE i.ticker=? AND i.id=?
+        AND try_cast(a.date AS DATE) BETWEEN try_cast(? AS DATE) AND try_cast(? AS DATE)
+        AND lower(trim(a.action)) IN ('acquisitioncash','acquisitionstock','delisting','tickerchange')
+      ORDER BY 1,2
+    """,[ticker,identity,entry,exit]).fetchall()]
+
 def main():
     root=pathlib.Path(sys.argv[1]);restore(root/"joined.enc",root/"joined.parquet")
     db=duckdb.connect();db.execute("SET memory_limit='3GB'");db.execute("SET threads=2")
     spill=str(root/"spill").replace("'","''");db.execute(f"SET temp_directory='{spill}'")
     p=str(root/"joined.parquet").replace("'","''")
     db.execute(f"CREATE VIEW joined AS SELECT * FROM read_parquet('{p}')")
-    for table in ("stocks","funds","tickers"):attach(db,root,table)
+    for table in ("stocks","funds","tickers","actions"):attach(db,root,table)
     # Actual first-session closes, with next month's first session as exit.
     # This explicit convention is a research assumption, not proof of author execution.
     cal=dict(db.execute("SELECT substr(date,1,7),min(date) FROM funds WHERE ticker='SPY' GROUP BY 1").fetchall())
-    db.execute("CREATE TEMP TABLE execution_days AS SELECT min(date) AS d FROM funds WHERE ticker='SPY' GROUP BY substr(date,1,7)")
+    month_ends=dict(db.execute("SELECT substr(date,1,7),max(date) FROM funds WHERE ticker='SPY' GROUP BY 1").fetchall())
+    db.execute("""CREATE TEMP TABLE execution_days AS
+        SELECT min(date) AS d FROM funds WHERE ticker='SPY' GROUP BY substr(date,1,7)
+        UNION SELECT max(date) AS d FROM funds WHERE ticker='SPY' GROUP BY substr(date,1,7)""")
     prepare_execution_identity(db)
     db.execute("CREATE TEMP TABLE benchmark AS SELECT date,try_cast(closeadj AS DOUBLE) AS p FROM funds WHERE ticker='SPY'")
     history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall()}
@@ -142,6 +170,7 @@ def main():
         if positive(v):history[t,monthindex(m)]=v
     keys=["value","momentum","lowvol","dual","triple","SPY"]
     result=[];gaps=[];selection_count=0;missing_detail=collections.Counter(); anomaly_records=[]; alias_resolutions=[]
+    diagnostic_counts=collections.Counter()
     dates=db.execute("SELECT DISTINCT month,date FROM joined WHERE month BETWEEN '2000-06' AND '2026-05' ORDER BY month").fetchall()
     def ym(i):return f"{i//12:04d}-{i%12+1:02d}"
     for signal,asof in dates:
@@ -173,12 +202,20 @@ def main():
                    "archive_ticker":ex["ticker"],"entry_date":a,"exit_date":b,
                    "method":"same share class, both dates on one adjusted source series"})
         if missing:
+            alternate=compare_month_end(db,{t:holdings[t] for t in missing},
+                                        month_ends.get(signal),month_ends.get(month))
             for t in missing:
+                events=action_leads(db,t,holdings[t],a,b)
+                diagnostic_counts["audited"]+=1
+                diagnostic_counts["completeMonthEndPairs"]+=int(t in alternate)
+                diagnostic_counts["anyActionLead"]+=int(bool(events))
+                diagnostic_counts["acquisitionLead"]+=int(any(e["action"].startswith("acquisition") for e in events))
+                diagnostic_counts["monthEndPairAndActionLead"]+=int(t in alternate and bool(events))
                 entry=positive(executions[t]["entry"]);exit=positive(executions[t]["exit"])
                 missing_detail["entry_and_exit" if not entry and not exit else "entry_only" if not entry else "exit_only"]+=1
                 identities=[{"permaticker":h.get("permaticker"),"name":h.get("name"),"leg":leg} for leg,holdings in legs.items() for h in holdings if h["ticker"]==t]
                 nearby=db.execute("SELECT date,try_cast(closeadj AS DOUBLE) FROM stocks WHERE ticker=? AND date BETWEEN ? AND ? ORDER BY date",[t,(datetime.date.fromisoformat(a)-datetime.timedelta(days=14)).isoformat(),(datetime.date.fromisoformat(b)+datetime.timedelta(days=14)).isoformat()]).fetchall()
-                anomaly_records.append({"month":month,"ticker":t,"identities":identities,"entry_date":a,"exit_date":b,"entry_present":entry,"exit_present":exit,"identity_reason":executions[t]["reason"],"nearby_prices":nearby})
+                anomaly_records.append({"month":month,"ticker":t,"identities":identities,"entry_date":a,"exit_date":b,"entry_present":entry,"exit_present":exit,"identity_reason":executions[t]["reason"],"nearby_prices":nearby,"monthEndComparison":alternate.get(t),"actionLeads":events})
             gaps.append({"month":month,"reason":"missing_execution_or_delisting_return","count":len(missing)});continue
         rets={t:executions[t]["exit"]/executions[t]["entry"]-1 for t in tickers}
         if any(not math.isfinite(v) or v>2 or v<-1 for v in rets.values()):
@@ -217,6 +254,8 @@ def main():
       "warnings":["Current metadata; primary share class, historical exchange and financial versions not certified.","Delisting/absence or extreme return blocks affected months; no fabricated or skipped-month compounding.","No French risk-free series yet; Sharpe withheld. Excludes costs."],
       "gapReasons":dict(collections.Counter(x["reason"] for x in gaps)),
       "missingExecutionDetail":dict(missing_detail),"longestSegmentDiagnostic":diagnostic,
+      "alternativeDiagnostics":{**{k:diagnostic_counts[k] for k in ("audited","completeMonthEndPairs","anyActionLead","acquisitionLead","monthEndPairAndActionLead")},
+          "method":"Same selected holdings at exact market month ends; no inferred terminal prices or settlement. Action records are leads only. Neither is counted as an execution repair."},
       "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
     print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps")}),flush=True)

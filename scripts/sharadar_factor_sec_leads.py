@@ -192,6 +192,59 @@ def main(root):
                           "otherActionTypes":dict(Counter(typ for typ,_ in events if typ not in expected)),
                           "archiveActionsEstablishPaymentDate":False}
     report["terminalDistributionAudit"]=payments
+    # Prioritize traceable stock exchanges over repeatedly retrying cash
+    # distributions without primary payment evidence. No successor is assumed.
+    merger_groups = Counter()
+    transfer_leads = set()
+    for row in anomalies:
+        if not row["entry_present"] or row["exit_present"]:
+            continue
+        ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
+        if len(ids)!=1:
+            merger_groups["non_unique_terminal_identity"]+=1
+            continue
+        typestamps=db.execute("""SELECT DISTINCT lower(trim(action)), CAST(try_cast(date AS DATE) AS VARCHAR)
+                FROM actions WHERE trim(ticker)=? AND try_cast(date AS DATE)>try_cast(? AS DATE)
+                  AND try_cast(date AS DATE)<=try_cast(? AS DATE)""",
+                  [row["ticker"],row["entry_date"],row["exit_date"]]).fetchall()
+        types={typ for typ,_ in typestamps}
+        stock={"acquisitionstock","acquisitionelectstock"}&types
+        cash={"acquisitioncash","acquisitionelectcash"}&types
+        if not stock:
+            merger_groups["cash_only_action" if cash else "no_explicit_cash_or_stock_action"]+=1
+            continue
+        if cash or any(x.endswith("electstock") for x in stock):
+            merger_groups["stock_and_cash_or_election"]+=1
+            continue
+        if "dividend" in types or "spinoff" in types or "split" in types:
+            merger_groups["stock_action_with_extra_distribution_or_split"]+=1
+            continue
+        if types-{"acquisitionstock","delisted","acquisitionby","mergerto","tickerchangefrom","tickerchangeto"}:
+            merger_groups["stock_action_other_event_unresolved"]+=1
+            continue
+        days={d for typ,d in typestamps if typ=="acquisitionstock"}
+        if len(days)!=1:
+            merger_groups["stock_action_timing_unresolved"]+=1
+            continue
+        meta=db.execute("""SELECT DISTINCT secfilings, CAST(lastpricedate AS VARCHAR)
+                FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep')
+                AND trim(ticker)=? AND trim(permaticker)=?""",
+                [row["ticker"],next(iter(ids))]).fetchall()
+        ciks={cik_from_sec_url(url) for url,_ in meta}
+        last={d for _,d in meta}
+        event=next(iter(days))
+        if len(ciks)!=1 or None in ciks or len(last)!=1 or None in last:
+            merger_groups["stock_action_without_unique_cik_or_last_date"]+=1
+            continue
+        if abs((dt.date.fromisoformat(event)-dt.date.fromisoformat(next(iter(last)))).days)>4:
+            merger_groups["stock_action_not_near_final_quote"]+=1
+            continue
+        merger_groups["stock_action_public_research_leads"]+=1
+        transfer_leads.add((month_counts[row["month"]]==1,event,next(iter(ciks))))
+    report["terminalActionGroups"]=dict(merger_groups)
+    report["stockTransferPublicDirectory"]=[f"https://data.sec.gov/submissions/CIK{cik}.json"
+                       for cik in list(dict.fromkeys(cik for _,_,cik in sorted(transfer_leads, reverse=True)))[:5]]
+    report["stockTransferSingleGapLeads"]=sum(flag for flag,_,_ in transfer_leads)
     db.close()
 
     user_agent = os.environ.get("SEC_USER_AGENT") or "StockPoolResearch huashihao94-ux@users.noreply.github.com"

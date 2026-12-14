@@ -5,7 +5,7 @@ import pathlib,sys,json,datetime,statistics,math,re,collections,traceback
 import duckdb
 from sharadar_private_read import restore,attach,encrypt_output
 from sharadar_factor_preview import num,positive,capped,ranks
-from sharadar_factor_cash_exit import CASH_EVENTS,ReviewedClosing,check_cash_exit
+from sharadar_factor_cash_exit import CASH_EVENTS,ReviewedClosing,check_cash_exit,non_cash_action_pairs
 from sharadar_factor_sec_leads import cik_from_sec_url
 
 def select(rows,history,asof):
@@ -210,11 +210,17 @@ def reviewed_closings(db):
                 # Acquirer confirmed the conditional June 8 dividend was not paid:
                 # https://investors.sherwin-williams.com/press-releases/press-release-details/2017/SHERWIN-WILLIAMS-COMPLETES-ACQUISITION-OF-VALSPAR---CREATES-THE-GLOBAL-LEADER-IN-PAINT-AND-COATINGS/default.aspx
                 cancelled_dividend=(datetime.date(2017,5,30),.37) if ticker=="VAL" else None,
-                use_raw_entry_only=ticker=="PER")
+                use_raw_entry_only=ticker=="PER",
+                # TECO SEC quarterly report confirms a separate stub dividend.
+                # Until the exact entitlement per original share is reconciled,
+                # the $27.55 merger consideration alone is incomplete.
+                review_hold_reason="stub_dividend_not_reconciled" if ticker=="TE" else None)
     return out
 
 def reviewed_cash_gate(db, t, identity, terms, entry, exit):
     """Safe reason codes only; no archive observations leave the replay."""
+    if terms.review_hold_reason:
+        return terms.review_hold_reason
     if identity!=terms.identity:
         return "different_share_class"
     a,b=map(datetime.date.fromisoformat,(entry,exit))
@@ -245,6 +251,7 @@ def reviewed_cash_gate(db, t, identity, terms, entry, exit):
         return "cash_action_last_trade_mismatch"
     if cash[0][1] is None or not math.isclose(cash[0][1],terms.amount_usd,rel_tol=0,abs_tol=.0001):
         return "cash_amount_mismatch"
+    actions=non_cash_action_pairs(actions,terms)
     blocking_action_types={code for _,code,_ in actions if code not in CASH_EVENTS}
     if blocking_action_types:
         # Explicit documented event codes only, never vendor values/dates.

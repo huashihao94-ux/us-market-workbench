@@ -1,5 +1,6 @@
 """Conservative cash-only terminal-return validator; never infer deal terms."""
 import datetime as dt
+from collections import Counter, defaultdict
 import math
 import re
 from dataclasses import dataclass
@@ -21,6 +22,26 @@ class ReviewedClosing:
     public_ticker: str | None = None
     cancelled_dividend: tuple | None = None
     use_raw_entry_only: bool = False
+    review_hold_reason: str | None = None
+
+
+def non_cash_action_pairs(actions, terms):
+    """Strip only fully paired ticker metadata tied to documented closing dates.
+
+    Sharadar ACTIONS documents tickerchangefrom/tickerchangeto as paired
+    symbol metadata, not cash distributions or exchange consideration.
+    https://sharadar.com/docs/actions
+    """
+    by_day=defaultdict(Counter)
+    allowed_dates={terms.last_trade,terms.effective,*terms.confirmed_exchange_dates}
+    taxonomy={"tickerchangefrom","tickerchangeto"}
+    for day,code,value in actions:
+        if code in taxonomy and day in allowed_dates and (value is None or value==0):
+            by_day[day][code]+=1
+    paired={day for day,counts in by_day.items()
+            if counts==Counter({"tickerchangefrom":1,"tickerchangeto":1})}
+    return [(day,code,value) for day,code,value in actions
+            if not (day in paired and code in taxonomy and (value is None or value==0))]
 
 
 def reviewed_cash_from_entry(db, entry, exit, ticker, terms):
@@ -42,6 +63,7 @@ def reviewed_cash_from_entry(db, entry, exit, ticker, terms):
     actions = db.execute("""SELECT try_cast(date AS DATE),lower(trim(action)),try_cast(value AS DOUBLE)
         FROM actions WHERE trim(ticker)=?
         AND try_cast(date AS DATE)>? AND try_cast(date AS DATE)<=?""",[ticker,entry,exit]).fetchall()
+    actions = non_cash_action_pairs(actions,terms)
     other = [(day,code,value) for day,code,value in actions if code not in CASH_EVENTS]
     if other:
         # Exception is an exact date and amount supported by the issuer's
@@ -69,7 +91,7 @@ def check_cash_exit(db, entry, exit, ticker, identity, terms):
     This routine checks agreement with the archive, not the contents of that filing.
     The raw final close only converts cash to the quote series' adjusted basis.
     """
-    if terms is None or (terms.ticker, terms.identity) != (ticker, identity):
+    if terms is None or terms.review_hold_reason or (terms.ticker, terms.identity) != (ticker, identity):
         return None
     last_is_valid=(entry <= terms.last_trade < terms.effective or
                    terms.use_raw_entry_only and entry < terms.last_trade == terms.effective)
@@ -106,6 +128,7 @@ def check_cash_exit(db, entry, exit, ticker, identity, terms):
         FROM actions WHERE trim(ticker)=?
         AND try_cast(date AS DATE) >= ? AND try_cast(date AS DATE) <= ?
         """, [ticker, terms.last_trade, exit]).fetchall()
+    actions = non_cash_action_pairs(actions,terms)
     if any(action not in CASH_EVENTS for _, action, _ in actions):
         return None
     # Sharadar stamps acquisition terms on the final trade date, not closing.

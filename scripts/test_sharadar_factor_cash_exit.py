@@ -85,6 +85,17 @@ class CashExitTest(unittest.TestCase):
         self.assertIsNone(self.resolve(replace(reviewed,use_raw_entry_only=False)))
         self.assertIsNone(check_cash_exit(self.db,self.effective,self.b,"EX","1",reviewed))
 
+    def test_ticker_metadata_requires_pair_on_documented_date(self):
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'tickerchangefrom',NULL)",[self.last])
+        self.assertIsNone(self.resolve(self.terms))
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'tickerchangeto',NULL)",[self.last])
+        self.assertAlmostEqual(self.resolve(self.terms),.65)
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'tickerchangeto',NULL)",[self.last])
+        self.assertIsNone(self.resolve(self.terms))
+
+    def test_public_stub_dividend_cannot_be_ignored_even_if_archive_lacks_it(self):
+        self.assertIsNone(self.resolve(replace(self.terms,review_hold_reason="unresolved_distribution")))
+
 
 if __name__ == "__main__":
     unittest.main()

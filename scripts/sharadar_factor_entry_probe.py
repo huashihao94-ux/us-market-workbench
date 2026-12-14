@@ -51,6 +51,26 @@ def probe(ticker, day, headers):
     except (URLError, TimeoutError, OSError, ValueError, TypeError, AttributeError):
         return "request_failed"
 
+# Reviewed issuer name, common-share ticker and final dates come from closing
+# filings. Never strip a vendor suffix without the independent name/date check.
+REVIEWED_ALIASES = (
+    ("TE", "teco energy", date(2016,6,30)),
+    ("VAL", "valspar", date(2017,5,31)),
+)
+
+def public_symbol(row, day):
+    token = row["ticker"]
+    if re.fullmatch(r"[A-Z]{1,5}", token):
+        return token
+    names = {re.sub(r"[^a-z0-9]+", " ", str(x.get("name", "")).lower()).strip()
+             for x in row["identities"]}
+    for symbol, prefix, last in REVIEWED_ALIASES:
+        if (re.fullmatch(symbol+r"[0-9]+",token) and day<=last and names
+                and all(name == prefix or name.startswith(prefix+" ") or
+                        name.startswith("the "+prefix+" ") for name in names)):
+            return symbol
+    return None
+
 def main(root):
     restore(root / "replay.enc", root / "replay.json")
     rows = json.loads((root / "replay.json").read_text())["anomalyRecords"]
@@ -72,7 +92,11 @@ def main(root):
         elif len({str(x["permaticker"]) for x in row["identities"]}) != 1:
             counts["ambiguous_baseline_identity"] += 1
         else:
-            candidates.append((row["ticker"],day))
+            symbol=public_symbol(row,day)
+            if symbol is None:
+                counts["requires_public_historical_symbol_mapping"] += 1
+            else:
+                candidates.append((symbol,day))
     counts["eligible_symbol_dates"] = len(candidates)
     control = "credentials_unavailable"
     if key and secret:

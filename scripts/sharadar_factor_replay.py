@@ -209,7 +209,8 @@ def main():
         UNION SELECT max(date) AS d FROM funds WHERE ticker='SPY' GROUP BY substr(date,1,7)""")
     prepare_execution_identity(db)
     reviewed=reviewed_closings(db)
-    settled=[]\n    cash_gates=collections.Counter()
+    settled=[]
+    cash_gates=collections.Counter()
     db.execute("CREATE TEMP TABLE benchmark AS SELECT date,try_cast(closeadj AS DOUBLE) AS p FROM funds WHERE ticker='SPY'")
     history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall()}
     # The joined feature export starts in December 1999. The first 2000

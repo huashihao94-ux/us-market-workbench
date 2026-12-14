@@ -441,6 +441,68 @@ def archived_dividend_smoke(market, archive):
     return {"counts":dict(counts),"state":"archived_event_issuers_only",
             "scope":"not_a_portfolio_or_verified_no_dividend"}
 
+def archived_universe_smoke(market, path):
+    """Reuse authenticated listings and dated industry intervals, without live requests."""
+    import base64, hashlib, os, math
+    from collections import Counter, defaultdict
+    from datetime import date
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    enc=json.loads(path.read_text())
+    if (enc.get("version"),enc.get("iterations"))!=(1,600000):
+        raise ValueError("unsupported metadata envelope")
+    dec=lambda field:base64.b64decode(enc[field],validate=True)
+    key=hashlib.pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),dec("salt"),600000,32)
+    data=json.loads(AESGCM(key).decrypt(dec("iv"),dec("ciphertext"),None))
+    signal=date(2016,6,30); mark="20160630"
+    listing=defaultdict(set)
+    industries=defaultdict(set)
+    for r in data["listing"]:
+        begin,end=date_or_none(r.get("list_date")),date_or_none(r.get("delist_date"))
+        if r.get("ts_code") and begin and (not r.get("delist_date") or end):
+            if end is None or end>=begin:
+                listing[r["ts_code"]].add((begin,end))
+    if len(data["industryIntervals"])!=31:
+        raise ValueError("unexpected retrospective industry taxonomy")
+    for industry,records in data["industryIntervals"].items():
+        for r in records:
+            begin,end=date_or_none(r.get("in_date")),date_or_none(r.get("out_date"))
+            if (r.get("ts_code") and begin and (not r.get("out_date") or end)
+                    and begin<=signal and (end is None or signal<end)):
+                industries[r["ts_code"]].add(industry)
+    def active(code):
+        return [(lo,hi) for lo,hi in listing.get(code,()) if lo<=signal and (hi is None or signal<hi)]
+    pos=market.execute("SELECT raw FROM source_data WHERE endpoint='daily_basic' AND query_key=?",(mark,)).fetchone()
+    if not pos:
+        raise ValueError("no exact-date market cap partition")
+    counts=Counter()
+    for r in json.loads(pos[0]):
+        code=r["ts_code"]
+        try:
+            cap=float(r["total_mv"])
+        except (TypeError,ValueError):
+            continue
+        if not math.isfinite(cap) or cap<=0:
+            continue
+        counts["exactDateMarketCap"]+=1
+        status=active(code)
+        if len(status)!=1:
+            counts["missingOrConflictingListingInterval"]+=1
+            continue
+        counts["uniqueActiveListing"]+=1
+        n=len(industries.get(code,set()))
+        if n==1:
+            counts["uniqueRetrospectiveIndustryInterval"]+=1
+        elif n==0:
+            counts["noRetrospectiveIndustryInterval"]+=1
+        else:
+            counts["conflictingRetrospectiveIndustryIntervals"]+=1
+    if not counts["uniqueActiveListing"] or not counts["uniqueRetrospectiveIndustryInterval"]:
+        raise AssertionError("no historical metadata validated")
+    return {"counts":dict(counts),"signal":mark,
+            "taxonomy":"SW2021 retrospective cross-check, not certified historical industry",
+            "historicalSTVerified":False,"fullUniverseVerified":False}
+
 def main(root):
     fixtures=check_selection()
     archive=root/"v2-bulk.enc"
@@ -453,7 +515,7 @@ def main(root):
     dividend_db=root/"dividend.sqlite"
     restore(root/"dividend.enc",dividend_db)
     with sqlite3.connect(f"file:{dividend_db}?mode=ro",uri=True) as d, sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c, sqlite3.connect(f"file:{market_db}?mode=ro",uri=True) as m, sqlite3.connect(f"file:{execution_db}?mode=ro",uri=True) as x:
-        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"archivedVolatilitySmoke":archived_volatility_smoke(m),"archivedDividendSmoke":archived_dividend_smoke(m,d),"usesTushareRequests":False,
+        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"archivedVolatilitySmoke":archived_volatility_smoke(m),"archivedDividendSmoke":archived_dividend_smoke(m,d),"archivedUniverseSmoke":archived_universe_smoke(m,root/"metadata.enc.json"),"usesTushareRequests":False,
                           "fullV2Verified":False,"scope":"finance-2012-2016"}))
 
 if __name__=="__main__":

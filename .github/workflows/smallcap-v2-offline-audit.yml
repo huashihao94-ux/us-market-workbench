@@ -43,4 +43,6 @@ jobs:
           restore_named private-v2-bulk-market-2014-2016 "$root/market.enc"
           restore_named private-v2-bulk-execution-2014-2016 "$root/execution.enc"
           restore_named private-v2-bulk-dividend-2012-2016 "$root/dividend.enc"
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
           python scripts/smallcap_v2_offline_audit.py "$root"

@@ -248,12 +248,9 @@ def reviewed_cash_gate(db, t, identity, terms, entry, exit):
     blocking_action_types={code for _,code,_ in actions if code not in CASH_EVENTS}
     if blocking_action_types:
         # Explicit documented event codes only, never vendor values/dates.
-        safe_types={"dividend","split","spinoff","spinoffdividend","acquisitionstock",
-                    "acquisitionelectcash","acquisitionelectstock","tickerto","tickerfrom",
-                    "listed","initiated","regulatorydelisting","bankruptcyliquidation",
-                    "exchangefrom","exchangeto","relation","mergerfrom","acquisitionof",
-                    "namechangefrom","namechangeto","sicchangefrom","sicchangeto"}
-        codes=sorted({code if code in safe_types else "other" for code in blocking_action_types})
+        # Labels are action types, never company notes, values, dates or rows.
+        codes=sorted({code if re.fullmatch(r"[a-z][a-z_]{2,35}",code or "")
+                      else "unclassified" for code in blocking_action_types})
         return "other_same_window_action:"+",".join(codes)
     return "return_out_of_bounds_or_unverified"
 

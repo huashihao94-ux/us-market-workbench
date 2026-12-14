@@ -45,29 +45,29 @@ def non_cash_action_pairs(actions, terms):
             if not (day in paired and code in taxonomy and (value is None or value==0))]
 
 
-def reviewed_cash_from_entry(db, entry, exit, ticker, terms):
+def reviewed_cash_raw_result(db, entry, exit, ticker, terms):
     """Use exact raw entry only when evidence pins documented exchange dates.
 
     Any other event after entry close needs separate audited treatment.
     """
     if not terms.confirmed_exchange_dates:
-        return None
+        return (None, "raw_exchange_dates_unconfirmed")
     dates = {terms.last_trade, terms.effective, *terms.confirmed_exchange_dates}
     metadata = db.execute("""SELECT last_date FROM execution_identity
         WHERE ticker=? AND id=? AND first_date<=?""", [ticker,terms.identity,entry]).fetchall()
     if len(metadata)!=1 or metadata[0][0] not in dates:
-        return None
+        return (None, "raw_final_date_or_identity_mismatch")
     quotes = db.execute("""SELECT try_cast(closeunadj AS DOUBLE)
         FROM stocks WHERE ticker=? AND try_cast(date AS DATE)=?""", [ticker,entry]).fetchall()
     if len(quotes)!=1 or quotes[0][0] is None or not math.isfinite(quotes[0][0]) or quotes[0][0]<=0:
-        return None
+        return (None, "raw_entry_quote_invalid_or_non_unique")
     actions = db.execute("""SELECT try_cast(date AS DATE),lower(trim(action)),try_cast(value AS DOUBLE)
         FROM actions WHERE trim(ticker)=?
         AND try_cast(date AS DATE)>? AND try_cast(date AS DATE)<=?""",[ticker,entry,exit]).fetchall()
     actions = non_cash_action_pairs(actions,terms)
     other = [(day,code,value) for day,code,value in actions if code not in CASH_EVENTS]
     if terms.cancelled_dividend is not None and terms.terminal_dividend is not None:
-        return None
+        return (None, "raw_contradictory_dividend_terms")
     extra = 0.0
     if terms.terminal_dividend is not None:
         record, extra, window_end, entry_cutoff = terms.terminal_dividend
@@ -75,25 +75,28 @@ def reviewed_cash_from_entry(db, entry, exit, ticker, terms):
         # Do not treat the announced payment window as an exact payment date.
         if not (entry <= entry_cutoff < record == terms.last_trade < terms.effective <= window_end < exit
                 and math.isfinite(extra) and extra > 0):
-            return None
+            return (None, "raw_terminal_dividend_not_eligible")
     documented = terms.cancelled_dividend or (
         terms.terminal_dividend[:2] if terms.terminal_dividend else None)
     if other:
         if documented is None or len(other)!=1:
-            return None
+            return (None, "raw_other_window_action_unresolved")
         day,code,value=other[0]
         event_day,event_amount=documented
         if (code!="dividend" or day!=event_day or value is None or
                 not math.isclose(value,event_amount,rel_tol=0,abs_tol=.0001)):
-            return None
+            return (None, "raw_dividend_action_mismatch")
     cash = [(day,value) for day,code,value in actions if code=="acquisitioncash"]
     if len(cash)!=1 or cash[0][0] not in dates or cash[0][1] is None:
-        return None
+        return (None, "raw_cash_action_missing_duplicate_or_wrong_date")
     if not math.isclose(cash[0][1],terms.amount_usd,rel_tol=0,abs_tol=.0001):
-        return None
+        return (None, "raw_cash_amount_mismatch")
     value = (terms.amount_usd+extra)/quotes[0][0]-1
-    return value if math.isfinite(value) and -1 <= value <= 2 else None
+    return (value, None) if math.isfinite(value) and -1 <= value <= 2 else (None, "raw_return_out_of_bounds")
 
+
+def reviewed_cash_from_entry(db, entry, exit, ticker, terms):
+    return reviewed_cash_raw_result(db, entry, exit, ticker, terms)[0]
 
 def check_cash_exit(db, entry, exit, ticker, identity, terms):
     """Use reviewed closing evidence for one exact share class; fail closed.

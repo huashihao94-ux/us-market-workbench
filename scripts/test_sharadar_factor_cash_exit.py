@@ -3,8 +3,8 @@ import unittest
 from dataclasses import replace
 
 import duckdb
-from sharadar_factor_cash_exit import ReviewedClosing, check_cash_exit
-from sharadar_factor_replay import reviewed_closings
+from sharadar_factor_cash_exit import ReviewedClosing, check_cash_exit, reviewed_cash_raw_result
+from sharadar_factor_replay import reviewed_closings, reviewed_cash_gate
 
 
 class CashExitTest(unittest.TestCase):
@@ -103,6 +103,20 @@ class CashExitTest(unittest.TestCase):
         self.assertIsNone(check_cash_exit(self.db,self.last,self.b,"EX","1",reviewed))
         self.db.execute("INSERT INTO actions VALUES ('EX',?,'dividend',.25)",[self.last])
         self.assertIsNone(self.resolve(reviewed))
+
+    def test_raw_gate_reports_exact_blocker_without_requiring_a_final_quote(self):
+        reviewed=replace(self.terms, confirmed_exchange_dates=(self.effective,), use_raw_entry_only=True)
+        self.db.execute("DELETE FROM stocks WHERE date=?", [self.last])
+        self.assertAlmostEqual(self.resolve(reviewed),.65)
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'distribution',.25)",[self.last])
+        value,reason=reviewed_cash_raw_result(self.db,self.a,self.b,"EX",reviewed)
+        self.assertIsNone(value)
+        self.assertEqual(reason,"raw_other_window_action_unresolved")
+        self.assertEqual(reviewed_cash_gate(self.db,"EX","1",reviewed,
+                         self.a.isoformat(),self.b.isoformat()),reason)
+        self.db.execute("DELETE FROM stocks WHERE date=?", [self.a])
+        self.assertEqual(reviewed_cash_gate(self.db,"EX","1",reviewed,
+                         self.a.isoformat(),self.b.isoformat()),"raw_entry_quote_invalid_or_non_unique")
 
     def test_public_stub_dividend_cannot_be_ignored_even_if_archive_lacks_it(self):
         self.assertIsNone(self.resolve(replace(self.terms,review_hold_reason="unresolved_distribution")))

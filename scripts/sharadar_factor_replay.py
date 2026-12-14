@@ -5,7 +5,7 @@ import pathlib,sys,json,datetime,statistics,math,re,collections,traceback
 import duckdb
 from sharadar_private_read import restore,attach,encrypt_output
 from sharadar_factor_preview import num,positive,capped,ranks
-from sharadar_factor_cash_exit import CASH_EVENTS,ReviewedClosing,check_cash_exit,non_cash_action_pairs
+from sharadar_factor_cash_exit import CASH_EVENTS,ReviewedClosing,check_cash_exit,non_cash_action_pairs,reviewed_cash_raw_result
 from sharadar_factor_sec_leads import cik_from_sec_url
 
 def select(rows,history,asof):
@@ -314,9 +314,13 @@ def reviewed_cash_gate(db, t, identity, terms, entry, exit):
     if not (last_is_valid and
             (terms.effective<b or terms.effective==b and terms.effective_before_open)):
         return "not_in_original_holding_window"
-    if db.execute("SELECT last_date FROM execution_identity WHERE ticker=? AND id=? AND first_date<=?",
-        [t,identity,a]).fetchall()!=[(terms.last_trade,)]:
-        return "final_date_or_identity_mismatch"
+    raw_branch = terms.use_raw_entry_only or terms.cancelled_dividend is not None or terms.terminal_dividend is not None
+    if not raw_branch:
+        raw_branch = db.execute("SELECT last_date FROM execution_identity WHERE ticker=? AND id=? AND first_date<=?",
+            [t,identity,a]).fetchall()!=[(terms.last_trade,)]
+    if raw_branch:
+        _, reason = reviewed_cash_raw_result(db, a, b, t, terms)
+        return reason or "raw_cash_verified"
     rows=db.execute("""SELECT try_cast(date AS DATE),try_cast(closeadj AS DOUBLE),
         try_cast(closeunadj AS DOUBLE) FROM stocks
         WHERE ticker=? AND try_cast(date AS DATE) IN (?,?)""",[t,a,terms.last_trade]).fetchall()

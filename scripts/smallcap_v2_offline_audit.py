@@ -368,6 +368,79 @@ def archived_volatility_smoke(market):
     return {"signal":signal,"start":days[0],"actualReturnWindowSessions":252,"counts":dict(counts),
             "scope":"pricing-formula-only-not-eligible-universe-no-portfolio"}
 
+def archived_dividend_smoke(market, archive):
+    """Check one exact ex-date window; archive-only silence is not assumed zero."""
+    from collections import Counter, defaultdict
+    from datetime import date, timedelta
+    import math
+    import pandas as pd
+    from smallcap_v2_financials import dividend_yield
+
+    signal=date(2016,6,30)
+    start=date(2015,6,30)
+    token=lambda d:d.strftime("%Y%m%d")
+    days={token(start+timedelta(days=i)) for i in range(1,(signal-start).days+1)}
+    counts=Counter()
+    known={}
+    obs=market.execute("SELECT raw FROM source_data WHERE endpoint='daily_basic' AND query_key=?", (token(signal),)).fetchone()
+    if obs is None:
+        raise ValueError("exact signal market caps missing")
+    for r in json.loads(obs[0]):
+        try:
+            c=float(r["total_mv"])*10000
+            if math.isfinite(c) and c>0:
+                known[r["ts_code"]]=c
+        except (TypeError,ValueError):
+            continue
+    by_code=defaultdict(list)
+    rejected=set()
+    seen=set()
+    for stamp,raw,n in archive.execute("SELECT query_key,raw,rows FROM source_data WHERE endpoint='dividend' AND query_key>? AND query_key<=?",(token(start),token(signal))):
+        seen.add(stamp)
+        payload=json.loads(raw)
+        if not isinstance(payload,list) or len(payload)!=n:
+            raise ValueError("dividend archive count mismatch")
+        for r in payload:
+            if r.get("ex_date")!=stamp or not r.get("ts_code"):
+                raise ValueError("invalid dividend archive row key")
+            code=r["ts_code"]
+            if code not in known:
+                continue
+            counts["cashOrStockEventRowsOnCapUniverse"]+=1
+            rec,pay,ann,period=(date_or_none(r.get(k)) for k in ("record_date","pay_date","imp_ann_date","end_date"))
+            try:
+                cash=float(r["cash_div_tax"])
+                shares=float(r["base_share"])*10000
+            except (TypeError,ValueError):
+                cash=shares=float("nan")
+            if (r.get("div_proc")!="实施" or not all((rec,pay,ann,period)) or
+                    not (period<rec<=date_or_none(stamp) and ann<=rec<=pay and ann<=signal) or
+                    not math.isfinite(cash) or cash<0 or not math.isfinite(shares) or shares<=0):
+                rejected.add(code)
+                counts["unresolvedEventRows"]+=1
+                continue
+            by_code[code].append(dict(period=token(period),ex_date=stamp,imp_ann_date=token(ann),
+                                       cash_total=cash*shares,record_date=token(rec),pay_date=token(pay)))
+    counts["expectedCalendarPartitions"]=len(days)
+    counts["archivedCalendarPartitions"]=len(seen)
+    counts["unresolvedIssuerEventHistories"]=len(rejected)
+    counts["noEventObservedNotCertifiedZero"]=len(set(known)-set(by_code)-rejected)
+    counts["eventIssuersWithNormalizedInputs"]=len(set(by_code)-rejected)
+    if seen!=days:
+        return {"counts":dict(counts),"state":"window_incomplete_no_yields",
+                "scope":"not_a_portfolio_or_verified_no_dividend"}
+    for code, events in by_code.items():
+        if code in rejected:
+            continue
+        value=dividend_yield(pd.DataFrame(events),signal,known[code],coverage_verified=True)
+        if math.isfinite(value):
+            counts["finiteYieldsFromObservedEvents"]+=1
+            counts["positiveYieldsFromObservedEvents"]+=int(value>0)
+        else:
+            counts["conflictingNormalizedEventHistories"]+=1
+    return {"counts":dict(counts),"state":"archived_event_issuers_only",
+            "scope":"not_a_portfolio_or_verified_no_dividend"}
+
 def main(root):
     fixtures=check_selection()
     archive=root/"v2-bulk.enc"
@@ -377,8 +450,10 @@ def main(root):
     restore(root/"market.enc",market_db)
     execution_db=root/"execution.sqlite"
     restore(root/"execution.enc",execution_db)
-    with sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c, sqlite3.connect(f"file:{market_db}?mode=ro",uri=True) as m, sqlite3.connect(f"file:{execution_db}?mode=ro",uri=True) as x:
-        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"archivedVolatilitySmoke":archived_volatility_smoke(m),"usesTushareRequests":False,
+    dividend_db=root/"dividend.sqlite"
+    restore(root/"dividend.enc",dividend_db)
+    with sqlite3.connect(f"file:{dividend_db}?mode=ro",uri=True) as d, sqlite3.connect(f"file:{db}?mode=ro",uri=True) as c, sqlite3.connect(f"file:{market_db}?mode=ro",uri=True) as m, sqlite3.connect(f"file:{execution_db}?mode=ro",uri=True) as x:
+        print(json.dumps({"offlineFinanceAudit":audit(c),"pitFinanceAudit":point_in_time_audit(c),"pitFixtures":fixtures,"realFinancialFeatureSmoke":real_financial_feature_smoke(c,m),"executionInputSmoke":execution_input_smoke(m,x),"archivedVolatilitySmoke":archived_volatility_smoke(m),"archivedDividendSmoke":archived_dividend_smoke(m,d),"usesTushareRequests":False,
                           "fullV2Verified":False,"scope":"finance-2012-2016"}))
 
 if __name__=="__main__":

@@ -23,6 +23,7 @@ class ReviewedClosing:
     cancelled_dividend: tuple | None = None
     use_raw_entry_only: bool = False
     review_hold_reason: str | None = None
+    independent_cash_evidence: tuple | None = None  # exact entry date, acquirer filing, distribution filing
     terminal_dividend: tuple | None = None  # record, USD/unit, window end, independently safe entry cutoff
 
 
@@ -88,14 +89,23 @@ def reviewed_cash_raw_result(db, entry, exit, ticker, terms):
             return (None, "raw_dividend_action_mismatch")
     cash = [(day,value) for day,code,value in actions if code=="acquisitioncash"]
     if not cash:
-        return (None, "raw_cash_action_missing")
-    if len(cash)!=1:
+        evidence = terms.independent_cash_evidence
+        if evidence is None:
+            return (None, "raw_cash_action_missing")
+        evidenced_entry, acquirer_filing, distribution_filing = evidence
+        filings = (terms.completion_filing, acquirer_filing, distribution_filing)
+        if (entry != evidenced_entry or entry != terms.last_trade or terms.effective <= entry
+                or terms.cancelled_dividend is not None or terms.terminal_dividend is not None
+                or len(set(filings)) != len(filings) or not all(SEC_FILING.fullmatch(f) for f in filings)
+                or acquirer_filing.split("/")[6] == terms.completion_filing.split("/")[6]):
+            return (None, "raw_independent_evidence_not_applicable")
+    elif len(cash)!=1:
         return (None, "raw_cash_action_non_unique")
-    if cash[0][0] not in dates:
+    if cash and cash[0][0] not in dates:
         return (None, "raw_cash_action_outside_documented_dates")
-    if cash[0][1] is None:
+    if cash and cash[0][1] is None:
         return (None, "raw_cash_action_without_amount")
-    if not math.isclose(cash[0][1],terms.amount_usd,rel_tol=0,abs_tol=.0001):
+    if cash and not math.isclose(cash[0][1],terms.amount_usd,rel_tol=0,abs_tol=.0001):
         return (None, "raw_cash_amount_mismatch")
     value = (terms.amount_usd+extra)/quotes[0][0]-1
     return (value, None) if math.isfinite(value) and -1 <= value <= 2 else (None, "raw_return_out_of_bounds")

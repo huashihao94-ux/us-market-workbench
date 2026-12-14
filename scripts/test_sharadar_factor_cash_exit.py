@@ -132,6 +132,19 @@ class CashExitTest(unittest.TestCase):
         self.assertEqual(gate(),"raw_cash_action_non_unique")
         self.assertIsNone(self.resolve(reviewed))
 
+    def test_exact_corroborated_official_closing_can_replace_absent_vendor_event(self):
+        evidence=(self.last,
+            "https://www.sec.gov/Archives/edgar/data/123/000000012300000001/form.htm",
+            "https://www.sec.gov/Archives/edgar/data/456/000000045600000001/report.htm")
+        reviewed=replace(self.terms,confirmed_exchange_dates=(self.effective,),
+                         use_raw_entry_only=True,independent_cash_evidence=evidence)
+        self.db.execute("UPDATE stocks SET closeunadj=20 WHERE date=?",[self.last])
+        self.db.execute("DELETE FROM actions")
+        self.assertAlmostEqual(check_cash_exit(self.db,self.last,self.b,"EX","1",reviewed),.65)
+        self.assertIsNone(self.resolve(reviewed))
+        self.db.execute("INSERT INTO actions VALUES ('EX',?,'acquisitioncash',34)",[self.effective])
+        self.assertIsNone(check_cash_exit(self.db,self.last,self.b,"EX","1",reviewed))
+
     def test_public_stub_dividend_cannot_be_ignored_even_if_archive_lacks_it(self):
         self.assertIsNone(self.resolve(replace(self.terms,review_hold_reason="unresolved_distribution")))
 

@@ -294,6 +294,14 @@ def reviewed_closings(db):
                 # https://investors.sherwin-williams.com/press-releases/press-release-details/2017/SHERWIN-WILLIAMS-COMPLETES-ACQUISITION-OF-VALSPAR---CREATES-THE-GLOBAL-LEADER-IN-PAINT-AND-COATINGS/default.aspx
                 cancelled_dividend=(datetime.date(2017,5,30),.37) if ticker=="VAL" else None,
                 use_raw_entry_only=ticker in raw_only,
+                # Issuer's 8-K and the independent acquirer 13D match the
+                # common share, cash amount and Nov 4 closing. The issuer's
+                # 10-K reported no Q4 distribution. Apply only to the Nov 3
+                # final regular close if it is the actual replay entry.
+                independent_cash_evidence=(datetime.date(2008,11,3),
+                    "https://www.sec.gov/Archives/edgar/data/67088/000119312508224164/dsc13da.htm",
+                    "https://www.sec.gov/Archives/edgar/data/1011659/000104746909002314/a2191119z10-k.htm")
+                    if ticker=="UB" else None,
                 terminal_dividend=(datetime.date(2003,1,9),.2153333,datetime.date(2003,1,25),datetime.date(2003,1,2))
                     if ticker=="AWK" else None,
                 # TECO SEC quarterly report confirms a separate stub dividend.

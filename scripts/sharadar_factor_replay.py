@@ -380,6 +380,7 @@ def main():
     reviewed=reviewed_closings(db)
     settled=[]
     cash_gates=collections.Counter()
+    no_market_entry_count=0
     sensitivity_rows=[]
     db.execute("CREATE TEMP TABLE benchmark AS SELECT date,try_cast(closeadj AS DOUBLE) AS p FROM funds WHERE ticker='SPY'")
     history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall()}
@@ -433,6 +434,14 @@ def main():
                 continue
             if not positive(executions[t]["entry"]) or positive(executions[t]["exit"]):
                 gate="original_entry_missing" if not positive(executions[t]["entry"]) else "original_exit_already_present"
+                observed_entry=datetime.date.fromisoformat(a)
+                if (gate=="original_entry_missing" and terms.identity==holdings[t]
+                    and (terms.effective<observed_entry or
+                         terms.effective==observed_entry and terms.effective_before_open)):
+                    # A live exchange fill cannot exist after verified conversion.
+                    # Statistics only; do not silently replace entry with cash.
+                    gate="original_entry_after_common_share_termination"
+                    no_market_entry_count+=1
                 cash_gates[f"{terms.public_ticker or t}:{gate}"]+=1
                 continue
             value=check_cash_exit(db,datetime.date.fromisoformat(a),datetime.date.fromisoformat(b),
@@ -516,7 +525,8 @@ def main():
       "warnings":["Current metadata; primary share class, historical exchange and financial versions not certified.","Delisting/absence or extreme return blocks affected months; no fabricated or skipped-month compounding.","No French risk-free series yet; Sharpe withheld. Excludes costs."],
       "gapReasons":dict(collections.Counter(x["reason"] for x in gaps)),
       "missingExecutionDetail":dict(missing_detail),"longestSegmentDiagnostic":diagnostic,
-      "missingEntryDiagnostics":dict(missing_entry_gates),
+      "missingEntryDiagnostics":{**dict(missing_entry_gates),
+        "verifiedNoTradableShareAtOriginalEntry":no_market_entry_count},
       "alternativeDiagnostics":{**{k:diagnostic_counts[k] for k in ("audited","completeMonthEndPairs","anyActionLead","acquisitionLead","monthEndPairAndActionLead")},
           "method":"Same selected holdings at exact market month ends; no inferred terminal prices or settlement. Action records are leads only. Neither is counted as an execution repair."},
       "missingReturnSensitivity":missing_sensitivity(sensitivity_rows,expected,keys),

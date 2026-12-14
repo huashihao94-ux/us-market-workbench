@@ -193,6 +193,35 @@ def reviewed_cash_gate(db, t, identity, terms, entry, exit):
         return "other_same_window_action"
     return "return_out_of_bounds_or_unverified"
 
+def exposure_by_strategy(legs, known):
+    sleeves={}
+    for strategy, holdings in legs.items():
+        missing=sum(h["weight"] for h in holdings if h["ticker"] not in known)
+        contribution=sum(h["weight"]*known[h["ticker"]] for h in holdings if h["ticker"] in known)
+        sleeves[strategy]=(contribution,missing)
+    for strategy, members in (("dual",("value","lowvol")),("triple",("value","momentum","lowvol"))):
+        sleeves[strategy]=tuple(sum(sleeves[m][i] for m in members)/len(members) for i in (0,1))
+    return sleeves
+
+def missing_sensitivity(rows, expected, keys):
+    """Fixed-weight what-if outcomes, never used by the formal execution path."""
+    note="Hypothetical missing-position returns, not realized backtest returns, confidence limits or a recommendation. Gross, no trading costs."
+    if [r["month"] for r in rows]!=expected:
+        return {"state":"incomplete","availableMonths":len(rows),"expectedMonths":len(expected),"note":note}
+    result={}
+    for scenario in (-1.,-.2,0.,.2,1.):
+        series=[{"month":r["month"],"returns":{k:base+weight*scenario
+                 for k,(base,weight) in r["exposure"].items()}} for r in rows]
+        result[str(scenario)]={k:{metric:v for metric,v in stat.items() if metric in ("cagr","maxDrawdown")}
+                              for k,stat in metrics(series,keys).items()}
+    exposure={}
+    for k in keys:
+        values=[r["exposure"][k][1] for r in rows]
+        affected=[w for w in values if w>1e-12]
+        exposure[k]={"monthsAffected":len(affected),"meanWeightInAffectedMonths":statistics.mean(affected) if affected else 0.,
+                     "maxWeightInAnyMonth":max(values,default=0.)}
+    return {"state":"scenario_only","months":len(rows),"exposure":exposure,"scenarios":result,"note":note}
+
 def main():
     root=pathlib.Path(sys.argv[1]);restore(root/"joined.enc",root/"joined.parquet")
     db=duckdb.connect();db.execute("SET memory_limit='3GB'");db.execute("SET threads=2")
@@ -211,6 +240,7 @@ def main():
     reviewed=reviewed_closings(db)
     settled=[]
     cash_gates=collections.Counter()
+    sensitivity_rows=[]
     db.execute("CREATE TEMP TABLE benchmark AS SELECT date,try_cast(closeadj AS DOUBLE) AS p FROM funds WHERE ticker='SPY'")
     history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall()}
     # The joined feature export starts in December 1999. The first 2000
@@ -279,6 +309,15 @@ def main():
                 alias_resolutions.append({"month":month,"ticker":t,"permaticker":holdings[t],
                    "archive_ticker":ex["ticker"],"entry_date":a,"exit_date":b,
                    "method":"same share class, both dates on one adjusted source series"})
+        # Only actual accepted trade quotes plus independently reviewed cash enter known returns.
+        known={t:(validated_cash[t] if t in validated_cash else executions[t]["exit"]/executions[t]["entry"]-1)
+               for t in tickers if t not in missing}
+        spy_pair=dict(db.execute("SELECT date,p FROM benchmark WHERE date IN (?,?)",[a,b]).fetchall())
+        if (all(math.isfinite(v) and -1<=v<=2 for v in known.values())
+            and positive(spy_pair.get(a)) and positive(spy_pair.get(b))):
+            exposure=exposure_by_strategy(legs,known)
+            exposure["SPY"]=(spy_pair[b]/spy_pair[a]-1,0.)
+            sensitivity_rows.append({"month":month,"exposure":exposure})
         if missing:
             alternate=compare_month_end(db,{t:holdings[t] for t in missing},
                                         month_ends.get(signal),month_ends.get(month))
@@ -334,6 +373,7 @@ def main():
       "missingExecutionDetail":dict(missing_detail),"longestSegmentDiagnostic":diagnostic,
       "alternativeDiagnostics":{**{k:diagnostic_counts[k] for k in ("audited","completeMonthEndPairs","anyActionLead","acquisitionLead","monthEndPairAndActionLead")},
           "method":"Same selected holdings at exact market month ends; no inferred terminal prices or settlement. Action records are leads only. Neither is counted as an execution repair."},
+      "missingReturnSensitivity":missing_sensitivity(sensitivity_rows,expected,keys),
       "verifiedCashCases":settled,"cashValidationGates":dict(cash_gates), "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
     print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps")}),flush=True)

@@ -49,7 +49,7 @@ def closing_filings(cik, event, records):
     return sorted(set(results))
 
 
-PROVEN_CIKS = {"0000055067"}
+PROVEN_CIKS = {"0000055067", "0001043604", "0000098246", "0001390844"}
 
 def main(root):
     restore(root / "replay.enc", root / "replay.json")

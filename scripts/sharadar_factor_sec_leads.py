@@ -6,6 +6,7 @@ import pathlib
 import re
 import sys
 import time
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
@@ -50,7 +51,8 @@ def closing_filings(cik, event, records):
 def main(root):
     restore(root / "replay.enc", root / "replay.json")
     anomalies = json.loads((root / "replay.json").read_text())["anomalyRecords"]
-    report = {"originalCases": len(anomalies), "filingCandidates": [], "secLookupUnavailable":0,
+    report = {"originalCases": len(anomalies), "filingCandidates": [], "secLookupUnavailable":0, "secErrorCounts":{},
+              "publicIssuerLookup":None,
               "note": "Public SEC filings to review. No payout or case is certified by this scan."}
     if len(anomalies) != 64:
         raise ValueError("unexpected baseline anomaly count")
@@ -102,8 +104,17 @@ def main(root):
                 public_links.append(min(matches)[1])
             if len(set(public_links)) >= 4:
                 break
-        except Exception:
-            report["secLookupUnavailable"] += 1
+        except Exception as exc:
+            error = f'HTTP {exc.code}' if isinstance(exc, HTTPError) else type(exc).__name__
+            report['secErrorCounts'][error] = report['secErrorCounts'].get(error,0) + 1
+            report['secLookupUnavailable'] += 1
+            if isinstance(exc, HTTPError) and exc.code in (403, 429):
+                break
+    if not public_links and candidates:
+        # Preserve an official public issuer directory link only, not dates,
+        # archive prices, vendor-specific identifiers or the private shortlist.
+        _, cik = max(candidates)
+        report['publicIssuerLookup'] = f'https://data.sec.gov/submissions/CIK{cik}.json'
     report["filingCandidates"] = list(dict.fromkeys(public_links))[:4]
     report["cashLeadsWithUnambiguousCik"] = len(candidates)
     print(json.dumps(report), flush=True)

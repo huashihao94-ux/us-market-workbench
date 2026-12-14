@@ -5,7 +5,7 @@ import pathlib,sys,json,datetime,statistics,math,re,collections,traceback
 import duckdb
 from sharadar_private_read import restore,attach,encrypt_output
 from sharadar_factor_preview import num,positive,capped,ranks
-from sharadar_factor_cash_exit import ReviewedClosing,check_cash_exit
+from sharadar_factor_cash_exit import CASH_EVENTS,ReviewedClosing,check_cash_exit
 from sharadar_factor_sec_leads import cik_from_sec_url
 
 def select(rows,history,asof):
@@ -153,12 +153,45 @@ def reviewed_closings(db):
         JOIN tickers m ON trim(m.ticker)=i.ticker AND trim(m.permaticker)=i.id
         WHERE i.ticker='K' AND lower(m."table") IN ('stocks','sep','sharadar/sep')""").fetchall()
     ids={id for id,url in rows if cik_from_sec_url(url)=="0000055067"}
-    if len(rows)!=1 or len(ids)!=1:
+    if len(ids)!=1 or any(cik_from_sec_url(url)!="0000055067" for _,url in rows):
         return {}
     identity=next(iter(ids))
     return {"K":ReviewedClosing("K",identity,
         datetime.date(2025,12,10),datetime.date(2025,12,11),83.50,
         "https://www.sec.gov/Archives/edgar/data/55067/000119312525315130/d90636d8k.htm")}
+
+def reviewed_cash_gate(db, t, identity, terms, entry, exit):
+    """Safe reason codes only; no archive observations leave the replay."""
+    if identity!=terms.identity:
+        return "different_share_class"
+    a,b=map(datetime.date.fromisoformat,(entry,exit))
+    if not (a<=terms.last_trade<terms.effective<b):
+        return "not_in_original_holding_window"
+    if db.execute("SELECT last_date FROM execution_identity WHERE ticker=? AND id=? AND first_date<=?",
+        [t,identity,a]).fetchall()!=[(terms.last_trade,)]:
+        return "final_date_or_identity_mismatch"
+    rows=db.execute("""SELECT try_cast(date AS DATE),try_cast(closeadj AS DOUBLE),
+        try_cast(closeunadj AS DOUBLE) FROM stocks
+        WHERE ticker=? AND try_cast(date AS DATE) IN (?,?)""",[t,a,terms.last_trade]).fetchall()
+    quotes={day:(p,q) for day,p,q in rows}
+    if len(quotes)!=len(rows) or set(quotes)!={a,terms.last_trade}:
+        return "missing_or_duplicate_required_quotes"
+    if not all(positive(p) and math.isfinite(p) for p in
+        (quotes[a][0],*quotes[terms.last_trade])):
+        return "invalid_required_quote"
+    actions=db.execute("""SELECT try_cast(date AS DATE), lower(trim(action)),try_cast(value AS DOUBLE)
+        FROM actions WHERE trim(ticker)=? AND try_cast(date AS DATE) BETWEEN ? AND ?""",
+        [t,terms.last_trade,b]).fetchall()
+    cash=[(day,v) for day,code,v in actions if code=="acquisitioncash"]
+    if len(cash)!=1:
+        return "cash_action_count_mismatch"
+    if cash[0][0]!=terms.last_trade:
+        return "cash_action_last_trade_mismatch"
+    if cash[0][1] is None or not math.isclose(cash[0][1],terms.amount_usd,rel_tol=0,abs_tol=.0001):
+        return "cash_amount_mismatch"
+    if any(code not in CASH_EVENTS for _,code,_ in actions):
+        return "other_same_window_action"
+    return "return_out_of_bounds_or_unverified"
 
 def main():
     root=pathlib.Path(sys.argv[1]);restore(root/"joined.enc",root/"joined.parquet")
@@ -176,7 +209,7 @@ def main():
         UNION SELECT max(date) AS d FROM funds WHERE ticker='SPY' GROUP BY substr(date,1,7)""")
     prepare_execution_identity(db)
     reviewed=reviewed_closings(db)
-    settled=[]
+    settled=[]\n    cash_gates=collections.Counter()
     db.execute("CREATE TEMP TABLE benchmark AS SELECT date,try_cast(closeadj AS DOUBLE) AS p FROM funds WHERE ticker='SPY'")
     history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall()}
     # The joined feature export starts in December 1999. The first 2000
@@ -291,7 +324,7 @@ def main():
       "missingExecutionDetail":dict(missing_detail),"longestSegmentDiagnostic":diagnostic,
       "alternativeDiagnostics":{**{k:diagnostic_counts[k] for k in ("audited","completeMonthEndPairs","anyActionLead","acquisitionLead","monthEndPairAndActionLead")},
           "method":"Same selected holdings at exact market month ends; no inferred terminal prices or settlement. Action records are leads only. Neither is counted as an execution repair."},
-      "verifiedCashCases":settled, "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
+      "verifiedCashCases":settled,"cashValidationGates":dict(cash_gates), "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
     print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps")}),flush=True)
 if __name__=="__main__":

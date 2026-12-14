@@ -158,8 +158,8 @@
     },
     "801790.SI": {
       "name": "非银金融",
-      "rows": 101,
-      "entryDates": 101,
+      "rows": 100,
+      "entryDates": 100,
       "exitDates": 9,
       "earliest": "19930426",
       "failedFlags": []
@@ -184,7 +184,7 @@
       "name": "建筑装饰",
       "rows": 228,
       "entryDates": 228,
-      "exitDates": 58,
+      "exitDates": 59,
       "earliest": "19931018",
       "failedFlags": []
     },
@@ -270,11 +270,11 @@
     }
   },
   "listing": {
-    "L": 5583,
-    "D": 346,
+    "L": 5582,
+    "D": 347,
     "P": 0
   },
-  "generatedAt": "2026-12-11T20:33:43.504667+08:00",
+  "generatedAt": "2026-12-14T20:49:41.963030+08:00",
   "issues": [
     "chinext100 2026-12: No monthly observations",
     "star50 2026-12: No monthly observations"

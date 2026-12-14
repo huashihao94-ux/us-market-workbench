@@ -117,6 +117,28 @@ def resolve_execution(db, holdings, entry, exit):
                                else "no_complete_same_identity_series")}
     return resolved
 
+def classify_missing_entry(db, ticker, identity, entry):
+    """Aggregate only; another quote is a research lead, not an assumed fill."""
+    aliases=db.execute("""
+        SELECT count(*) FROM execution_prices WHERE id=? AND date=? AND ticker<>?
+        """,[identity,entry,ticker]).fetchone()[0]
+    if aliases:
+        return "one_same_identity_alias_has_quote" if aliases==1 else "multiple_same_identity_alias_quotes"
+    rows=db.execute("""
+        SELECT count(*),count(*) FILTER (WHERE isfinite(try_cast(closeadj AS DOUBLE))
+            AND try_cast(closeadj AS DOUBLE)>0)
+        FROM stocks WHERE ticker=? AND date=?
+        """,[ticker,entry]).fetchone()
+    count,valid=rows
+    if count>1:
+        return "multiple_original_quote_rows"
+    if valid:
+        return "original_quote_blocked_by_identity_or_lifecycle"
+    if count:
+        return "invalid_original_adjusted_quote"
+    return "no_original_archive_quote"
+
+
 def compare_month_end(db, holdings, signal_end, holding_end):
     """Check exact month-end pairs only; a terminal quote is not settlement."""
     if not signal_end or not holding_end or signal_end >= holding_end:
@@ -348,6 +370,7 @@ def main():
     keys=["value","momentum","lowvol","dual","triple","SPY"]
     result=[];gaps=[];selection_count=0;missing_detail=collections.Counter(); anomaly_records=[]; alias_resolutions=[]
     diagnostic_counts=collections.Counter()
+    missing_entry_gates=collections.Counter()
     dates=db.execute("SELECT DISTINCT month,date FROM joined WHERE month BETWEEN '2000-06' AND '2026-05' ORDER BY month").fetchall()
     def ym(i):return f"{i//12:04d}-{i%12+1:02d}"
     for signal,asof in dates:
@@ -422,6 +445,8 @@ def main():
                 diagnostic_counts["acquisitionLead"]+=int(any(e["action"].startswith("acquisition") for e in events))
                 diagnostic_counts["monthEndPairAndActionLead"]+=int(t in alternate and bool(events))
                 entry=positive(executions[t]["entry"]);exit=positive(executions[t]["exit"])
+                if not entry:
+                    missing_entry_gates[classify_missing_entry(db,t,holdings[t],a)]+=1
                 missing_detail["entry_and_exit" if not entry and not exit else "entry_only" if not entry else "exit_only"]+=1
                 identities=[{"permaticker":h.get("permaticker"),"name":h.get("name"),"leg":leg} for leg,holdings in legs.items() for h in holdings if h["ticker"]==t]
                 nearby=db.execute("SELECT date,try_cast(closeadj AS DOUBLE) FROM stocks WHERE ticker=? AND date BETWEEN ? AND ? ORDER BY date",[t,(datetime.date.fromisoformat(a)-datetime.timedelta(days=14)).isoformat(),(datetime.date.fromisoformat(b)+datetime.timedelta(days=14)).isoformat()]).fetchall()
@@ -464,6 +489,7 @@ def main():
       "warnings":["Current metadata; primary share class, historical exchange and financial versions not certified.","Delisting/absence or extreme return blocks affected months; no fabricated or skipped-month compounding.","No French risk-free series yet; Sharpe withheld. Excludes costs."],
       "gapReasons":dict(collections.Counter(x["reason"] for x in gaps)),
       "missingExecutionDetail":dict(missing_detail),"longestSegmentDiagnostic":diagnostic,
+      "missingEntryDiagnostics":dict(missing_entry_gates),
       "alternativeDiagnostics":{**{k:diagnostic_counts[k] for k in ("audited","completeMonthEndPairs","anyActionLead","acquisitionLead","monthEndPairAndActionLead")},
           "method":"Same selected holdings at exact market month ends; no inferred terminal prices or settlement. Action records are leads only. Neither is counted as an execution repair."},
       "missingReturnSensitivity":missing_sensitivity(sensitivity_rows,expected,keys),

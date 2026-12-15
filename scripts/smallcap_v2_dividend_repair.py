@@ -1,10 +1,7 @@
 """Recompute first A-share rebalance with explicitly resolved cash terms only."""
 from collections import Counter, defaultdict
-from contextlib import redirect_stdout, redirect_stderr
-import io
 import json
 import math
-import os
 from pathlib import Path
 import sys
 import time
@@ -75,6 +72,7 @@ class DividendOverlay:
         return records()
 
 def fixtures():
+    from smallcap_v2_dividend_notice import certifies
     stamp=pd.Timestamp("2013-12-31").date()
     a=dict(ts_code="fixture",end_date="20121231",record_date="20130708",ex_date="20130709",
            imp_ann_date="20130701",div_proc="实施",cash_div_tax=0,cash_div=0,
@@ -87,10 +85,14 @@ def fixtures():
     assert certified_kind(dict(a,pay_date="20130710",cash_div_tax=0.2),stamp)=="cash"
     assert correction(a,[a,dict(a,cash_div=0.1)],stamp)==(None,None)
     assert correction(a,[dict(a,ex_date="20130710")],stamp)==(None,None)
-    print('{"dividendRepairFixtures":8}',flush=True)
+    t="公司不派发现金红利，每10股转增3股。股权登记日2013年7月8日，除权除息日2013年7月9日。"
+    assert certifies(t,a)
+    assert not certifies(t.replace("7月9日","7月10日"),a)
+    assert not certifies(t+"另派发现金红利0.50元。",a)
+    print('{"dividendRepairFixtures":11}',flush=True)
 
 def main(root):
-    import tushare as ts
+    from smallcap_v2_dividend_notice import build_session, verify
     market=open_shards(root,"market","market_2014")
     finance=open_shards(root,"finance_old","finance_new")
     archive=open_shards(root,"dividend_old","dividend_new")
@@ -109,35 +111,23 @@ def main(root):
             if row["ts_code"] in missing and term_failures(row,stamp)[0]:
                 focus[row["ts_code"]].append(row)
     assert len(focus)==15 and sum(map(len,focus.values()))==15,"unexpected historical cohort"
-    token=os.environ.get("TUSHARE_TOKEN")
-    if not token:
-        raise ValueError("existing dividend permission unavailable")
-    pro=ts.pro_api(token)
+    # Exact-code vendor lookup already returned no explicit pretax cash for all 15.
+    # Use the original delimited cohort but query only public notice dates, not securities.
     patch={}
     counts=Counter()
-    for code,rows in sorted(focus.items()):
-        try:
-            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                events=pro.dividend(ts_code=code,fields=FIELDS)
-        except Exception:
-            counts["providerError"]+=1
-            break
-        counts["queried"]+=1
-        if events is None or len(events)>=2000:
-            counts["unverifiableQuery"]+=1
-            continue
-        exact=events.to_dict("records")
-        for old in rows:
-            kind,new=correction(old,exact,stamp)
-            if kind:
-                patch[identity(old)]=(kind,new)
-                counts[kind]+=1
-            else:
-                counts["unresolved"]+=1
-                matches=[r for r in exact if identity(r)==identity(old)]
-                if matches and all(finite(r.get("cash_div_tax")) is None for r in matches):
-                    counts["noExplicitPretaxCash"]+=1
-        time.sleep(1.2)
+    cache={}
+    with build_session() as session:
+        for rows in focus.values():
+            for old in rows:
+                try:
+                    result=verify(session,cache,old)
+                except Exception:
+                    counts["officialNoticeQueryError"]+=1
+                    continue
+                counts[result]+=1
+                if result=="stock_only":
+                    patch[identity(old)]=(result,old)
+                time.sleep(0.6)
     repaired=archived_dividend_smoke(market,DividendOverlay(archive,patch),caps=caps,signal=stamp,
         certified_stock_only={key for key,(kind,_) in patch.items() if kind=="stock_only"})
     print(json.dumps({"januaryDividendRepair":{"targetIssuers":len(focus),"evidence":dict(counts),

@@ -1,0 +1,136 @@
+name: A-share independently check remaining 2013 dividends
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-smallcap-offline]
+    paths:
+      - '.github/workflows/smallcap-v2-dividend-remaining-bao.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  archive-audit:
+    if: github.ref == 'refs/heads/dot/a-smallcap-offline'
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography beautifulsoup4 baostock
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Cross-check 2013 implemented cash terms against independent sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="$1" dest="$2" id
+            gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.name==\"$name\" and .expired==false) | [.created_at,.id] | @tsv" > "$root/checkpoints"
+            id=$(sort -r "$root/checkpoints" | head -1 | cut -f2)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$dest"
+            test -s "$dest"
+          }
+          restore_named private-v2-bulk-market-2007-2013 "$root/market.enc"
+          restore_named private-v2-bulk-finance-2007-2011 "$root/finance_old.enc"
+          restore_named private-v2-bulk-finance-2012-2016 "$root/finance_new.enc"
+          restore_named private-v2-bulk-dividend-2007-2011 "$root/dividend_old.enc"
+          restore_named private-v2-bulk-dividend-2012-2016 "$root/dividend_new.enc"
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          PYTHONPATH=scripts timeout 840s python - "$root" <<'PY'
+          from collections import Counter
+          from contextlib import redirect_stdout, redirect_stderr
+          import io
+          import json
+          import socket
+          import sys
+          from pathlib import Path
+          
+          import pandas as pd
+          import re
+          import threading
+          import time
+          import requests
+          from smallcap_v2_dividend_audit import term_failures
+          from smallcap_v2_dividend_repair import finite
+          from smallcap_v2_factors import REQUIRED
+          from smallcap_v2_offline_audit import archived_universe_smoke, archived_dividend_smoke, real_financial_feature_smoke
+          from smallcap_v2_warmup import open_shards, positive, official_session_days
+          import re
+          
+          root=Path(sys.argv[1])
+          m=open_shards(root,"market")
+          f=open_shards(root,"finance_old","finance_new")
+          d=open_shards(root,"dividend_old","dividend_new")
+          signal=pd.Timestamp("2013-12-31").date()
+          pool=archived_universe_smoke(m,root/"metadata.enc.json",mark="20131231",for_candidates=True)
+          frame=real_financial_feature_smoke(f,m,pool=pool,signal=signal)
+          caps={c:v for c,v in zip(frame.code,frame.MC) if positive(v)}
+          known=archived_dividend_smoke(m,d,caps=caps,signal=signal)
+          eligible=set(frame.loc[frame[[x for x in REQUIRED if x!="D"]].notna().all(axis=1),"code"])
+          missing=eligible-set(known)
+          focus=[row for raw, in d.execute("SELECT raw FROM source_data WHERE endpoint='dividend' AND query_key>? AND query_key<=?",("20121231","20131231"))
+                 for row in json.loads(raw) if row["ts_code"] in missing and term_failures(row,signal)[0]]
+          if len(focus)!=15:
+              raise ValueError("expected 15 original events")
+          iso=lambda x: pd.Timestamp(x).strftime("%Y-%m-%d")
+          from bs4 import BeautifulSoup
+          from concurrent.futures import ThreadPoolExecutor
+          import re
+          
+          officially_checked={row["ts_code"] for row in focus}
+          todo=sorted(missing-officially_checked)
+          if len(todo)!=182:
+              raise ValueError("unexpected unresolved first-signal count")
+          import baostock as bs
+          socket.setdefaulttimeout(6)
+          counts=Counter()
+          try:
+              with redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
+                  login=bs.login()
+          except Exception:
+              login=None
+          if login is None or login.error_code!="0":
+              counts["loginFailed"]=1
+          else:
+              for fullcode in todo:
+                  num,market=fullcode.split(".")
+                  code=market.lower()+"."+num
+                  try:
+                      with redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
+                          rs=bs.query_dividend_data(code=code,year="2013",yearType="operate")
+                          data=rs.get_data() if rs.error_code=="0" else None
+                  except Exception:
+                      data=None
+                  if data is None:
+                      counts["queryFailed"]=1
+                      break
+                  counts["queried"]+=1
+                  frame=data.to_dict("records")
+                  rows=[a for a in frame if a.get("code")==code and all(
+                      re.fullmatch(r"\d{4}-\d{2}-\d{2}",str(a.get(k,"")))
+                      for k in ("dividPlanDate","dividRegistDate","dividOperateDate")) and
+                      a["dividPlanDate"]<=a["dividRegistDate"]<=a["dividOperateDate"] and
+                      "2013-01-01"<=a["dividOperateDate"]<="2013-12-31"]
+                  if not frame:
+                      counts["emptyNotProofOfZero"]+=1
+                  elif not rows:
+                      counts["responseWithoutDatedImplementedEvent"]+=1
+                  elif any((finite(x.get("dividCashPsBeforeTax")) or 0.)>0 for x in rows):
+                      counts["positivePretaxCashLead"]+=1
+                  elif all(finite(x.get("dividCashPsBeforeTax"))==0 for x in rows):
+                      counts["documentedZeroEventsNotAnnualCertificate"]+=1
+                  else:
+                      counts["datedEventWithMissingCash"]+=1
+                  time.sleep(.15)
+          print(json.dumps({"remainingBaoDividendScan":{"targetIssuers":len(todo),"evidence":dict(counts),
+              "archiveChanged":False,"absencePromotedToZero":False}}),flush=True)
+          PY

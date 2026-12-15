@@ -436,6 +436,8 @@ def main(root):
     }
     share_gate={}
     fraction_model={}
+    ipalco_receipt={}
+
     _check_fraction_cash_math()
     def raw_quote_value(symbol, day):
         p=db.execute("""SELECT try_cast(closeunadj AS DOUBLE) FROM stocks
@@ -536,7 +538,25 @@ def main(root):
                 if complete and entry_quote and exit_quote and gates["matchingAcquisitionRatio"]==1 and gates["predecessorOtherEconomicEvents"]==0 and all(t=="acquisitionof" for t, in succ_actions):
                     average=sum(v for _,v in p[5:25])/20
                     fraction_model[name]=fraction_cash_sensitivity(entry_quote,exit_quote,average)
+                    # Agreement annex: $25 divided by the specified average,
+                    # subject to a $31.50 minimum denominator. This verifies the
+                    # pricing window independently, not any actual lot.
+                    implied=25/max(average,31.50)
+                    ipalco_receipt={
+                        "windowReproducesPublishedRatioAtThreeDecimals":abs(implied-ratio)<.0005,
+                        "singleGapMonth":month_counts[row["month"]]==1,
+                        "successorQuoteExistsAtOriginalExit":True,
+                        "wholeShareInterestAndCashInLieuLegallyAriseAtEffectiveTime":True,
+                        "physicalCertificateProcessRequiresSurrender":True,
+                        "brokerCreditOrOriginalLotVerified":False,
+                        "eligibleForStrictPromotion":False,
+                        "sources":[
+                            "https://www.sec.gov/Archives/edgar/data/874761/000091205700039913/s-4-a.txt",
+                            "https://www.sec.gov/Archives/edgar/data/728391/000095010302000333/apr0202_s4.txt"
+                        ],
+                    }
         share_gate[name]=dict(gates)
+    report["ipalcoSettlementTimingAudit"]=ipalco_receipt
     # Separate realized aggregate cash-flow evidence from exact per-share receipt.
     # The June statement is common only; the audited split-period line combines
     # common and preferred, so an apparent tie is corroboration, not attribution.

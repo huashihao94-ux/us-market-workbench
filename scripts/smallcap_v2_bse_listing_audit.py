@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import re
 import sys
+from html.parser import HTMLParser
+from urllib.request import Request, urlopen
 from smallcap_v2_warmup import listing_payload
 from smallcap_v2_offline_audit import date_or_none
 
@@ -39,13 +41,80 @@ def listing_audit(rows):
     return {"totalBSECodedNames":len(symbols),"prefixCounts":dict(prefixes),"datedRawListingScope":data,
             "earliestDatesNotProvenBSEAdmission":True,"unifiedIdentityNotYetVerified":True}
 
+class TableRows(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows=[]
+        self.row=None
+        self.cell=None
+
+    def handle_starttag(self, tag, attrs):
+        if tag=="tr":
+            self.row=[]
+        elif tag in ("td","th") and self.row is not None:
+            self.cell=[]
+
+    def handle_data(self,data):
+        if self.cell is not None:
+            self.cell.append(data)
+
+    def handle_endtag(self,tag):
+        if tag in ("td","th") and self.row is not None and self.cell is not None:
+            self.row.append("".join(self.cell).strip())
+            self.cell=None
+        elif tag=="tr" and self.row is not None:
+            self.rows.append(self.row)
+            self.row=self.cell=None
+
+def parse_crosswalk(html, expected):
+    parser=TableRows()
+    parser.feed(html)
+    result={}
+    reverse=set()
+    for row in parser.rows:
+        if len(row)!=5 or not row[0].isdigit():
+            continue
+        _,name,stamp,old,new=row
+        if not (name and re.fullmatch(r"\d{4}[-/]\d\d?[-/]\d\d?",stamp)
+                and re.fullmatch(r"[48]\d{5}",old) and re.fullmatch(r"920\d{3}",new)):
+            continue
+        if old in result or new in reverse:
+            raise ValueError("duplicate security mapping")
+        result[old]=new
+        reverse.add(new)
+    if len(result)!=expected:
+        raise ValueError("unexpected count in official source")
+    return result
+
+def crosscheck(rows):
+    # Reference-only, no vendor credentials sent to the exchange.
+    url="https://www.bse.cn/service/code_mapping.html"
+    try:
+        with urlopen(Request(url,headers={"User-Agent":"Mozilla/5.0 Public market-data validation"}),timeout=12) as response:
+            if response.geturl()!=url:
+                raise ValueError("unexpected source URL")
+            raw=response.read(3_000_001)
+            if len(raw)>3_000_000:
+                raise ValueError("oversize mapping")
+            html=raw.decode(response.headers.get_content_charset() or "utf-8")
+        mapping=parse_crosswalk(html,248)
+    except (ValueError, OSError, LookupError) as error:
+        return {"source":url,"errorType":type(error).__name__,"validated":False}
+    codes={x["ts_code"].split(".")[0] for x in rows if re.fullmatch(r"\d{6}\.BJ",x.get("ts_code") or "")}
+    return {"source":url,"validated":True,"pairs":len(mapping),"oldOnly":sum(a in codes and b not in codes for a,b in mapping.items()),
+            "newOnly":sum(b in codes and a not in codes for a,b in mapping.items()),
+            "bothOldAndNew":sum(a in codes and b in codes for a,b in mapping.items()),
+            "neither":sum(a not in codes and b not in codes for a,b in mapping.items()),
+            "verifiedAdmissionsOrQuoteBridges":False}
+
 def main(path):
     rows=listing_payload(Path(path))
     check=listing_audit([{"ts_code":"830111.BJ","list_date":"20200101"},{"ts_code":"830222.BJ","list_date":"20211116"}])
     assert check["datedRawListingScope"]["2021-11-12"]=={}
     assert check["datedRawListingScope"]["2021-11-15"]["unique"]==1
     assert check["datedRawListingScope"]["2021-11-30"]["unique"]==2
-    print(json.dumps({"bseExistingListingEvidence":listing_audit(rows)}),flush=True)
+    assert parse_crosswalk("<tr><td>1</td><td>样例</td><td>2020/7/27</td><td>831010</td><td>920010</td></tr>",1)=={"831010":"920010"}
+    print(json.dumps({"bseExistingListingEvidence":listing_audit(rows),"bseOfficialCrosswalk":crosscheck(rows)}),flush=True)
 
 if __name__=="__main__":
     main(sys.argv[1])

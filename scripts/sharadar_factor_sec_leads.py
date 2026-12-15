@@ -393,6 +393,8 @@ def main(root):
     # distributions without primary payment evidence. No successor is assumed.
     merger_groups = Counter()
     transfer_leads = set()
+    independent_close_leads=set()
+    independent_close_counts=Counter()
     for row in anomalies:
         if not row["entry_present"] or row["exit_present"]:
             continue
@@ -409,6 +411,30 @@ def main(root):
         cash={"acquisitioncash","acquisitionelectcash"}&types
         if not stock:
             merger_groups["cash_only_action" if cash else "no_explicit_cash_or_stock_action"]+=1
+            if not cash and month_counts[row["month"]]==1:
+                independent_close_counts["singleGapNoExplicitConsideration"]+=1
+                issuer=db.execute("""SELECT DISTINCT secfilings,try_cast(lastpricedate AS DATE)
+                    FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep')
+                    AND trim(ticker)=? AND trim(permaticker)=?""",
+                    [row["ticker"],next(iter(ids))]).fetchall()
+                ciks={cik_from_sec_url(url) for url,_ in issuer}
+                stamps={d for _,d in issuer}
+                if len(ciks)!=1 or None in ciks or len(stamps)!=1 or None in stamps:
+                    independent_close_counts["issuerOrLastDateUnresolved"]+=1
+                    continue
+                final=next(iter(stamps))
+                if not row["entry_date"]<=final.isoformat()<=row["exit_date"]:
+                    independent_close_counts["lastQuoteOutsideHoldingWindow"]+=1
+                    continue
+                entry=db.execute("""SELECT try_cast(closeunadj AS DOUBLE) FROM stocks
+                    WHERE trim(ticker)=? AND try_cast(date AS DATE)=try_cast(? AS DATE)""",
+                    [row["ticker"],row["entry_date"]]).fetchall()
+                if not (len(entry)==1 and entry[0][0] is not None and
+                        math.isfinite(entry[0][0]) and entry[0][0]>0):
+                    independent_close_counts["unverifiedRawEntry"]+=1
+                    continue
+                independent_close_counts["verifiedEntryAndIssuerOnly"]+=1
+                independent_close_leads.add((final,next(iter(ciks))))
             continue
         if cash or any(x.endswith("electstock") for x in stock):
             merger_groups["stock_and_cash_or_election"]+=1
@@ -438,6 +464,12 @@ def main(root):
             continue
         merger_groups["stock_action_public_research_leads"]+=1
         transfer_leads.add((month_counts[row["month"]]==1,event,next(iter(ciks))))
+    report["independentClosingSearch"]={
+        "counts":dict(independent_close_counts),
+        "latestPublicIssuerDirectories":[f"https://data.sec.gov/submissions/CIK{cik}.json"
+            for cik in list(dict.fromkeys(cik for _,cik in sorted(independent_close_leads,reverse=True)))[:5]],
+        "noAssumedTerminalConsideration":True,
+    }
     report["terminalActionGroups"]=dict(merger_groups)
     report["stockTransferPublicDirectory"]=[f"https://data.sec.gov/submissions/CIK{cik}.json"
                        for cik in list(dict.fromkeys(cik for _,_,cik in sorted(transfer_leads, reverse=True)))[:5]]

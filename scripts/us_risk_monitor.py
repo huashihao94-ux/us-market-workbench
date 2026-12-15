@@ -108,6 +108,19 @@ def monitor(histories,prior=None):
     safe("curve2y",lambda:macro("T10Y2Y","FRED T10Y2Y","daily"))
     safe("curve3m",lambda:macro("T10Y3M","FRED T10Y3M","daily"))
     safe("treasury2y",lambda:macro("DGS2","Federal Reserve H.15 / FRED DGS2","daily"))
+    def curve5y2y():
+        # Only subtract yields from the same observation date; never forward-fill.
+        short=result.get("treasury2y",{})
+        if not short or short.get("stale"):
+            raise ValueError("Fresh DGS2 required")
+        a=fred_series("DGS5")
+        b={x["d"]:x["v"] for x in short["history"]}
+        rows=[(d,round(v-b[d],4)) for d,v in a if d in b]
+        if not rows or rows[-1][0]!=a[-1][0] or rows[-1][0]!=short["asof"]:
+            raise ValueError("DGS5/DGS2 latest observation dates differ")
+        return dict(asof=rows[-1][0],value=rows[-1][1],history=packed(rows),
+                    percentile=percentile(rows),source="Federal Reserve H.15 / FRED DGS5 minus DGS2",frequency="daily")
+    safe("curve5y2y",curve5y2y)
     try:rf=fred_series("DGS3MO")
     except Exception as e:
         result["errors"].append("risk-free: "+str(e)[:160]);rf=[]

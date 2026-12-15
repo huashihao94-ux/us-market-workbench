@@ -469,7 +469,7 @@ def archived_volatility_smoke(market, codes=None, signal="20160630"):
     return {"signal":signal,"start":days[0],"actualReturnWindowSessions":252,"counts":dict(counts),
             "scope":"pricing-formula-only-not-eligible-universe-no-portfolio"}
 
-def archived_dividend_smoke(market, archive, caps=None, signal=None):
+def archived_dividend_smoke(market, archive, caps=None, signal=None, *, certified_stock_only=()):
     """Check one exact ex-date window; archive-only silence is not assumed zero."""
     from collections import Counter, defaultdict
     from datetime import date, timedelta
@@ -498,6 +498,8 @@ def archived_dividend_smoke(market, archive, caps=None, signal=None):
     yields = {}
     by_code=defaultdict(list)
     rejected=set()
+    stock_only=set()
+    certified_stock_only=frozenset(certified_stock_only)
     seen=set()
     max_day_rows=0
     for stamp,raw,n in archive.execute("SELECT query_key,raw,rows FROM source_data WHERE endpoint='dividend' AND query_key>? AND query_key<=?",(token(start),token(signal))):
@@ -513,6 +515,11 @@ def archived_dividend_smoke(market, archive, caps=None, signal=None):
             if code not in known:
                 continue
             counts["cashOrStockEventRowsOnCapUniverse"]+=1
+            ident=tuple(r.get(k) for k in ("ts_code","end_date","record_date","ex_date","imp_ann_date"))
+            if ident in certified_stock_only:
+                stock_only.add(code)
+                counts["attestedStockOnlyEvents"]+=1
+                continue
             rec,pay,ann,period=(date_or_none(r.get(k)) for k in ("record_date","pay_date","imp_ann_date","end_date"))
             try:
                 cash=float(r["cash_div_tax"])
@@ -544,6 +551,8 @@ def archived_dividend_smoke(market, archive, caps=None, signal=None):
             raise ValueError("incomplete dividend window for candidate diagnostic")
         return {"counts":dict(counts),"state":"window_incomplete_no_yields",
                 "scope":"not_a_portfolio_or_verified_no_dividend"}
+    if not (counts['partitionsAtOrAboveProviderRowLimit'] or counts['failedDividendPartitions']):
+        yields.update((code,0.) for code in stock_only-set(by_code)-rejected)
     for code, events in by_code.items():
         if code in rejected:
             continue

@@ -132,6 +132,8 @@ def main(root):
     attach(db, root, "tickers")
     candidates = set()
     month_counts = Counter(row['month'] for row in anomalies)
+    fresh_near_boundary=set()
+    cash_boundary_counts=Counter()
     for row in anomalies:
         if not row["entry_present"] or row["exit_present"]:
             continue
@@ -142,16 +144,31 @@ def main(root):
         identities = {str(v["permaticker"]).strip() for v in row["identities"]}
         if len(identities) != 1 or len(dates) != 1:
             continue
-        meta = db.execute("""SELECT DISTINCT secfilings FROM tickers
+        event = dt.date.fromisoformat(next(iter(dates)))
+        meta = db.execute("""SELECT DISTINCT secfilings,try_cast(lastpricedate AS DATE) FROM tickers
                 WHERE lower("table") IN ('stocks','sep','sharadar/sep') AND trim(ticker)=?
-                AND trim(permaticker)=? AND lastpricedate=?""",
-                [row["ticker"], next(iter(identities)), next(iter(dates))]).fetchall()
-        ciks = {cik_from_sec_url(url) for url, in meta}
+                AND trim(permaticker)=?""", [row["ticker"], next(iter(identities))]).fetchall()
+        all_ciks={cik_from_sec_url(url) for url,_ in meta}
+        price_ends={d for _,d in meta if d is not None}
+        if len(all_ciks)==1 and None not in all_ciks and len(price_ends)==1:
+            lag=(next(iter(price_ends))-event).days
+            if abs(lag)<=3 and month_counts[row["month"]]==1:
+                cash_boundary_counts[str(lag)]+=1
+                cik=next(iter(all_ciks))
+                if lag and cik not in PROVEN_CIKS and cik not in REVIEWED_SEPARATELY and cik!="0001062379":
+                    fresh_near_boundary.add(cik)
+        ciks = {cik_from_sec_url(url) for url, stamp in meta if stamp==event}
         if len(ciks) == 1 and None not in ciks:
             cik = next(iter(ciks))
             if cik not in PROVEN_CIKS and cik not in REVIEWED_SEPARATELY:
                 event = dt.date.fromisoformat(next(iter(dates)))
                 candidates.add((month_counts[row["month"]]==1, event, cik))
+    report["cashClosingBoundarySearch"]={
+        "singleGapUniqueIssuerLastPriceLagsDays":dict(cash_boundary_counts),
+        "additionalPublicIssuerDirectories":[f"https://data.sec.gov/submissions/CIK{cik}.json"
+                                             for cik in sorted(fresh_near_boundary)],
+        "offsetDoesNotProveSettlementOrPromoteCase":True,
+    }
     # Exact dates and class identity only; public directory links do not
     # certify that an entry really traded. Keep private symbols out of logs.
     missing_buy_ciks=set()

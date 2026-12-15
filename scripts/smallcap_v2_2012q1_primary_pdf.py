@@ -18,6 +18,25 @@ NI = re.compile(r"归属于(?:上市公司|母公司)(?:的)?(?:股东|所有者
 ADJ = re.compile(r"扣除非经常性损益")
 AMOUNT = re.compile(r"(?<![\d.,])[-−－]?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}(?![\d.%％])")
 
+# Triage only. These conditions identify a document worth manual review;
+# they never establish an exact current-column value or a production patch.
+def paired_pages(evidence):
+    by_page={}
+    for rec in evidence:
+        row=re.sub(r"\s","",rec["row"])
+        neighbors=re.sub(r"\s","",rec["neighbors"])
+        if rec["periodEvidence"]!="page" or not rec["periodHeaders"]:
+            continue
+        if not re.search(r"单位[：:]?(?:人民币)?(?:万元|千元|元)",neighbors):
+            continue
+        if not re.search(r"本报告期|本期金额|本期数|本季度",neighbors):
+            continue
+        if NI.search(row) and not ADJ.search(row):
+            by_page.setdefault(rec["page"],set()).add("NI")
+        if ADJ.search(row) and "净利润" in row:
+            by_page.setdefault(rec["page"],set()).add("AP")
+    return sorted(p for p,kinds in by_page.items() if kinds=={"NI","AP"})
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -57,6 +76,9 @@ def check():
     no_local_period="股票代码：123456 2012年度第一季度\f主要会计数据\n归属于上市公司股东的净利润    5,800.01"
     assert scan(no_local_period,"123456")[1][0]["periodEvidence"]=="document_title_and_section"
     assert not scan(no_local_period.replace("主要会计数据","附注"),"123456")[1]
+    strict_sample="股票代码：123456\n2012年第一季度\n单位：元 本报告期 上年同期\n归属于上市公司股东的净利润    5,800.01\n扣除非经常性损益后的净利润     -1,002.08\n"
+    assert paired_pages(scan(strict_sample,"123456")[1])==[1]
+    assert paired_pages(scan(strict_sample.replace("本报告期","上下期"),"123456")[1])==[]
     assert URL.fullmatch("https://evil.test/finalpage/2012-05-01/234.PDF") is None
 
 def main(catalog, out, fixture=False):
@@ -94,11 +116,13 @@ def main(catalog, out, fixture=False):
             if entry["kind"]=="fixture":
                 count["fixtureHit"]+=int(bool(matches))
                 continue
-            rows.append({**entry,"issuerCodePresent":identity,"evidence":matches})
+            rows.append({**entry,"issuerCodePresent":identity,"evidence":matches,"pairedExplicitUnitCurrentHeaderPages":paired_pages(matches) if identity else []})
         except (OSError, subprocess.SubprocessError) as exc:
             count["sourceOrReadError_"+type(exc).__name__]+=1
     summary={"inputDocuments":len(catalog_documents),"documentsWithCandidateRows":sum(bool(x["evidence"]) for x in rows),
              "issuersWithCandidateRows":len({x["code"] for x in rows if x["evidence"]}),
+             "issuerCodeConfirmedInCandidateDocuments":sum(x["issuerCodePresent"] and bool(x["evidence"]) for x in rows),
+             "candidateDocumentsWithPairedExplicitUnitCurrentHeaders":sum(bool(x["pairedExplicitUnitCurrentHeaderPages"]) for x in rows),
              "approvedPatches":0,"counts":dict(count)}
     nonce=os.urandom(12)
     out.write_bytes(nonce+AESGCM(key).encrypt(nonce,json.dumps({"summary":summary,"documents":rows},ensure_ascii=False).encode(),

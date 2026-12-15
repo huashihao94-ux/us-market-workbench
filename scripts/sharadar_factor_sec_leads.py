@@ -350,6 +350,19 @@ def main(root):
         if good_entry and len(lag)==1 and row["entry_date"]<"2008-11-06"<"2008-11-18"<row["exit_date"]<"2008-12-09":
             payments["BUD"]["prePaymentReceivableGrossTradeImpactTenBpBand"]=unverified_dividend_case_band(bud_entry[0][0],70.,.37)
             payments["BUD"]["sensitivityOnlyNotPortfolioReturn"]=True
+    # Post-close aggregate cash corroborates the distribution; neither this
+    # statement nor the Q3 outstanding share count is a record-date ledger.
+    proxy=723_043_267*.37/1e6
+    assert abs(268-proxy)<1
+    report["oldBudPostClosingDividendEvidence"]={
+        "plannedExitPrecedesScheduledPayment":payments.get("BUD",{}).get("plannedExitBeforeCashPayment") is True,
+        "issuerConfirmedExistingEntitlementAtClosing":True,"scheduledPayDate":"2008-12-09",
+        "parentStatementAggregateCashPaidByAcquiredIssuerM":268,
+        "approximationUsingQ3OutstandingSharesM":round(proxy,3),
+        "aggregateCorroboratesAmountNotCreditDate":True,"strictCasePromoted":False,
+        "sources":["https://www.sec.gov/Archives/edgar/data/310569/000095013708013967/c47821e8vk.htm",
+                   "https://www.sec.gov/Archives/edgar/data/310569/000095013708013472/c47434e10vq.htm",
+                   "https://www.ab-inbev.com/content/dam/universaltemplate/ab-inbev/investors/reports-and-filings/sec-filings/SEC_filings_20-F_1004.pdf#page=101"]}
     report["terminalDistributionAudit"]=payments
     # Prioritize traceable stock exchanges over repeatedly retrying cash
     # distributions without primary payment evidence. No successor is assumed.

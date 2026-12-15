@@ -453,7 +453,8 @@ def main(root):
                     fraction_model[name]=fraction_cash_sensitivity(entry_quote,exit_quote,average)
         share_gate[name]=dict(gates)
     # Two separate events from the SEC, not a single exchange:
-    # Oct 25 ex-distribution: 1.047732 FNT; Nov 9 merger: about 0.537228 FIS.
+    # Oct 25 ex-distribution: 1.047732 FNT; Nov 9 final merger: 0.537410 FIS.
+    # The close Form 8-K overrides the preliminary 0.537228 figure, not vendor data.
     # Value only the legs the actual archived holding date entitles.
     # Fractional cash (sell-agent proceeds) remains unresolved, not a close.
     fnf=Counter()
@@ -484,8 +485,13 @@ def main(root):
                 fnf["action_"+typ]+=1
             if value is not None and abs(value-1.047732)<.00001:
                 fnf["archiveMatchingFntRatio"]+=1
-            if typ=="acquisitionstock" and value is not None and abs(value-.537228)<.00001:
-                fnf["archiveMatchingFisRatio"]+=1
+            if typ=="acquisitionstock" and value is not None:
+                if math.isclose(value,.537228,rel_tol=0,abs_tol=.00001):
+                    fnf["archiveMatchingFisPreliminaryRatio"]+=1
+                elif math.isclose(value,.537410,rel_tol=0,abs_tol=.00001):
+                    fnf["archiveMatchingFisFinalRatio"]+=1
+                else:
+                    fnf["archiveFisRatioOutsideVerifiedTerms"]+=1
         def quote_for_cik(cik, preferred):
             # Query known contemporaneous aliases, then require CIK and
             # permanent identity to be valid at that day's scheduled exit.
@@ -504,7 +510,11 @@ def main(root):
             fnf["fisLegRawQuoteVerified"]+=quote_for_cik("0001136893",("FIS",))
         else:
             fnf["remainingOldFNFQuoteVerified"]+=quote_for_cik("0000809398",(row["ticker"],"FNF"))
-    report["oldFNFTwoDistinctEventAudit"]=dict(fnf)
+    report["oldFNFTwoDistinctEventAudit"]={**dict(fnf),
+        "finalCloseFISRatioFrom8K":.537410,"preliminaryFISRatio":.537228,
+        "ratioInPreliminaryAnnouncementIsNotFinal":True,
+        "reportedClosingTerms":"https://www.sec.gov/Archives/edgar/data/1136893/000089256906001351/a25044e8vk.htm",
+        "fractionPaidByAgentFromNetSaleProceeds":True,"actualFractionProceedsVerified":False}
     report["stockTransferAdditionalPublicTerms"]=[
         "https://www.sec.gov/Archives/edgar/data/891103/000104746903023703/a2112830zs-4a.htm",
         "https://www.sec.gov/Archives/edgar/data/891103/000104746903037550/a2122483z10-q.htm",

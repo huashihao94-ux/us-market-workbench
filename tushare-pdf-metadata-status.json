@@ -54,8 +54,8 @@
     },
     "801080.SI": {
       "name": "电子",
-      "rows": 709,
-      "entryDates": 709,
+      "rows": 710,
+      "entryDates": 710,
       "exitDates": 177,
       "earliest": "19901219",
       "failedFlags": []
@@ -200,7 +200,7 @@
       "name": "机械设备",
       "rows": 865,
       "entryDates": 865,
-      "exitDates": 231,
+      "exitDates": 232,
       "earliest": "19920805",
       "failedFlags": []
     },
@@ -274,7 +274,7 @@
     "D": 347,
     "P": 0
   },
-  "generatedAt": "2026-12-14T20:49:41.963030+08:00",
+  "generatedAt": "2026-12-15T20:38:54.510281+08:00",
   "issues": [
     "chinext100 2026-12: No monthly observations",
     "star50 2026-12: No monthly observations"

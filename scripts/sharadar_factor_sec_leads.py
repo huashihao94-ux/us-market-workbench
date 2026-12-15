@@ -409,6 +409,8 @@ def main(root):
             continue
         cameron["originalCommonTickerOrVendorNumericAlias"]+=1
         cameron["originalEntryBeforeLegalClose"]+=row["entry_date"]<"2016-04-01"
+        cameron["entryOnLegalCloseDate"]+=row["entry_date"]=="2016-04-01"
+        cameron["entryAfterLegalCloseDate"]+=row["entry_date"]>"2016-04-01"
         cameron["scheduledExitAtOrAfterClose"]+=row["exit_date"]>="2016-04-01"
         cameron["scheduledExitOnCloseDate"]+=row["exit_date"]=="2016-04-01"
         for label,sym,d in (("rawOriginalEntry",row["ticker"],row["entry_date"]),
@@ -539,8 +541,11 @@ def main(root):
     for name,(old_cik,new_ticker,new_cik,close_date,ratio) in stock_cases.items():
         gates=Counter()
         for row in anomalies:
-            if not row["entry_present"] or row["exit_present"] or not (row["entry_date"]<close_date and (close_date<row["exit_date"] or
-                    (name=="METAVANTE" and close_date==row["exit_date"]))):
+            if not row["entry_present"] or row["exit_present"]:
+                continue
+            chronology=(row["entry_date"]<close_date and (close_date<row["exit_date"] or
+                    (name=="METAVANTE" and close_date==row["exit_date"])))
+            if name!="METAVANTE" and not chronology:
                 continue
             ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
             if len(ids)!=1:
@@ -551,6 +556,14 @@ def main(root):
                  [row["ticker"],next(iter(ids))]).fetchall()
             if {cik_from_sec_url(url) for url,_ in matches}!={old_cik}:
                 continue
+            if name=="METAVANTE":
+                gates["originalPermanentIssuerMatchBeforeTimeGate"]+=1
+                gates["entrySameDayAsEffective"]+=row["entry_date"]==close_date
+                gates["entryAfterEffectiveDate"]+=row["entry_date"]>close_date
+                gates["exitBeforeEffectiveDate"]+=row["exit_date"]<close_date
+                gates["exitSameDayAsEffective"]+=row["exit_date"]==close_date
+                if not chronology:
+                    continue
             gates["matchedOriginalIssuerAndMonth"]+=1
             lasts={last for _,last in matches}
             if name=="METAVANTE":

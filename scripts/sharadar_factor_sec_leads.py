@@ -185,7 +185,8 @@ def main(root):
     report["reviewedTerminationPublicSources"]=sorted(reviewed_sources)
     attach(db, root, "actions")
     payment_cases = {"PRE": ("2016-03", {"acquisitioncash": (137.50,), "dividend": (3., .13)}),
-                     "KSE": ("2007-08", {"acquisitioncash": (42.,), "dividend": (.237,)})}
+                     "KSE": ("2007-08", {"acquisitioncash": (42.,), "dividend": (.237,)}),
+                     "BUD": ("2008-11", {"acquisitioncash": (70.,), "dividend": (.37,)})}
     payments={}
     for symbol,(month,expected) in payment_cases.items():
         cases=[row for row in anomalies if re.fullmatch(symbol+r"[0-9]*",row["ticker"]) and row["month"]==month
@@ -210,6 +211,31 @@ def main(root):
         payments[symbol]={"matchingReplayCases":1,"matchedAmounts":matched,
                           "otherActionTypes":dict(Counter(typ for typ,_ in events if typ not in expected)),
                           "archiveActionsEstablishPaymentDate":False}
+    # Old Anheuser-Busch common is not the later same-symbol InBev ADR.
+    # SEC 10-Q 000095013708013472 establishes $0.37, record Nov 10,
+    # payable Dec 9 even if merger closes first. Owner accrual is not
+    # freely reinvestable cash. Audit dates/identity only, without changing returns.
+    for row in anomalies:
+        if not (re.fullmatch(r"BUD[0-9]*",row["ticker"]) and row["month"]=="2008-11"
+                and row["entry_present"] and not row["exit_present"]):
+            continue
+        identities={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
+        if len(identities)!=1:
+            continue
+        meta=db.execute("""SELECT DISTINCT secfilings FROM tickers WHERE lower("table")
+                       IN ('stocks','sep','sharadar/sep') AND trim(ticker)=? AND trim(permaticker)=?""",
+                       [row["ticker"],next(iter(identities))]).fetchall()
+        if {cik_from_sec_url(url) for url, in meta}!={"0000310569"}:
+            continue
+        events=db.execute("""SELECT lower(trim(action)), CAST(try_cast(date AS DATE) AS VARCHAR),
+                             try_cast(value AS DOUBLE) FROM actions WHERE trim(ticker)=?
+                             AND try_cast(date AS DATE) BETWEEN DATE '2008-11-03' AND DATE '2008-12-09'""",
+                          [row["ticker"]]).fetchall()
+        payments["BUD"].update(oldCommonIdentityVerified=True,
+            originalEntryBeforePublicExDate=row["entry_date"]<"2008-11-06",
+            plannedExitBeforeCashPayment=row["exit_date"]<"2008-12-09",
+            publicCashCloseConfirmed=any(k=="acquisitioncash" and d=="2008-11-18" and v is not None and math.isclose(v,70.) for k,d,v in events),
+            archiveOriginalExDateConfirmed=any(k=="dividend" and d=="2008-11-06" and v is not None and math.isclose(v,.37) for k,d,v in events))
     report["terminalDistributionAudit"]=payments
     # Prioritize traceable stock exchanges over repeatedly retrying cash
     # distributions without primary payment evidence. No successor is assumed.

@@ -1,0 +1,45 @@
+name: A-share original 2012 Q1 issuer PDF review
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-smallcap-offline]
+    paths:
+      - scripts/smallcap_v2_2012q1_primary_pdf.py
+      - .github/workflows/smallcap-v2-2012q1-primary-pdf.yml
+permissions:
+  actions: read
+  contents: read
+jobs:
+  original-pdf-candidates:
+    if: github.ref == 'refs/heads/dot/a-smallcap-offline'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install cryptography
+          command -v pdftotext || (sudo apt-get -qq update && sudo apt-get -qq install poppler-utils)
+          python scripts/smallcap_v2_2012q1_primary_pdf.py --self-test
+      - name: Read original filing candidates and seal supporting snippets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16888712026/zip" > "$root/cat.zip"
+          unzip -p "$root/cat.zip" q1-catalog.enc > "$root/q1-catalog.enc"
+          python scripts/smallcap_v2_2012q1_primary_pdf.py "$root/q1-catalog.enc" "$RUNNER_TEMP/q1-pdf-evidence.enc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: q1-2012-original-page-evidence
+          path: ${{ runner.temp }}/q1-pdf-evidence.enc
+          if-no-files-found: error
+          retention-days: 14
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/q1-pdf-evidence.enc"

@@ -46,6 +46,13 @@ def main(root,dest):
         lo=max(date(2012,1,1),d-timedelta(days=21))
         hi=min(cutoff,d+timedelta(days=2))
         if lo<=hi: work[lo,hi,"上市公告书",column].add(code.split(".")[0])
+        if d>date(2012,4,30):
+            # An issuer not listed at quarter-end may have no standalone
+            # periodic report. The original full IPO filing is a distinct
+            # lawful source, but it may omit the requested quarter.
+            prospectus_lo=max(date(2012,4,1),d-timedelta(days=35))
+            if prospectus_lo<=hi:
+                work[prospectus_lo,hi,"招股说明书",column].add(code.split(".")[0])
     found={}
     counts=Counter()
     attempted=0
@@ -67,6 +74,8 @@ def main(root,dest):
                     if not lo<=stamp<=hi or stamp>cutoff: continue
                     if query=="第一季度报告" and not all(x in title for x in ("2012","第一季度","报告")): continue
                     if query=="上市公告书" and not all(x in title for x in ("上市","公告书")): continue
+                    if query=="招股说明书" and ("招股说明书" not in title or any(
+                        x in title for x in ("摘要","提示性公告","申报稿","更正","英文"))): continue
                     found[(code,p)]={"code":code,"kind":query,"disclosed":str(stamp),"officialDocument":"https://static.cninfo.com.cn/"+p}
                 if not res.get("hasMore"): break
             else:
@@ -75,7 +84,7 @@ def main(root,dest):
             counts["queryError_"+type(e).__name__]+=1
             if sum(n for k,n in counts.items() if k.startswith("queryError_"))>=5 and counts["successfulPages"]==0: break
     result={"auditedIssuers":len(target),"windows":len(work),"attemptedPages":attempted,"digitalCatalogMatchedIssuers":len({k for k,_ in found}),
-            "matchedDocuments":len(found),"counts":dict(counts),"recognizedFinancialValues":0}
+            "matchedDocuments":len(found),"fullProspectusIssuers":len({v["code"] for v in found.values() if v["kind"]=="招股说明书"}),"counts":dict(counts),"recognizedFinancialValues":0}
     packet=json.dumps({"summary":result,"documents":list(found.values())},ensure_ascii=False).encode()
     nonce=os.urandom(12)
     dest.write_bytes(nonce+AESGCM(key).encrypt(nonce,packet,b"q1-2012-primary-filings-catalog-v1"))

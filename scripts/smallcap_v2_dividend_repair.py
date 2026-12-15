@@ -10,7 +10,7 @@ from smallcap_v2_2014_benchmark import month_groups, sessions_for_signals, stats
 from smallcap_v2_account import Signal
 from smallcap_v2_dividend_audit import term_failures
 from smallcap_v2_factors import FIVE, REQUIRED, candidate_scores, dynamic_weights, select
-from smallcap_v2_jan2014_pilot import ENTRY, PREHEAT, SIGNAL
+from smallcap_v2_jan2014_pilot import ENTRY, PREHEAT, SIGNAL, partition
 from smallcap_v2_offline_audit import (archived_dividend_smoke, archived_universe_smoke,
     archived_volatility_smoke, archived_residual_inputs, real_financial_feature_smoke)
 from smallcap_v2_warmup import open_shards, positive
@@ -90,6 +90,37 @@ def fixtures():
     assert not certifies(t+"另派发现金红利0.50元。",a)
     print('{"dividendRepairFixtures":11}',flush=True)
 
+def entry_evidence(market, execution, picks, entry_marks, original):
+    close0=partition(market,"daily",SIGNAL)
+    adj0=partition(market,"adj_factor",SIGNAL)
+    close1=partition(market,"daily",ENTRY)
+    adj1=partition(market,"adj_factor",ENTRY)
+    limits=partition(execution,"stk_limit",ENTRY)
+    halts=partition(execution,"suspend_d",ENTRY)
+    flags=Counter()
+    for code in set(picks)-set(entry_marks):
+        flags["targetWithMissingEntryMark"]+=1
+        flags["newTargetWithMissingEntryMark"]+=int(code not in original)
+        q0,q1=close0.get(code,{}),close1.get(code,{})
+        lim=limits.get(code,{})
+        checks={
+            "missingSignalClose":not positive(q0.get("close")),
+            "missingSignalAdjustment":not positive(adj0.get(code,{}).get("adj_factor")),
+            "missingEntryClose":not positive(q1.get("close")),
+            "missingEntryVolume":not positive(q1.get("vol")),
+            "missingEntryAdjustment":not positive(adj1.get(code,{}).get("adj_factor")),
+            "missingEntryPrevClose":not positive(q1.get("pre_close")),
+            "missingEntryLimitRow":not lim,
+            "invalidEntryLimitValues":bool(lim) and (
+                not positive(lim.get("up_limit")) or not positive(lim.get("down_limit")) or
+                (positive(lim.get("up_limit")) and positive(lim.get("down_limit")) and lim["up_limit"]<lim["down_limit"])),
+            "hasExplicitSuspension":code in halts,
+        }
+        for name,flag in checks.items():
+            flags[name]+=int(flag)
+    return dict(flags)
+
+
 def main(root):
     from smallcap_v2_dividend_audit import state
     from smallcap_v2_warmup import official_session_days
@@ -158,7 +189,9 @@ def main(root):
         signals=[Signal(SIGNAL,ENTRY,picks)]
         days,block=sessions_for_signals(market,execution,jan,signals,{})
         replay,stop=verified_replay(days,signals)
-        out[name]={"candidateCount":len(candidates),"blocker":block or stop,
+        first_marks=days[1].marks if len(days)>1 else {}
+        entry_checks=entry_evidence(market,execution,picks,first_marks,rosters["baseline"])
+        out[name]={"entryEvidenceMissingReasons":entry_checks,"candidateCount":len(candidates),"blocker":block or stop,
                    "verifiedSessions":len(replay[1])-1 if replay else 0,
                    "riskAccount":stats(replay[2]) if replay else None}
     base=out["baseline"]

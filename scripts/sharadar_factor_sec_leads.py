@@ -211,6 +211,40 @@ def main(root):
         payments[symbol]={"matchingReplayCases":1,"matchedAmounts":matched,
                           "otherActionTypes":dict(Counter(typ for typ,_ in events if typ not in expected)),
                           "archiveActionsEstablishPaymentDate":False}
+    # PartnerRe 8-K (CIK 911421) establishes Mar 18 closing, 137.50
+    # consideration and separate 3.00 and 0.13 rights. The last component's
+    # credit date is not asserted here. Compare trade window and raw quote only.
+    for row in anomalies:
+        if not (re.fullmatch(r"PRE[0-9]*",row["ticker"]) and row["month"]=="2016-03"
+                and row["entry_present"] and not row["exit_present"]):
+            continue
+        ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
+        if len(ids)!=1:
+            continue
+        meta=db.execute("""SELECT DISTINCT secfilings FROM tickers WHERE lower("table")
+                           IN ('stocks','sep','sharadar/sep') AND trim(ticker)=? AND trim(permaticker)=?""",
+                        [row["ticker"],next(iter(ids))]).fetchall()
+        if {cik_from_sec_url(u) for u, in meta}!={"0000911421"}:
+            continue
+        cls=dt.date(2016,3,18)
+        action_dates=db.execute("""SELECT DISTINCT CAST(try_cast(date AS DATE) AS VARCHAR)
+                       FROM actions WHERE trim(ticker)=? AND lower(trim(action))='acquisitioncash'
+                         AND abs(try_cast(value AS DOUBLE)-137.50)<.0001
+                         AND try_cast(date AS DATE) BETWEEN DATE '2016-03-01' AND DATE '2016-04-30'""",
+                      [row["ticker"]]).fetchall()
+        quote=db.execute("""SELECT try_cast(closeunadj AS DOUBLE) FROM stocks
+                             WHERE trim(ticker)=? AND try_cast(date AS DATE)=try_cast(? AS DATE)""",
+                         [row["ticker"],row["entry_date"]]).fetchall()
+        payments["PRE"].update(partnerReCommonIdentityVerified=True,
+            originalEntryPriorToClosing=row["entry_date"]<cls.isoformat(),
+            replayExitAfterClosing=row["exit_date"]>cls.isoformat(),
+            originalRawEntryQuoteVerified=len(quote)==1 and quote[0][0] is not None
+                and math.isfinite(quote[0][0]) and quote[0][0]>0,
+            vendorCashActionDaysRelativeToClosing=[(dt.date.fromisoformat(d)-cls).days for d, in action_dates]
+                if len(action_dates)==1 else [],
+            specialDividendPaidAtClosingConfirmedInQ1Release=True,
+            stubDividendEntitlementConfirmedPaymentDateUnverified=True)
+
     # Old Anheuser-Busch common is not the later same-symbol InBev ADR.
     # SEC 10-Q 000095013708013472 establishes $0.37, record Nov 10,
     # payable Dec 9 even if merger closes first. Owner accrual is not

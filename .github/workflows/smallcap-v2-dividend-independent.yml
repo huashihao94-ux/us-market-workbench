@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install pandas numpy scipy tushare six cryptography baostock
+      - run: pip install pandas numpy scipy tushare six cryptography beautifulsoup4
       - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
       - name: Cross-check 2013 implemented cash terms against independent sources
         env:
@@ -79,98 +79,49 @@ jobs:
           if len(focus)!=15:
               raise ValueError("expected 15 original events")
           iso=lambda x: pd.Timestamp(x).strftime("%Y-%m-%d")
-          em=Counter()
-          for day, subjects in pd.DataFrame(focus).groupby("ex_date"):
-              try:
-                  resp=requests.get("https://datacenter-web.eastmoney.com/api/data/v1/get",
-                      params={"reportName":"RPT_SHAREBONUS_DET","columns":"ALL","pageSize":100,"pageNumber":1,
-                      "filter":'(EX_DIVIDEND_DATE=\"'+iso(day)+'\")'},timeout=5)
-                  resp.raise_for_status()
-                  payload=resp.json()
-                  blk=payload.get("result") or {}
-                  if (blk.get("pages") or 0)>1:
-                      em["truncatedDates"]+=1
-                      continue
-                  rows=blk.get("data") or []
-                  em["responseDatesWithRows"]+=bool(rows)
-              except (requests.RequestException,ValueError):
-                  em["failedDates"]+=1
-                  continue
-              for row in subjects.to_dict("records"):
-                  hits=[v for v in rows if str(v.get("SECURITY_CODE"))==row["ts_code"].split(".")[0] and
-                        str(v.get("EX_DIVIDEND_DATE",""))[:10]==iso(row["ex_date"]) and
-                        str(v.get("EQUITY_RECORD_DATE",""))[:10]==iso(row["record_date"])]
-                  if len(hits)==1:
-                      em["exactDatedEvents"]+=1
-                      em["positiveCashField"]+=positive(hits[0].get("PRETAX_BONUS_RMB"))
-                      em["explicitZeroCashField"]+=finite(hits[0].get("PRETAX_BONUS_RMB"))==0
-          print(json.dumps({"eastmoneyDividendCrosscheck":{"targetIssuers":len(focus),"evidence":dict(em),
-              "usedForRepair":False}}),flush=True)
+          from bs4 import BeautifulSoup
+          from concurrent.futures import ThreadPoolExecutor
+          import re
           
-          sessions=official_session_days()
-          next_day=dict(zip(sessions,sessions[1:]))
-          @__import__("functools").lru_cache(maxsize=40)
-          def quotes(day):
-              record=m.execute("SELECT raw FROM source_data WHERE endpoint='daily' AND query_key=?",(day,)).fetchone()
-              return {v["ts_code"]:v for v in json.loads(record[0])} if record else {}
-          positive_cash=r"(?:派|现金|红利|股利)"
-          pure_stock=r"(?:(?:每)?10股?)?(?:(?:送|转(?:增)?)(?:[0-9]+(?:\\.[0-9]+)?)股?){1,2}"
-          import baostock as bs
-          socket.setdefaulttimeout(8)
-          counts=Counter()
-          try:
-              with redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
-                  login=bs.login()
-          except Exception:
-              login=None
-          if login is None or login.error_code!="0":
-              counts["providerLoginFailed"]=1
-          else:
-              for old in focus:
-                  raw,market=old["ts_code"].split(".")
-                  code=market.lower()+"."+raw
-                  try:
-                      with redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
-                          result=bs.query_dividend_data(code=code,year=old["ex_date"][:4],yearType="operate")
-                          rows=result.get_data() if result.error_code=="0" else None
-                  except Exception:
-                      rows=None
-                  if rows is None:
-                      counts["queryFailed"]+=1
-                      break
-                  counts["queried"]+=1
-                  matched=[x for x in rows.to_dict("records") if x.get("code")==code and
-                           x.get("dividRegistDate")==iso(old["record_date"]) and
-                           x.get("dividOperateDate")==iso(old["ex_date"]) and
-                           x.get("dividPlanDate")==iso(old["imp_ann_date"])]
-                  if len(matched)!=1:
+          def lookup(old):
+              sec=old["ts_code"].split(".")[0]
+              if not re.fullmatch(r"\d{6}",sec):
+                  return "badPublicCode"
+              url=f"https://vip.stock.finance.sina.com.cn/corp/go.php/vISSUE_ShareBonus/stockid/{sec}.phtml"
+              try:
+                  page=requests.get(url,timeout=8)
+                  page.raise_for_status()
+              except requests.RequestException:
+                  return "httpError"
+              soup=BeautifulSoup(page.content,"html.parser")
+              tables=[t for t in soup.find_all("table") if t.get("id")=="sharebonus_1"]
+              if len(tables)!=1:
+                  tables=[t for t in soup.find_all("table") if "分红方案" in t.get_text() and
+                          "派息" in t.get_text() and "股权登记日" in t.get_text() and not t.find("table")]
+              if len(tables)!=1:
+                  return "pageTableUnverified"
+              matches=[]
+              for tr in tables[0].find_all("tr"):
+                  row=[td.get_text(strip=True) for td in tr.find_all("td",recursive=False)]
+                  if len(row)<8 or row[4]!="实施" or row[5]!=iso(old["ex_date"]) or row[6]!=iso(old["record_date"]):
                       continue
-                  row=matched[0]
-                  counts["exactDatedEvents"]+=1
-                  cash=finite(row.get("dividCashPsBeforeTax"))
-                  stock=any(positive(row.get(k)) for k in ("dividStocksPs","dividReserveToStockPs"))
-                  counts["explicitZeroCashAndPositiveStock"]+=cash==0 and stock
-                  counts["positivePretaxCashAndPaymentDate"]+=cash is not None and cash>0 and bool(row.get("dividPayDate"))
-                  if cash is None:
-                      counts["missingPretaxCash"]+=1
-                  desc=re.sub(r"\\s+","",str(row.get("dividCashStock") or ""))
-                  counts["positiveStockRatio"]+=stock
-                  counts["pureStockOnlyDescription"]+=bool(stock and re.fullmatch(pure_stock,desc))
-                  counts["mentionsCashInDistributionText"]+=bool(re.search(positive_cash,desc))
-                  code=old["ts_code"]
-                  day0,day1=old["record_date"],old["ex_date"]
-                  a,b=quotes(day0).get(code,{}),quotes(day1).get(code,{})
-                  close=finite(a.get("close"))
-                  reference=finite(b.get("pre_close"))
-                  ratio=sum(max(0.,finite(row.get(k)) or 0.) for k in ("dividStocksPs","dividReserveToStockPs"))
-                  if (next_day.get(day0)==day1 and all(positive(k) for k in (close,reference,ratio,a.get("vol"),b.get("vol")))):
-                      # Ex-reference rounding gives an interval, not a certified cash amount.
-                      radius=.005*(1+ratio)+1e-8
-                      inferred=close-reference*(1+ratio)
-                      counts["marketPricePairsWithStockRatio"]+=1
-                      counts["marketCannotExcludeZero"]+=abs(inferred)<=radius
-                      counts["marketSuggestsPositiveCashOrOtherAction"]+=inferred>radius
-                      counts["marketSuggestsConflictingTerms"]+=inferred<-radius
-          print(json.dumps({"baostockDividendCrosscheck":{"targetIssuers":len(focus),"evidence":dict(counts),
-              "usedForRepair":False}}),flush=True)
+                  if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",row[0]) or row[0]>row[6]:
+                      continue
+                  matches.append(row)
+              if len(matches)!=1:
+                  return "noUniqueImplementedEvent"
+              _,send,split,cash,*_=matches[0]
+              amount=finite(cash)
+              if amount is None:
+                  return "exactButCashMissing"
+              if amount>0:
+                  return "exactPositivePretaxCash"
+              if amount==0 and any((finite(x) or 0)>0 for x in (send,split)):
+                  return "exactExplicitZeroWithStock"
+              return "exactOther"
+          
+          with ThreadPoolExecutor(max_workers=3) as pool:
+              counts=Counter(pool.map(lookup,focus))
+          print(json.dumps({"sinaHistoricalDividendCrosscheck":{"targetIssuers":len(focus),
+              "evidence":dict(counts),"usedForRepair":False}}),flush=True)
           PY

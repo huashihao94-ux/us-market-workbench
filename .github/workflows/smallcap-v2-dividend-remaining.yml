@@ -57,7 +57,7 @@ jobs:
           import pandas as pd
           import re
           import threading
-          import timequests
+          import requests
           from smallcap_v2_dividend_audit import term_failures
           from smallcap_v2_dividend_repair import finite
           from smallcap_v2_factors import REQUIRED
@@ -94,7 +94,7 @@ jobs:
               if throttled.is_set():
                   return "stoppedByProviderLimit"
               symbol=code.split(".")[0]
-              if not re.fullmatch(r"\\d{6}",symbol):
+              if not re.fullmatch(r"\d{6}",symbol):
                   return "invalidPublicCode"
               url=f"https://vip.stock.finance.sina.com.cn/corp/go.php/vISSUE_ShareBonus/stockid/{symbol}.phtml"
               try:
@@ -114,7 +114,7 @@ jobs:
               window=[]
               for tr in tables[0].find_all("tr"):
                   row=[td.get_text(strip=True) for td in tr.find_all("td",recursive=False)]
-                  if len(row)<8 or row[4]!="实施" or not all(re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}",row[j]) for j in (0,5,6)):
+                  if len(row)<8 or row[4]!="实施" or not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}",row[j]) for j in (0,5,6)):
                       continue
                   if not row[0]<=row[6]<=row[5] or not "2013-01-01"<=row[5]<="2013-12-31":
                       continue

@@ -297,9 +297,12 @@ def main(root):
                 gates["successorMetadataNotUnique"]+=1
                 continue
             gates["verifiedSuccessorRawScheduledExit"]+=raw_quote(new_ticker,row["exit_date"])
-            gates["successorWindowActionRows"]+=db.execute("""SELECT count(*) FROM actions
+            succ_actions=db.execute("""SELECT lower(trim(action)) FROM actions
                  WHERE trim(ticker)=? AND try_cast(date AS DATE)>=? AND try_cast(date AS DATE)<=?""",
-                 [new_ticker,close_date,row["exit_date"]]).fetchone()[0]
+                 [new_ticker,close_date,row["exit_date"]]).fetchall()
+            gates["successorWindowActionRows"]+=len(succ_actions)
+            for typ, in succ_actions:
+                gates["successorAction_"+typ]+=1
             if name=="IPALCO":
                 p=db.execute("""SELECT try_cast(date AS DATE),try_cast(closeunadj AS DOUBLE)
                    FROM stocks WHERE trim(ticker)=? AND try_cast(date AS DATE) BETWEEN

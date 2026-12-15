@@ -388,6 +388,45 @@ def main(root):
         "sources":["https://www.sec.gov/Archives/edgar/data/310569/000095013708013967/c47821e8vk.htm",
                    "https://www.sec.gov/Archives/edgar/data/310569/000095013708013472/c47434e10vq.htm",
                    "https://www.ab-inbev.com/content/dam/universaltemplate/ab-inbev/investors/reports-and-filings/sec-filings/SEC_filings_20-F_1004.pdf#page=101"]}
+    # Cameron: issuer filing confirms mixed consideration absent from the
+    # archive search. Verify the replay boundary without promoting the return.
+    cameron=Counter()
+    for row in anomalies:
+        if month_counts[row["month"]]!=1 or not row["entry_present"] or row["exit_present"]:
+            continue
+        ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
+        if len(ids)!=1:
+            continue
+        urls=db.execute("""SELECT DISTINCT secfilings FROM tickers
+            WHERE lower("table") IN ('stocks','sep','sharadar/sep')
+            AND trim(ticker)=? AND trim(permaticker)=?""",
+            [row["ticker"],next(iter(ids))]).fetchall()
+        if {cik_from_sec_url(url) for url, in urls}!={"0000941548"} or row["ticker"]!="CAM":
+            continue
+        cameron["singleGapMatchedOldCommon"]+=1
+        cameron["originalEntryBeforeLegalClose"]+=row["entry_date"]<"2016-04-01"
+        cameron["scheduledExitAtOrAfterClose"]+=row["exit_date"]>="2016-04-01"
+        cameron["scheduledExitOnCloseDate"]+=row["exit_date"]=="2016-04-01"
+        for label,sym,d in (("rawOriginalEntry",row["ticker"],row["entry_date"]),
+                            ("rawSuccessorAtScheduledExit","SLB",row["exit_date"]),
+                            ("rawContractFractionReference","SLB","2016-03-31")):
+            quotes=db.execute("""SELECT try_cast(closeunadj AS DOUBLE) FROM stocks
+                WHERE trim(ticker)=? AND try_cast(date AS DATE)=try_cast(? AS DATE)""",
+                [sym,d]).fetchall()
+            cameron[label]+=len(quotes)==1 and quotes[0][0] is not None and math.isfinite(quotes[0][0]) and quotes[0][0]>0
+        succ=db.execute("""SELECT DISTINCT trim(permaticker),secfilings FROM tickers
+            WHERE lower("table") IN ('stocks','sep','sharadar/sep') AND trim(ticker)='SLB'
+            AND try_cast(firstpricedate AS DATE)<=try_cast(? AS DATE)
+            AND try_cast(lastpricedate AS DATE)>=try_cast(? AS DATE)""",
+            [row["exit_date"],row["exit_date"]]).fetchall()
+        cameron["datedSuccessorPermanentIdentityVerified"]+=(
+            len({i for i,u in succ if i})==1 and {cik_from_sec_url(u) for i,u in succ}=={"0000087347"})
+    report["cameronMixedMergerAudit"]={"archiveGates":dict(cameron),
+        "legalClose":"2016-04-01","cashPerShare":14.44,"successorSharesPerShare":0.716,
+        "fractionUsesPriorNYSEBusinessDayClose":True,
+        "originalLotAndDeliveryAtScheduledExitVerified":False,"formalRepair":False,
+        "sources":["https://www.sec.gov/Archives/edgar/data/87347/000119312516528742/d172441d8k.htm",
+                   "https://www.sec.gov/Archives/edgar/data/941548/000119312515379364/d27342ddefm14a.htm"]}
     report["terminalDistributionAudit"]=payments
     # Prioritize traceable stock exchanges over repeatedly retrying cash
     # distributions without primary payment evidence. No successor is assumed.

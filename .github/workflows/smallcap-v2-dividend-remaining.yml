@@ -57,6 +57,7 @@ jobs:
           import pandas as pd
           import re
           import threading
+          import time
           import requests
           from smallcap_v2_dividend_audit import term_failures
           from smallcap_v2_dividend_repair import finite

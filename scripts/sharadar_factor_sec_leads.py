@@ -104,7 +104,17 @@ def _check_fraction_cash_math():
     assert test["boundBpsIfAtLeast100PredecessorShares"]==20
     assert fraction_cash_sensitivity(100,100,100)["boundBpsIfAtLeast100PredecessorShares"]==0
 
+def unverified_dividend_case_band(entry_quote, supported_value, increment):
+    if not (math.isfinite(entry_quote) and entry_quote>0 and supported_value>0 and increment>0):
+        raise ValueError("invalid inputs to isolated trade comparison")
+    bps=increment/entry_quote*10000
+    difference=((supported_value+increment)/entry_quote-supported_value/entry_quote)*10000
+    if not math.isclose(bps,difference,rel_tol=1e-10):
+        raise AssertionError("isolated incremental dividend mismatch")
+    return [10*math.floor(bps/10),10*math.ceil(bps/10)]
+
 def main(root):
+    assert unverified_dividend_case_band(40.0,42.0,.237)==[50,60]
     _check_entry_gate()
     restore(root / "replay.enc", root / "replay.json")
     snapshot = json.loads((root / "replay.json").read_text())
@@ -290,6 +300,10 @@ def main(root):
             specialDividendPaidAtClosingConfirmedInQ1Release=True,
             stubDividendEntitlementConfirmedPaymentDateUnverified=True)
 
+        if (payments["PRE"]["originalRawEntryQuoteVerified"] and row["entry_date"]<cls.isoformat()<row["exit_date"]):
+            payments["PRE"]["unverifiedDividendGrossTradeImpactTenBpBand"]=unverified_dividend_case_band(quote[0][0],140.50,.13)
+            payments["PRE"]["sensitivityOnlyNotPortfolioReturn"]=True
+
     # Old Anheuser-Busch common is not the later same-symbol InBev ADR.
     # SEC 10-Q 000095013708013472 establishes $0.37, record Nov 10,
     # payable Dec 9 even if merger closes first. Owner accrual is not
@@ -330,6 +344,12 @@ def main(root):
             plannedExitBeforeCashPayment=row["exit_date"]<"2008-12-09",
             publicCashCloseConfirmed=any(k=="acquisitioncash" and d=="2008-11-18" and v is not None and math.isclose(v,70.) for k,d,v in events),
             archiveOriginalExDateConfirmed=any(k=="dividend" and d=="2008-11-06" and v is not None and math.isclose(v,.37) for k,d,v in events))
+        bud_entry=db.execute("""SELECT try_cast(closeunadj AS DOUBLE) FROM stocks WHERE trim(ticker)=?
+                         AND try_cast(date AS DATE)=try_cast(? AS DATE)""",[row["ticker"],row["entry_date"]]).fetchall()
+        good_entry=len(bud_entry)==1 and bud_entry[0][0] is not None and math.isfinite(bud_entry[0][0]) and bud_entry[0][0]>0
+        if good_entry and len(lag)==1 and row["entry_date"]<"2008-11-06"<"2008-11-18"<row["exit_date"]<"2008-12-09":
+            payments["BUD"]["prePaymentReceivableGrossTradeImpactTenBpBand"]=unverified_dividend_case_band(bud_entry[0][0],70.,.37)
+            payments["BUD"]["sensitivityOnlyNotPortfolioReturn"]=True
     report["terminalDistributionAudit"]=payments
     # Prioritize traceable stock exchanges over repeatedly retrying cash
     # distributions without primary payment evidence. No successor is assumed.

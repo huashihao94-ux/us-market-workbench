@@ -83,11 +83,25 @@ def main(root):
                           (new["januaryReturn"],.03124924653089911)):
         if abs(actual-target)>1e-9:
             raise ValueError("baseline annual or January experiment did not reproduce")
+    monthly_full={name:1.0 for name in outputs}
     for i,row in enumerate(stamps):
         old_end=sum(map(len,months[:i]))
         new_end=old_end+len(months[i])
         row["dynamicMonthly"]={k:o[2][new_end]["nav"]/o[2][old_end]["nav"]-1 for k,o in outputs.items()}
+        row["fullMonthly"]={}
+        row["fullYearToDate"]={}
+        for name,o in outputs.items():
+            prev, next_nav=o[1][old_end]["nav"],o[1][new_end]["nav"]
+            if not (prev>0 and next_nav>0):
+                raise ValueError("nonpositive NAV in monthly reconciliation")
+            ret=next_nav/prev-1
+            monthly_full[name]*=1+ret
+            row["fullMonthly"][name]=ret
+            row["fullYearToDate"][name]=next_nav/o[1][0]["nav"]-1
         row["target"]={k:o[0][i]["officialTarget"] for k,o in outputs.items()}
+    for name,total in monthly_full.items():
+        if abs(total-1-report[name]["full"]["netReturn"])>1e-10:
+            raise ValueError("monthly full account returns do not reconcile with annual NAV")
     print(json.dumps({"annual2014PreheatAB":{"sessions":n,"formal":False,"rebalanceCount":len(months),
                   "annual":report,"months":stamps}}),flush=True)
 

@@ -2,6 +2,10 @@
 from collections import Counter, defaultdict
 from datetime import date
 import json
+import base64
+import hashlib
+import os
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pathlib import Path
 import re
 import sys
@@ -127,6 +131,49 @@ def crosscheck(rows):
             "neither":sum(a not in codes and b not in codes for a,b in mapping.items()),
             "verifiedAdmissionsOrQuoteBridges":False}
 
+def dated_industry_coverage(path, listings):
+    env=json.loads(Path(path).read_text())
+    if (env.get("version"),env.get("iterations"))!=(1,600000):
+        raise ValueError("unexpected metadata envelope")
+    dec=lambda k:base64.b64decode(env[k],validate=True)
+    key=hashlib.pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),dec("salt"),600000,32)
+    groups=json.loads(AESGCM(key).decrypt(dec("iv"),dec("ciphertext"),None))["industryIntervals"]
+    if len(groups)!=31:
+        raise ValueError("unexpected industry taxonomy")
+    pairs=json.loads(Path(__file__).with_name("smallcap_v2_bse_official_codes.json").read_text())["pairs"]
+    alias={a+".BJ":b+".BJ" for a,b in pairs}
+    canon=lambda code:alias.get(code,code)
+    indices=defaultdict(set)
+    ldates=defaultdict(set)
+    for row in listings:
+        code=row.get("ts_code") or ""
+        if not re.fullmatch(r"\d{6}\.BJ",code): continue
+        start=date_or_none(row.get("list_date"))
+        end=date_or_none(row.get("delist_date"))
+        if start and (not row.get("delist_date") or end and start<=end):
+            ldates[canon(code)].add((max(start,OPEN),end))
+    for industry, rows in groups.items():
+        for row in rows:
+            code=row.get("ts_code") or ""
+            if not code.endswith(".BJ"): continue
+            start=date_or_none(row.get("in_date"))
+            end=date_or_none(row.get("out_date"))
+            if start and (not row.get("out_date") or end and start<=end):
+                indices[canon(code)].add((industry,start,end))
+    bysignal={}
+    for s in SIGNALS:
+        counts=Counter()
+        for code, spans in ldates.items():
+            active=[True for a,e in spans if a<=s and (not e or s<e)]
+            if len(active)!=1:
+                counts["ambiguousActive" if active else "inactive"]+=1
+                continue
+            group={g for g,a,e in indices[code] if a<=s and (not e or s<e)}
+            counts["uniqueIndustry" if len(group)==1 else "conflictingIndustry" if group else "noIndustry"]+=1
+        bysignal[str(s)]=dict(counts)
+    return {"canonicalListingIdentities":len(ldates),"scope":bysignal,
+            "vendorMetadataAsOfNotIndependentExchangeAdmissions":True,"bseBeforeOpeningIsExcluded":True}
+
 def main(path):
     rows=listing_payload(Path(path))
     check=listing_audit([{"ts_code":"830111.BJ","list_date":"20200101"},{"ts_code":"830222.BJ","list_date":"20211116"}])
@@ -135,7 +182,7 @@ def main(path):
     assert check["datedRawListingScope"]["2021-11-30"]["unique"]==2
     assert parse_crosswalk("<tr><td>1</td><td>样例</td><td>2020/7/27</td><td>831010</td><td>920010</td></tr>",1)=={"831010":"920010"}
     assert parse_pdf_table("   1    样例     2020/7/27   831010   920010",1)=={"831010":"920010"}
-    print(json.dumps({"bseExistingListingEvidence":listing_audit(rows),"bseOfficialCrosswalk":crosscheck(rows)}),flush=True)
+    print(json.dumps({"bseExistingListingEvidence":listing_audit(rows),"bseOfficialCrosswalk":crosscheck(rows),"bseDatedIndustryCoverage":dated_industry_coverage(path,rows)}),flush=True)
 
 if __name__=="__main__":
     main(sys.argv[1])

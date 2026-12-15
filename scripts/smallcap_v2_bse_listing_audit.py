@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import re
 import sys
+import subprocess
+from urllib.parse import quote
 from html.parser import HTMLParser
 from urllib.request import Request, urlopen
 from smallcap_v2_warmup import listing_payload
@@ -86,6 +88,27 @@ def parse_crosswalk(html, expected):
         raise ValueError("unexpected count in official source")
     return result
 
+def parse_pdf_table(layout, expected):
+    pattern=r"(?m)^[ \t]*(\d{1,3})[ \t]+[^\n]+?[ \t]+(\d{4}[-/]\d\d?[-/]\d\d?)[ \t]+([48]\d{5})[ \t]+(920\d{3})[ \t]*$"
+    matches=re.findall(pattern,layout)
+    if not (len(matches)==expected
+            and {int(i) for i,_,_,_ in matches}==set(range(1,expected+1))
+            and len({a for _,_,a,_ in matches})==len({b for _,_,_,b in matches})==expected):
+        raise ValueError("incomplete or non-unique PDF crosswalk")
+    return {a:b for _,_,a,b in matches}
+
+def capco_pdf(expected):
+    url="https://capcofile.oss-cn-beijing.aliyuncs.com/2025/file/"+quote("附件：北交所存量上市公司股票新旧代码对照表.pdf")
+    with urlopen(Request(url,headers={"User-Agent":"Mozilla/5.0 Public market-data validation"}),timeout=12) as response:
+        if response.geturl()!=url:
+            raise ValueError("unexpected archive URL")
+        pdf=response.read(5_000_001)
+    if len(pdf)>5_000_000 or not pdf.startswith(b"%PDF-"):
+        raise ValueError("unexpected archive format")
+    result=subprocess.run(["pdftotext","-layout","-enc","UTF-8","-","-"],input=pdf,stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE,check=True,timeout=15)
+    return parse_pdf_table(result.stdout.decode("utf-8"),expected), url
+
 def crosscheck(rows):
     # Reference-only, no vendor credentials sent to the exchange.
     url="https://www.bse.cn/service/code_mapping.html"
@@ -99,7 +122,10 @@ def crosscheck(rows):
             html=raw.decode(response.headers.get_content_charset() or "utf-8")
         mapping=parse_crosswalk(html,248)
     except (ValueError, OSError, LookupError) as error:
-        return {"source":url,"errorType":type(error).__name__,"validated":False}
+        try:
+            mapping,url=capco_pdf(248)
+        except (ValueError, OSError, LookupError, subprocess.SubprocessError) as backup:
+            return {"source":url,"errorType":type(error).__name__,"backupErrorType":type(backup).__name__,"validated":False}
     codes={x["ts_code"].split(".")[0] for x in rows if re.fullmatch(r"\d{6}\.BJ",x.get("ts_code") or "")}
     return {"source":url,"validated":True,"pairs":len(mapping),"oldOnly":sum(a in codes and b not in codes for a,b in mapping.items()),
             "newOnly":sum(b in codes and a not in codes for a,b in mapping.items()),
@@ -114,6 +140,7 @@ def main(path):
     assert check["datedRawListingScope"]["2021-11-15"]["unique"]==1
     assert check["datedRawListingScope"]["2021-11-30"]["unique"]==2
     assert parse_crosswalk("<tr><td>1</td><td>样例</td><td>2020/7/27</td><td>831010</td><td>920010</td></tr>",1)=={"831010":"920010"}
+    assert parse_pdf_table("   1    样例     2020/7/27   831010   920010",1)=={"831010":"920010"}
     print(json.dumps({"bseExistingListingEvidence":listing_audit(rows),"bseOfficialCrosswalk":crosscheck(rows)}),flush=True)
 
 if __name__=="__main__":

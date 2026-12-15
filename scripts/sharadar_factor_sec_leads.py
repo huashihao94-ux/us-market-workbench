@@ -401,9 +401,13 @@ def main(root):
             WHERE lower("table") IN ('stocks','sep','sharadar/sep')
             AND trim(ticker)=? AND trim(permaticker)=?""",
             [row["ticker"],next(iter(ids))]).fetchall()
-        if {cik_from_sec_url(url) for url, in urls}!={"0000941548"} or row["ticker"]!="CAM":
+        if {cik_from_sec_url(url) for url, in urls}!={"0000941548"}:
             continue
-        cameron["singleGapMatchedOldCommon"]+=1
+        cameron["singleGapMatchedIssuerPermanentIdentity"]+=1
+        if not re.fullmatch(r"CAM(?:\d+)?",row["ticker"],re.ASCII):
+            cameron["historicalCommonAliasNotProven"]+=1
+            continue
+        cameron["originalCommonTickerOrVendorNumericAlias"]+=1
         cameron["originalEntryBeforeLegalClose"]+=row["entry_date"]<"2016-04-01"
         cameron["scheduledExitAtOrAfterClose"]+=row["exit_date"]>="2016-04-01"
         cameron["scheduledExitOnCloseDate"]+=row["exit_date"]=="2016-04-01"

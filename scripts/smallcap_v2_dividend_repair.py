@@ -4,7 +4,6 @@ import json
 import math
 from pathlib import Path
 import sys
-import time
 
 import pandas as pd
 from smallcap_v2_2014_benchmark import month_groups, sessions_for_signals, stats, verified_replay
@@ -92,7 +91,8 @@ def fixtures():
     print('{"dividendRepairFixtures":11}',flush=True)
 
 def main(root):
-    from smallcap_v2_dividend_notice import build_session, verify
+    from smallcap_v2_dividend_audit import state
+    from smallcap_v2_warmup import official_session_days
     market=open_shards(root,"market","market_2014")
     finance=open_shards(root,"finance_old","finance_new")
     archive=open_shards(root,"dividend_old","dividend_new")
@@ -111,31 +111,38 @@ def main(root):
             if row["ts_code"] in missing and term_failures(row,stamp)[0]:
                 focus[row["ts_code"]].append(row)
     assert len(focus)==15 and sum(map(len,focus.values()))==15,"unexpected historical cohort"
-    # Exact-code vendor lookup already returned no explicit pretax cash for all 15.
-    # Use the original delimited cohort but query only public notice dates, not securities.
-    patch={}
-    counts=Counter()
-    cache={}
-    with build_session() as session:
-        for rows in focus.values():
-            for old in rows:
-                try:
-                    result=verify(session,cache,old)
-                except Exception:
-                    counts["officialNoticeQueryError"]+=1
-                    continue
-                counts[result]+=1
-                if result=="stock_only":
-                    patch[identity(old)]=(result,old)
-                time.sleep(0.6)
-    repaired=archived_dividend_smoke(market,DividendOverlay(archive,patch),caps=caps,signal=stamp,
-        certified_stock_only={key for key,(kind,_) in patch.items() if kind=="stock_only"})
-    print(json.dumps({"januaryDividendRepair":{"targetIssuers":len(focus),"evidence":dict(counts),
-        "restoredUsableYields":len(set(repaired)-set(known)),
-        "archiveChanged":False,"formal":False}}),flush=True)
-    if known==repaired:
-        print('{"januaryDividendReplay":{"changed":false,"reason":"no_verified_cash_yield_change","samePublishedJanuaryReturn":0.033269266973}}')
-        return
+    # Isolated counterfactual only: never modify archives or production yields.
+    # Restore the known positive cash terms if the 15 doubtful events are treated
+    # as noncash. A separate cohort uses full price coverage and no observed
+    # corporate-action marks. The 83 uncertain historical paths are not imputed.
+    observed_events=set()
+    for raw, in archive.execute("SELECT raw FROM source_data WHERE endpoint='dividend' AND query_key>? AND query_key<=?",("20121231",SIGNAL)):
+        observed_events.update(row["ts_code"] for row in json.loads(raw))
+    silent=missing-observed_events
+    history=defaultdict(dict)
+    for ep,day,raw,n in market.execute("""SELECT endpoint,query_key,raw,rows FROM source_data
+      WHERE endpoint IN ('daily','adj_factor') AND query_key BETWEEN '20121231' AND '20131231'"""):
+        rows=json.loads(raw)
+        if len(rows)!=n or ep in history[day]:
+            raise ValueError("invalid price evidence")
+        history[day][ep]={row["ts_code"]:(row if ep=="daily" else row.get("adj_factor"))
+                          for row in rows if row["ts_code"] in silent}
+    days=[d for d in official_session_days() if "20121231"<=d<=SIGNAL]
+    if set(days)!=set(history) or any(set(v)!={"daily","adj_factor"} for v in history.values()):
+        raise ValueError("incomplete evidence calendar")
+    inputs={d:(history[d]["daily"],history[d]["adj_factor"]) for d in days}
+    no_observed_change={code for code in silent if not any(state(days,inputs,code).values())}
+    if len(no_observed_change)!=99 or len(missing)!=197:
+        raise ValueError("counterfactual population disagrees with original audit")
+    pure_stock_case=archived_dividend_smoke(market,archive,caps=caps,signal=stamp,
+        certified_stock_only={identity(row) for rows in focus.values() for row in rows})
+    quiet_case={**known,**dict.fromkeys(no_observed_change,0.)}
+    combined={**pure_stock_case,**dict.fromkeys(no_observed_change,0.)}
+    scenarios=(("baseline",known),("assume15StockOnly",pure_stock_case),
+               ("assume99SilentNoCash",quiet_case),("combineBoth",combined))
+    print(json.dumps({"januaryDividendSensitivityCohorts":{"stockOnlyAssumption":len(focus),
+        "silentNoCashAssumption":len(no_observed_change),"remainingUntouched":83,
+        "formal":False,"sourceDataChanged":False}}),flush=True)
     data["Lraw"]=data.code.map(archived_volatility_smoke(market,codes=set(data.code),signal=SIGNAL))
     j,_=archived_residual_inputs(market,meta,set(data.code),mark=SIGNAL,start="20101201")
     data["Jraw"]=data.code.map(j)
@@ -143,7 +150,7 @@ def main(root):
     out={}
     rosters={}
     jan=month_groups(market)[:1]
-    for name,divs in (("baseline",known),("corrected",repaired)):
+    for name,divs in scenarios:
         data["D"]=data.code.map(divs)
         candidates,_,_=candidate_scores(data)
         picks=tuple(select(candidates,w).code)
@@ -154,8 +161,15 @@ def main(root):
         out[name]={"candidateCount":len(candidates),"blocker":block or stop,
                    "verifiedSessions":len(replay[1])-1 if replay else 0,
                    "riskAccount":stats(replay[2]) if replay else None}
-    print(json.dumps({"januaryDividendReplay":{"changed":True,"formal":False,"samePreheatWeights":True,
-        "selectionReplacements":len(set(rosters["corrected"])-set(rosters["baseline"])),**out}}),flush=True)
+    base=out["baseline"]
+    if base["verifiedSessions"]!=21 or not math.isclose(base["riskAccount"]["netReturn"],0.033269266973,abs_tol=1e-10):
+        raise ValueError("controlled baseline must match the published January result")
+    for name in out:
+        out[name]["selectionReplacements"]=len(set(rosters[name])-set(rosters["baseline"]))
+        if out[name]["verifiedSessions"]==21:
+            out[name]["netDifferencePercentagePoints"]=100*(out[name]["riskAccount"]["netReturn"]-base["riskAccount"]["netReturn"])
+    print(json.dumps({"januaryDividendSensitivity":{"formal":False,"samePreheatWeights":True,
+        "sameExecutionRules":True,"actualRepairCount":0,**out}}),flush=True)
 
 if __name__=="__main__":
     fixtures()

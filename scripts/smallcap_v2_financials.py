@@ -19,6 +19,7 @@ def versions(rows, signal, latest=False, extra=False):
     f["disclosed"]=d
     f=f[f.period.dt.is_quarter_end&(d>=f.period)&(d<s)]
     if latest: f=f[f.period>=s-pd.DateOffset(years=3)]
+    elif not extra and "report_type" in f: f=f[f.report_type.isin(["1","5"])]
     keys=[x for x in ("NI","REV","TR","COST","ASSET","EQUITY","OCF","EX") if x in f]
     out={}
     for p,g in f.groupby("period"):

@@ -156,7 +156,7 @@ def point_in_time_audit(conn):
         result[endpoint] = {"normalization":dict(reasons[endpoint]), "cutoffs":per_cutoff}
     return result
 
-def real_financial_feature_smoke(conn, market, pool=None):
+def real_financial_feature_smoke(conn, market, pool=None, signal=None):
     """Exercise the production financial formula with real as-of inputs, not a backtest."""
     from collections import defaultdict
     from datetime import date
@@ -164,7 +164,7 @@ def real_financial_feature_smoke(conn, market, pool=None):
     import pandas as pd
     from smallcap_v2_financials import financial_features
 
-    signal = date(2016, 6, 30)
+    signal = signal or date(2016, 6, 30)
     cutoff = signal.strftime("%Y%m%d")
     schema = {
         "income_vip": ("income", ("NI","REV","TR","COST")),
@@ -175,7 +175,7 @@ def real_financial_feature_smoke(conn, market, pool=None):
     per_endpoint = {ep:defaultdict(list) for ep in ENDPOINTS}
     counts = Counter()
     for ep,key,encoded in conn.execute("SELECT endpoint,query_key,raw FROM source_data WHERE query_key>=? AND query_key<?",
-                                      ("20120331", cutoff)):
+                                      ((pd.Timestamp(signal)-pd.DateOffset(years=4,months=3)).strftime("%Y%m%d"), cutoff)):
         _, fields = schema[ep]
         for raw in json.loads(encoded):
             item = candidate(ep, raw, key, Counter())
@@ -187,11 +187,9 @@ def real_financial_feature_smoke(conn, market, pool=None):
                 continue
             # Report-type handling for version-specific inputs is an acceptance
             # blocker, not an implicit transformation of comparative restatements.
-            if typ not in ("1", "indicator"):
-                raise ValueError("sample needs version-specific report-type routing")
             stamp = effective.strftime("%Y%m%d")
             per_endpoint[ep][issuer].append(dict(zip(fields,vals), period=period.strftime("%Y%m%d"),
-                                                   ann_date=stamp,f_ann_date=stamp))
+                                                   ann_date=stamp,f_ann_date=stamp,report_type=typ))
     # Exact-date close market cap, in CNY 10,000s per Tushare daily_basic doc 32.
     found = market.execute("SELECT raw, rows FROM source_data WHERE endpoint=? AND query_key=?",
                            ("daily_basic",cutoff)).fetchall()
@@ -226,7 +224,7 @@ def real_financial_feature_smoke(conn, market, pool=None):
     if pool is not None:
         row_inputs = []
         for code, mc, industry in pool.itertuples(index=False, name=None):
-            inputs = {schema[ep][0]:pd.DataFrame(rows.get(code, []), columns=[*schema[ep][1], 'period', 'ann_date', 'f_ann_date'])
+            inputs = {schema[ep][0]:pd.DataFrame(rows.get(code, []), columns=[*schema[ep][1], 'period', 'ann_date', 'f_ann_date', 'report_type'])
                       for ep,rows in per_endpoint.items()}
             row_inputs.append(dict(code=code, MC=mc, industry=industry, **financial_features(inputs, signal, mc)))
         return pd.DataFrame(row_inputs)
@@ -412,13 +410,12 @@ def execution_input_smoke(market, execution, orders=None):
     return {"signal":signal,"execution":fill,"counts":dict(counts),
             "scope":"input-rules-only-no-strategy-universe-or-orders"}
 
-def archived_volatility_smoke(market, codes=None):
+def archived_volatility_smoke(market, codes=None, signal="20160630"):
     """Validate the original 252-session formula using exact past close/adjustment pairs."""
     from collections import Counter
     import math
     import pandas as pd
     from smallcap_v2_factors import low_vol
-    signal="20160630"
     days=[x[0] for x in market.execute(
         "SELECT query_key FROM source_data WHERE endpoint='daily' AND query_key<=? ORDER BY query_key DESC LIMIT 253",
         (signal,))][::-1]
@@ -472,7 +469,7 @@ def archived_volatility_smoke(market, codes=None):
     return {"signal":signal,"start":days[0],"actualReturnWindowSessions":252,"counts":dict(counts),
             "scope":"pricing-formula-only-not-eligible-universe-no-portfolio"}
 
-def archived_dividend_smoke(market, archive, caps=None):
+def archived_dividend_smoke(market, archive, caps=None, signal=None):
     """Check one exact ex-date window; archive-only silence is not assumed zero."""
     from collections import Counter, defaultdict
     from datetime import date, timedelta
@@ -480,8 +477,8 @@ def archived_dividend_smoke(market, archive, caps=None):
     import pandas as pd
     from smallcap_v2_financials import dividend_yield
 
-    signal=date(2016,6,30)
-    start=date(2015,6,30)
+    signal=signal or date(2016,6,30)
+    start=(pd.Timestamp(signal)-pd.DateOffset(years=1)).date()
     token=lambda d:d.strftime("%Y%m%d")
     days={token(start+timedelta(days=i)) for i in range(1,(signal-start).days+1)}
     counts=Counter()
@@ -654,18 +651,17 @@ def archived_universe_smoke(market, path, for_candidates=False, mark="20160630",
             "taxonomy":"SW2021 retrospective cross-check, not certified historical industry",
             "stFilterApplied":False,"fullUniverseVerified":False,"olderMarketCapsBefore2014NotSearched":True}
 
-def archived_residual_inputs(market, metadata, target_codes):
+def archived_residual_inputs(market, metadata, target_codes, mark="20160630", start="20130701"):
     """Fit the documented residual factor; all candidate results stay private."""
     import numpy as np
     import pandas as pd
     from smallcap_v2_factors import explanation, monthly_returns, residual_momentum
-    mark="20160630"
     price_by_day={}; factor_by_day={}
     def positive(value):
         return isinstance(value,(int,float)) and np.isfinite(value) and value>0
     for ep, day, raw, n in market.execute(
             "SELECT endpoint,query_key,raw,rows FROM source_data "
-            "WHERE endpoint IN ('daily','adj_factor') AND query_key BETWEEN '20130701' AND ?",(mark,)):
+            "WHERE endpoint IN ('daily','adj_factor') AND query_key BETWEEN ? AND ?",(start,mark)):
         rows=json.loads(raw)
         if len(rows)!=n or len({row["ts_code"] for row in rows})!=n or any(row["trade_date"]!=day for row in rows):
             raise ValueError("invalid historical return observations")
@@ -691,7 +687,7 @@ def archived_residual_inputs(market, metadata, target_codes):
     had_prior=prev.groupby(grouping).nth(0).notna()
     had_prior.index=pd.PeriodIndex(pd.to_datetime(had_prior.index,format="%Y%m%d"),freq="M")
     r=monthly_returns(df.div(prev)-1).where(had_prior & ~has_gap)
-    t=pd.Period("2016-06",freq="M")
+    t=pd.Period(pd.to_datetime(mark,format="%Y%m%d"),freq="M")
     usable=[]
     xs={}
     for month in r.index:

@@ -270,6 +270,9 @@ def main(root):
         # pricing rows are checked against the original replay, never replacements.
         "IPALCO": ("0000728391","AES","0000874761","2001-03-27",.463),
         "ATH": ("0001527469","APO","0001858681","2022-01-01",1.149),
+        # SEC 2003 closing filing: IAC's contemporary common traded as IACI;
+        # the 2005 Expedia spin-off cannot be used as the predecessor.
+        "EXPE_2003": ("0001095357","IACI","0000891103","2003-08-08",1.93875),
     }
     share_gate={}
     fraction_model={}
@@ -298,6 +301,8 @@ def main(root):
                 gates["terminalDateMatchesIssuer"]+=lasts=={close_date}
             if name=="ATH":
                 gates["terminalDateMatchesIssuer"]+=lasts=={"2021-12-31"}
+            if name=="EXPE_2003":
+                gates["terminalDateMatchesIssuer"]+=lasts=={close_date}
             entry_quote=raw_quote_value(row["ticker"],row["entry_date"])
             gates["verifiedPredecessorRawEntry"]+=entry_quote is not None
             events=db.execute("""SELECT lower(trim(action)),try_cast(value AS DOUBLE) FROM actions
@@ -340,6 +345,65 @@ def main(root):
                     average=sum(v for _,v in p[5:25])/20
                     fraction_model[name]=fraction_cash_sensitivity(entry_quote,exit_quote,average)
         share_gate[name]=dict(gates)
+    # Two separate events from the SEC, not a single exchange:
+    # Oct 25 ex-distribution: 1.047732 FNT; Nov 9 merger: about 0.537228 FIS.
+    # Value only the legs the actual archived holding date entitles.
+    # Fractional cash (sell-agent proceeds) remains unresolved, not a close.
+    fnf=Counter()
+    for row in anomalies:
+        if not row["entry_present"] or row["exit_present"]:
+            continue
+        ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
+        if len(ids)!=1:
+            continue
+        expiry=db.execute("""SELECT DISTINCT secfilings,CAST(lastpricedate AS VARCHAR)
+              FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep')
+              AND trim(ticker)=? AND trim(permaticker)=?""",
+              [row["ticker"],next(iter(ids))]).fetchall()
+        if {cik_from_sec_url(u) for u,_ in expiry}!={"0000809398"}:
+            continue
+        e,x=row["entry_date"],row["exit_date"]
+        fnf["matchedOriginalIssuer"]+=1
+        fnf["singleGapMonth"]+=month_counts[row["month"]]==1
+        fnf["verifiedRawOldEntry"]+=raw_quote_value(row["ticker"],e) is not None
+        fnf["eligibilityWindowCrossesFntExDate"]+=e<"2006-10-25"<=x
+        fnf["holdingWindowCrossesFisMerger"]+=e<"2006-11-09"<=x
+        acts=db.execute("""SELECT lower(trim(action)),try_cast(value AS DOUBLE),CAST(try_cast(date AS DATE) AS VARCHAR)
+              FROM actions WHERE trim(ticker)=? AND try_cast(date AS DATE)>? AND try_cast(date AS DATE)<=?""",
+              [row["ticker"],e,x]).fetchall()
+        fnf["eventTagsInWindow"]+=len(acts)
+        for typ,value,day in acts:
+            if typ in {"spinoff","acquisitionstock","acquisitionby","delisted","dividend","tickerchangeto","tickerchangefrom"}:
+                fnf["action_"+typ]+=1
+            if value is not None and abs(value-1.047732)<.00001:
+                fnf["archiveMatchingFntRatio"]+=1
+            if typ=="acquisitionstock" and value is not None and abs(value-.537228)<.00001:
+                fnf["archiveMatchingFisRatio"]+=1
+        def quote_for_cik(cik, preferred):
+            # Query known contemporaneous aliases, then require CIK and
+            # permanent identity to be valid at that day's scheduled exit.
+            for sym in preferred:
+                meta=db.execute("""SELECT DISTINCT trim(permaticker),secfilings FROM tickers
+                    WHERE lower("table") IN ('stocks','sep','sharadar/sep') AND trim(ticker)=?
+                    AND try_cast(firstpricedate AS DATE)<=try_cast(? AS DATE)
+                    AND try_cast(lastpricedate AS DATE)>=try_cast(? AS DATE)""",[sym,x,x]).fetchall()
+                if len({i for i,_ in meta})==1 and {cik_from_sec_url(u) for _,u in meta}=={cik}:
+                    if raw_quote_value(sym,x) is not None:
+                        return True
+            return False
+        if e<"2006-10-25"<=x:
+            fnf["fntLegRawQuoteVerified"]+=quote_for_cik("0001331875",("FNT","FNF"))
+        if e<"2006-11-09"<=x:
+            fnf["fisLegRawQuoteVerified"]+=quote_for_cik("0001136893",("FIS",))
+        else:
+            fnf["remainingOldFNFQuoteVerified"]+=quote_for_cik("0000809398",(row["ticker"],"FNF"))
+    report["oldFNFTwoDistinctEventAudit"]=dict(fnf)
+    report["stockTransferAdditionalPublicTerms"]=[
+        "https://www.sec.gov/Archives/edgar/data/891103/000104746903023703/a2112830zs-4a.htm",
+        "https://www.sec.gov/Archives/edgar/data/891103/000104746903037550/a2122483z10-q.htm",
+        "https://www.sec.gov/Archives/edgar/data/1331875/000089256906001258/a21748a2sv1za.htm",
+        "https://www.sec.gov/Archives/edgar/data/809398/000089256906001307/a24552exv99w1.htm",
+    ]
     report["shareConversionArchiveGates"]=share_gate
     report["shareConversionIsFormalRepair"]=False
     report["fractionCashSensitivity"]=fraction_model

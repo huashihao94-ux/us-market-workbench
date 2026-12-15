@@ -60,7 +60,8 @@ jobs:
           from smallcap_v2_dividend_repair import finite
           from smallcap_v2_factors import REQUIRED
           from smallcap_v2_offline_audit import archived_universe_smoke, archived_dividend_smoke, real_financial_feature_smoke
-          from smallcap_v2_warmup import open_shards, positive
+          from smallcap_v2_warmup import open_shards, positive, official_session_days
+          import re
           
           root=Path(sys.argv[1])
           m=open_shards(root,"market")
@@ -106,6 +107,14 @@ jobs:
           print(json.dumps({"eastmoneyDividendCrosscheck":{"targetIssuers":len(focus),"evidence":dict(em),
               "usedForRepair":False}}),flush=True)
           
+          sessions=official_session_days()
+          next_day=dict(zip(sessions,sessions[1:]))
+          @__import__("functools").lru_cache(maxsize=40)
+          def quotes(day):
+              record=m.execute("SELECT raw FROM source_data WHERE endpoint='daily' AND query_key=?",(day,)).fetchone()
+              return {v["ts_code"]:v for v in json.loads(record[0])} if record else {}
+          positive_cash=r"(?:派|现金|红利|股利)"
+          pure_stock=r"(?:(?:每)?10股?)?(?:(?:送|转(?:增)?)(?:[0-9]+(?:\\.[0-9]+)?)股?){1,2}"
           import baostock as bs
           socket.setdefaulttimeout(8)
           counts=Counter()
@@ -142,6 +151,26 @@ jobs:
                   stock=any(positive(row.get(k)) for k in ("dividStocksPs","dividReserveToStockPs"))
                   counts["explicitZeroCashAndPositiveStock"]+=cash==0 and stock
                   counts["positivePretaxCashAndPaymentDate"]+=cash is not None and cash>0 and bool(row.get("dividPayDate"))
+                  if cash is None:
+                      counts["missingPretaxCash"]+=1
+                  desc=re.sub(r"\\s+","",str(row.get("dividCashStock") or ""))
+                  counts["positiveStockRatio"]+=stock
+                  counts["pureStockOnlyDescription"]+=bool(stock and re.fullmatch(pure_stock,desc))
+                  counts["mentionsCashInDistributionText"]+=bool(re.search(positive_cash,desc))
+                  code=old["ts_code"]
+                  day0,day1=old["record_date"],old["ex_date"]
+                  a,b=quotes(day0).get(code,{}),quotes(day1).get(code,{})
+                  close=finite(a.get("close"))
+                  reference=finite(b.get("pre_close"))
+                  ratio=sum(max(0.,finite(row.get(k)) or 0.) for k in ("dividStocksPs","dividReserveToStockPs"))
+                  if (next_day.get(day0)==day1 and all(positive(k) for k in (close,reference,ratio,a.get("vol"),b.get("vol")))):
+                      # Ex-reference rounding gives an interval, not a certified cash amount.
+                      radius=.005*(1+ratio)+1e-8
+                      inferred=close-reference*(1+ratio)
+                      counts["marketPricePairsWithStockRatio"]+=1
+                      counts["marketCannotExcludeZero"]+=abs(inferred)<=radius
+                      counts["marketSuggestsPositiveCashOrOtherAction"]+=inferred>radius
+                      counts["marketSuggestsConflictingTerms"]+=inferred<-radius
           print(json.dumps({"baostockDividendCrosscheck":{"targetIssuers":len(focus),"evidence":dict(counts),
               "usedForRepair":False}}),flush=True)
           PY

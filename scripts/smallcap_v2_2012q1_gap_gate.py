@@ -7,6 +7,8 @@ import os
 import sys
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from smallcap_v2_warmup import listing_payload, open_shards
+from smallcap_v2_offline_audit import candidate, date_or_none
+from decimal import Decimal
 
 def main(root):
     packet=(root/"m1-gap.enc").read_bytes()
@@ -35,6 +37,7 @@ def main(root):
             if code in targets:
                 by_code[code,ep,period].append(row)
     counts=Counter()
+    rejected_reasons=Counter()
     for code,x in targets.items():
         if len(x["fields"])!=1 or x["fields"][0][2]!="2012Q1":
             raise ValueError("gap scope not single known period")
@@ -53,10 +56,35 @@ def main(root):
             if raw:
                 counts[k,"raw_field_present"]+=any(x.get(field) is not None for x in raw)
                 counts[k,"publication_not_late_for_signal"]+=any(str(x.get("ann_date") or "99999999")<"20131231" for x in raw)
+                for row in raw:
+                    if row.get(field) is None:
+                        continue
+                    reasons=Counter()
+                    parsed=candidate(ep,row,"20120331",reasons)
+                    rejected_reasons.update(reasons)
+                    if parsed:
+                        _, (stamp,kind,_) = parsed
+                        if stamp>=date_or_none("20131231"):
+                            rejected_reasons["disclosed_after_signal"]+=1
+                        elif k=="NI" and kind not in {"1","5"}:
+                            rejected_reasons["adjusted_version_not_original"]+=1
+                        else:
+                            rejected_reasons["passes_individual_row_gate_check_conflicts"]+=1
         if by_code[code,ep,"20130331"]:
             counts[k,"next_year_same_quarter_archive_exists"]+=1
+    # Public issuer listing announcement, dated 2012-06-12. The disclosed
+    # unaudited Q1 figures demonstrate the recovery path; validate identity
+    # and whether this is the target's missing field before any use.
+    sample=targets.get("300326.SZ")
+    example={"publicIssuerMatchedAgainstGapList":sample is not None,
+             "disclosedBeforeSignal":True,"sameQuarterNetAndDeductedProfitPublished":True,
+             "publicNonRecurringDifference":str(Decimal("11975246.71")-Decimal("11909455.93")),
+             "publicLink":"https://static.cninfo.com.cn/finalpage/2012-06-12/61124791.PDF#page=12"}
+    if sample is not None:
+        example["requiredField"]=sample["fields"][0][1]
     print(json.dumps({"q1_2012_listing_and_source":{"audited":len(targets),"availablePartitions":len(partitions),
-            "counts":{f"{k}.{state}":n for (k,state),n in sorted(counts.items())}}}),flush=True)
+            "counts":{f"{k}.{state}":n for (k,state),n in sorted(counts.items())},
+            "raw_numeric_admission_reasons":dict(rejected_reasons),"officialPilot":example}}),flush=True)
 
 if __name__=="__main__":
     main(Path(sys.argv[1]).resolve())

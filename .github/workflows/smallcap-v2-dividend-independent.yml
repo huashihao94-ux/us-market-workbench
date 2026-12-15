@@ -1,0 +1,147 @@
+name: A-share independent historical dividend cross-check
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-smallcap-offline]
+    paths:
+      - '.github/workflows/smallcap-v2-dividend-independent.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  archive-audit:
+    if: github.ref == 'refs/heads/dot/a-smallcap-offline'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography baostock
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Cross-check 2013 implemented cash terms against independent sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="$1" dest="$2" id
+            gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.name==\"$name\" and .expired==false) | [.created_at,.id] | @tsv" > "$root/checkpoints"
+            id=$(sort -r "$root/checkpoints" | head -1 | cut -f2)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$dest"
+            test -s "$dest"
+          }
+          restore_named private-v2-bulk-market-2007-2013 "$root/market.enc"
+          restore_named private-v2-bulk-finance-2007-2011 "$root/finance_old.enc"
+          restore_named private-v2-bulk-finance-2012-2016 "$root/finance_new.enc"
+          restore_named private-v2-bulk-dividend-2007-2011 "$root/dividend_old.enc"
+          restore_named private-v2-bulk-dividend-2012-2016 "$root/dividend_new.enc"
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          PYTHONPATH=scripts timeout 250s python - "$root" <<'PY'
+          from collections import Counter
+          from contextlib import redirect_stdout, redirect_stderr
+          import io
+          import json
+          import socket
+          import sys
+          from pathlib import Path
+          
+          import pandas as pd
+          import requests
+          from smallcap_v2_dividend_audit import term_failures
+          from smallcap_v2_dividend_repair import finite
+          from smallcap_v2_factors import REQUIRED
+          from smallcap_v2_offline_audit import archived_universe_smoke, archived_dividend_smoke, real_financial_feature_smoke
+          from smallcap_v2_warmup import open_shards, positive
+          
+          root=Path(sys.argv[1])
+          m=open_shards(root,"market")
+          f=open_shards(root,"finance_old","finance_new")
+          d=open_shards(root,"dividend_old","dividend_new")
+          signal=pd.Timestamp("2013-12-31").date()
+          pool=archived_universe_smoke(m,root/"metadata.enc.json",mark="20131231",for_candidates=True)
+          frame=real_financial_feature_smoke(f,m,pool=pool,signal=signal)
+          caps={c:v for c,v in zip(frame.code,frame.MC) if positive(v)}
+          known=archived_dividend_smoke(m,d,caps=caps,signal=signal)
+          eligible=set(frame.loc[frame[[x for x in REQUIRED if x!="D"]].notna().all(axis=1),"code"])
+          missing=eligible-set(known)
+          focus=[row for raw, in d.execute("SELECT raw FROM source_data WHERE endpoint='dividend' AND query_key>? AND query_key<=?",("20121231","20131231"))
+                 for row in json.loads(raw) if row["ts_code"] in missing and term_failures(row,signal)[0]]
+          if len(focus)!=15:
+              raise ValueError("expected 15 original events")
+          iso=lambda x: pd.Timestamp(x).strftime("%Y-%m-%d")
+          em=Counter()
+          for day, subjects in pd.DataFrame(focus).groupby("ex_date"):
+              try:
+                  resp=requests.get("https://datacenter-web.eastmoney.com/api/data/v1/get",
+                      params={"reportName":"RPT_SHAREBONUS_DET","columns":"ALL","pageSize":100,"pageNumber":1,
+                      "filter":'(EX_DIVIDEND_DATE=\"'+iso(day)+'\")'},timeout=5)
+                  resp.raise_for_status()
+                  payload=resp.json()
+                  blk=payload.get("result") or {}
+                  if (blk.get("pages") or 0)>1:
+                      em["truncatedDates"]+=1
+                      continue
+                  rows=blk.get("data") or []
+                  em["responseDatesWithRows"]+=bool(rows)
+              except (requests.RequestException,ValueError):
+                  em["failedDates"]+=1
+                  continue
+              for row in subjects.to_dict("records"):
+                  hits=[v for v in rows if str(v.get("SECURITY_CODE"))==row["ts_code"].split(".")[0] and
+                        str(v.get("EX_DIVIDEND_DATE",""))[:10]==iso(row["ex_date"]) and
+                        str(v.get("EQUITY_RECORD_DATE",""))[:10]==iso(row["record_date"])]
+                  if len(hits)==1:
+                      em["exactDatedEvents"]+=1
+                      em["positiveCashField"]+=positive(hits[0].get("PRETAX_BONUS_RMB"))
+                      em["explicitZeroCashField"]+=finite(hits[0].get("PRETAX_BONUS_RMB"))==0
+          print(json.dumps({"eastmoneyDividendCrosscheck":{"targetIssuers":len(focus),"evidence":dict(em),
+              "usedForRepair":False}}),flush=True)
+          
+          import baostock as bs
+          socket.setdefaulttimeout(8)
+          counts=Counter()
+          try:
+              with redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
+                  login=bs.login()
+          except Exception:
+              login=None
+          if login is None or login.error_code!="0":
+              counts["providerLoginFailed"]=1
+          else:
+              for old in focus:
+                  raw,market=old["ts_code"].split(".")
+                  code=market.lower()+"."+raw
+                  try:
+                      with redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
+                          result=bs.query_dividend_data(code=code,year=old["ex_date"][:4],yearType="operate")
+                          rows=result.get_data() if result.error_code=="0" else None
+                  except Exception:
+                      rows=None
+                  if rows is None:
+                      counts["queryFailed"]+=1
+                      break
+                  counts["queried"]+=1
+                  matched=[x for x in rows.to_dict("records") if x.get("code")==code and
+                           x.get("dividRegistDate")==iso(old["record_date"]) and
+                           x.get("dividOperateDate")==iso(old["ex_date"]) and
+                           x.get("dividPlanDate")==iso(old["imp_ann_date"])]
+                  if len(matched)!=1:
+                      continue
+                  row=matched[0]
+                  counts["exactDatedEvents"]+=1
+                  cash=finite(row.get("dividCashPsBeforeTax"))
+                  stock=any(positive(row.get(k)) for k in ("dividStocksPs","dividReserveToStockPs"))
+                  counts["explicitZeroCashAndPositiveStock"]+=cash==0 and stock
+                  counts["positivePretaxCashAndPaymentDate"]+=cash is not None and cash>0 and bool(row.get("dividPayDate"))
+          print(json.dumps({"baostockDividendCrosscheck":{"targetIssuers":len(focus),"evidence":dict(counts),
+              "usedForRepair":False}}),flush=True)
+          PY

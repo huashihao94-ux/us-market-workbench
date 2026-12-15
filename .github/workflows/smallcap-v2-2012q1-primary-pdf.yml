@@ -32,9 +32,27 @@ jobs:
           umask 077
           root=$(mktemp -d)
           trap 'rm -rf "$root"' EXIT
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16888712026/zip" > "$root/cat.zip"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16939544385/zip" > "$root/cat.zip"
           unzip -p "$root/cat.zip" q1-catalog.enc > "$root/q1-catalog.enc"
-          python scripts/smallcap_v2_2012q1_primary_pdf.py "$root/q1-catalog.enc" "$RUNNER_TEMP/q1-pdf-evidence.enc"
+          python - "$root/q1-catalog.enc" "$root/prospectus.enc" <<'PY'
+          import hashlib, json, os, sys
+          from pathlib import Path
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          key=hashlib.sha256(os.environ["WORKBENCH_DATA_KEY"].encode()).digest()
+          aad=b"q1-2012-primary-filings-catalog-v1"
+          source=Path(sys.argv[1]).read_bytes()
+          obj=json.loads(AESGCM(key).decrypt(source[:12],source[12:],aad))
+          chosen={}
+          for row in sorted(obj["documents"],key=lambda r:(r["disclosed"],r["officialDocument"])):
+              if row["kind"]=="招股说明书" and row["disclosed"]<"2013-12-31":
+                  chosen[row["code"]]=row
+          if not 1<=len(chosen)<=38:
+              raise ValueError("unexpected original prospectus coverage")
+          nonce=os.urandom(12)
+          Path(sys.argv[2]).write_bytes(nonce+AESGCM(key).encrypt(nonce,json.dumps({"documents":list(chosen.values())}).encode(),aad))
+          print(json.dumps({"originalProspectusIssuersToRead":len(chosen)}),flush=True)
+          PY
+          python scripts/smallcap_v2_2012q1_primary_pdf.py "$root/prospectus.enc" "$RUNNER_TEMP/q1-pdf-evidence.enc"
       - uses: actions/upload-artifact@v4
         with:
           name: q1-2012-original-page-evidence

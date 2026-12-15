@@ -348,6 +348,59 @@ def execution_input_smoke(market, execution, orders=None):
                      "cashPerUnitStartingNAV":round(record["cash"],6),
                      "unfilledOrderNotionalPerUnit":round(record["pendingBuy"],6),
                      "accountWarmupDays":monthly[0]["windowDays"],"fullMonthReturnComputed":False}
+            # July contains 21 regular sessions and no SSE holiday closures:
+            # https://www.sse.com.cn/disclosure/dealinstruc/closed/list/c/c_20160104_4028872.shtml
+            from datetime import date
+            july=[date(2016,7,d).strftime("%Y%m%d") for d in range(1,32)
+                  if date(2016,7,d).weekday()<5]
+            archive_days={d for d, in market.execute("SELECT query_key FROM source_data WHERE endpoint='daily' "
+                "AND query_key BETWEEN '20160701' AND '20160731'")}
+            replay_sessions=[Session(signal,{}),Session(fill,marks)]
+            last_px={code:pos(get(now,code),"close")*pos(get(now_adj,code),"adj_factor") for code in codes}
+            blocked=None
+            if len(july)!=21 or archive_days!=set(july):
+                blocked={"reason":"exchange_calendar_or_archive_mismatch"}
+            else:
+                for day in july[1:]:
+                    try:
+                        quotes=rows(market,"daily",day); adj=rows(market,"adj_factor",day)
+                        exact=rows(execution,"stk_limit",day); halt=rows(execution,"suspend_d",day)
+                    except ValueError:
+                        blocked={"day":day,"reason":"partition_missing_or_invalid"}
+                        break
+                    new_marks={}; next_px={}; issues=Counter()
+                    for code in codes:
+                        if code in halt:
+                            issues["suspension_needs_close_reconciliation"]+=1
+                            continue
+                        quote=get(quotes,code); close=pos(quote,"close")
+                        factor=pos(get(adj,code),"adj_factor")
+                        if not (close and factor and pos(quote,"vol")):
+                            issues["missing_exact_valuation_quote"]+=1
+                            continue
+                        limit=get(exact,code)
+                        up,dn=pos(limit,"up_limit"),pos(limit,"down_limit")
+                        if not (up and dn and up>=dn):
+                            issues["missing_verified_daily_limit"]+=1
+                            continue
+                        buy,sell=direction(close,pos(quote,"pre_close"),up,dn,None,True,False,True,day)
+                        next_px[code]=close*factor
+                        new_marks[code]=Mark(next_px[code]/last_px[code],buy,sell)
+                    if issues:
+                        blocked={"day":day,"reason":"not_all_names_verified","counts":dict(issues)}
+                        break
+                    replay_sessions.append(Session(day,new_marks))
+                    last_px=next_px
+            _,full,risk=replay_both(replay_sessions,signals)
+            if any(not math.isclose(x["nav"],y["nav"],rel_tol=0,abs_tol=1e-10) for x,y in zip(full,risk)):
+                raise AssertionError("first-cycle risk warm-up should equal full account")
+            account["julyResearchReplay"]={"actualExchangeSessionsMarked":len(replay_sessions)-1,
+                "expectedSessions":len(july),"lastMarked":replay_sessions[-1].date,
+                "blocker":blocked,"fullCalendarMonth":blocked is None,"officialBacktest":False}
+            if blocked is None:
+                account["julyResearchReplay"]["netReturnToJulyClose"]=round(full[-1]["nav"]-1,7)
+                account["julyResearchReplay"]["feesPerUnitStartingNAV"]=round(sum(d["fees"] for d in full),7)
+                account["julyResearchReplay"]["lastStockWeight"]=round(full[-1]["stockWeight"],6)
         return {"execution":fill,"targets":len(codes),
                 "passesBuyInputGate":counts["buyPermittedByInputChecks"],
                 "verifiedInputButBuyDisallowed":check_count-counts["buyPermittedByInputChecks"],

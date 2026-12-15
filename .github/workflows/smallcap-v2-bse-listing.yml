@@ -8,6 +8,7 @@ on:
       - .github/workflows/smallcap-v2-bse-listing.yml
 permissions:
   contents: read
+  actions: read
 jobs:
   bse-listing-audit:
     if: github.ref == 'refs/heads/dot/a-smallcap-offline'
@@ -30,3 +31,25 @@ jobs:
           git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
           git show FETCH_HEAD:private-pdf-metadata.enc.json > "$scratch/metadata.enc.json"
           python scripts/smallcap_v2_bse_listing_audit.py "$scratch/metadata.enc.json"
+
+      - name: Inventory reusable 2021 to 2024 encrypted replay partitions without downloading data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | [.name, .expired, .size_in_bytes] | @tsv' > "$work/catalog.tsv"
+          python - "$work/catalog.tsv" <<'PY'
+          import collections, json, re, sys
+          wanted=re.compile(r"(?i)(?=.*(?:smallcap|v2|bulk))(?=.*(?:market|quote|exec|finance|dividend))(?=.*(?:202[1-4]|20[123][0-9][-_]20[123][0-9]))")
+          found=collections.Counter()
+          rows=0
+          for line in open(sys.argv[1]):
+              name,expired,size=line.rstrip("\n").split("\t")
+              rows+=1
+              if wanted.search(name) and expired=="false" and int(size)>0:
+                  found[name]+=1
+          print(json.dumps({"bseReusableShardCatalog":{"artifactMetadataRows":rows,"presentArchiveNames":dict(found),"quoteCoverageVerified":False}}))
+          PY

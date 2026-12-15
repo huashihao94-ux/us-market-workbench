@@ -248,6 +248,69 @@ def main(root):
     report["stockTransferPublicDirectory"]=[f"https://data.sec.gov/submissions/CIK{cik}.json"
                        for cik in list(dict.fromkeys(cik for _,_,cik in sorted(transfer_leads, reverse=True)))[:5]]
     report["stockTransferSingleGapLeads"]=sum(flag for flag,_,_ in transfer_leads)
+    attach(db, root, "stocks")
+    stock_cases = {
+        # Issuer/target, successor, successor CIK, exchange, ratio. Dates and
+        # pricing rows are checked against the original replay, never replacements.
+        "IPALCO": ("0000728391","AES","0000874761","2001-03-27",.463),
+        "ATH": ("0001527469","APO","0001858681","2022-01-01",1.149),
+    }
+    share_gate={}
+    def raw_quote(symbol, day):
+        p=db.execute("""SELECT try_cast(closeunadj AS DOUBLE) FROM stocks
+             WHERE trim(ticker)=? AND try_cast(date AS DATE)=?""",[symbol,day]).fetchall()
+        return len(p)==1 and p[0][0] is not None and math.isfinite(p[0][0]) and p[0][0]>0
+    for name,(old_cik,new_ticker,new_cik,close_date,ratio) in stock_cases.items():
+        gates=Counter()
+        for row in anomalies:
+            if not row["entry_present"] or row["exit_present"] or not row["entry_date"]<close_date<row["exit_date"]:
+                continue
+            ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
+            if len(ids)!=1:
+                continue
+            matches=db.execute("""SELECT DISTINCT secfilings, CAST(lastpricedate AS VARCHAR)
+                 FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep')
+                 AND trim(ticker)=? AND trim(permaticker)=?""",
+                 [row["ticker"],next(iter(ids))]).fetchall()
+            if {cik_from_sec_url(url) for url,_ in matches}!={old_cik}:
+                continue
+            gates["matchedOriginalIssuerAndMonth"]+=1
+            lasts={last for _,last in matches}
+            if name=="IPALCO":
+                gates["terminalDateMatchesIssuer"]+=lasts=={close_date}
+            if name=="ATH":
+                gates["terminalDateMatchesIssuer"]+=lasts=={"2021-12-31"}
+            gates["verifiedPredecessorRawEntry"]+=raw_quote(row["ticker"],row["entry_date"])
+            events=db.execute("""SELECT lower(trim(action)),try_cast(value AS DOUBLE) FROM actions
+                WHERE trim(ticker)=? AND try_cast(date AS DATE)>? AND try_cast(date AS DATE)<=?""",
+                [row["ticker"],row["entry_date"],row["exit_date"]]).fetchall()
+            gates["matchingAcquisitionRatio"]+=sum(code=="acquisitionstock" and value is not None and
+                math.isclose(value,ratio,rel_tol=0,abs_tol=.00001) for code,value in events)
+            gates["predecessorOtherEconomicEvents"]+=sum(code not in {"acquisitionstock","delisted",
+                "acquisitionby","mergerto","tickerchangefrom","tickerchangeto"} for code,_ in events)
+            successors=db.execute("""SELECT DISTINCT trim(permaticker), secfilings FROM tickers
+                WHERE lower("table") IN ('stocks','sep','sharadar/sep') AND trim(ticker)=?
+                AND try_cast(firstpricedate AS DATE)<=try_cast(? AS DATE)
+                AND try_cast(lastpricedate AS DATE)>=try_cast(? AS DATE)""",
+                [new_ticker,row["exit_date"],row["exit_date"]]).fetchall()
+            if {cik_from_sec_url(u) for i,u in successors}!={new_cik} or len({i for i,u in successors})!=1:
+                gates["successorMetadataNotUnique"]+=1
+                continue
+            gates["verifiedSuccessorRawScheduledExit"]+=raw_quote(new_ticker,row["exit_date"])
+            gates["successorWindowActionRows"]+=db.execute("""SELECT count(*) FROM actions
+                 WHERE trim(ticker)=? AND try_cast(date AS DATE)>=? AND try_cast(date AS DATE)<=?""",
+                 [new_ticker,close_date,row["exit_date"]]).fetchone()[0]
+            if name=="IPALCO":
+                p=db.execute("""SELECT try_cast(date AS DATE),try_cast(closeunadj AS DOUBLE)
+                   FROM stocks WHERE trim(ticker)=? AND try_cast(date AS DATE) BETWEEN
+                         try_cast(? AS DATE)-INTERVAL 60 DAY AND try_cast(? AS DATE)-INTERVAL 1 DAY
+                   ORDER BY try_cast(date AS DATE) DESC LIMIT 25""",
+                   [new_ticker,close_date,close_date]).fetchall()
+                gates["cashInLieuPriceInputsPresent"]+=int(len(p)>=25 and len({d for d,v in p})==len(p)
+                    and all(v is not None and math.isfinite(v) and v>0 for _,v in p))
+        share_gate[name]=dict(gates)
+    report["shareConversionArchiveGates"]=share_gate
+    report["shareConversionIsFormalRepair"]=False
     db.close()
 
     user_agent = os.environ.get("SEC_USER_AGENT") or "StockPoolResearch huashihao94-ux@users.noreply.github.com"

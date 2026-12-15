@@ -88,6 +88,22 @@ def _check_entry_gate():
     assert missing_entry_gate("ATH-PA", "2022-01-03", "2021-12-31", ENTRY_TERMINATION["0001527469"])=="class_or_historical_symbol_requires_review"
     assert missing_entry_gate("CIN", "2006-04-03", "2006-03-31", ENTRY_TERMINATION["0000899652"])=="terminal_before_scheduled_buy"
 
+def fraction_cash_sensitivity(entry,exit,price):
+    """Bound the old-share normalized variation; not assumed original trade sizes."""
+    def calc(n):
+        fraction=((n*463)%1000)/1000
+        bp=fraction*abs(price-exit)/(n*entry)*10000
+        return math.ceil(bp)
+    return {"boundBpsIfAtLeast100PredecessorShares":math.ceil(.999*abs(price-exit)/(100*entry)*10000),
+            "ceilAbsDifferenceBpsForIllustrativeLots":{str(n):calc(n) for n in (10,100,1000)},
+            "actualOriginalLotKnown":False,"formalReturnComputed":False}
+
+def _check_fraction_cash_math():
+    test=fraction_cash_sensitivity(100,100,120)
+    assert test["ceilAbsDifferenceBpsForIllustrativeLots"]=={"10":126,"100":6,"1000":0}
+    assert test["boundBpsIfAtLeast100PredecessorShares"]==20
+    assert fraction_cash_sensitivity(100,100,100)["boundBpsIfAtLeast100PredecessorShares"]==0
+
 def main(root):
     _check_entry_gate()
     restore(root / "replay.enc", root / "replay.json")
@@ -256,10 +272,12 @@ def main(root):
         "ATH": ("0001527469","APO","0001858681","2022-01-01",1.149),
     }
     share_gate={}
-    def raw_quote(symbol, day):
+    fraction_model={}
+    _check_fraction_cash_math()
+    def raw_quote_value(symbol, day):
         p=db.execute("""SELECT try_cast(closeunadj AS DOUBLE) FROM stocks
              WHERE trim(ticker)=? AND try_cast(date AS DATE)=?""",[symbol,day]).fetchall()
-        return len(p)==1 and p[0][0] is not None and math.isfinite(p[0][0]) and p[0][0]>0
+        return p[0][0] if len(p)==1 and p[0][0] is not None and math.isfinite(p[0][0]) and p[0][0]>0 else None
     for name,(old_cik,new_ticker,new_cik,close_date,ratio) in stock_cases.items():
         gates=Counter()
         for row in anomalies:
@@ -280,7 +298,8 @@ def main(root):
                 gates["terminalDateMatchesIssuer"]+=lasts=={close_date}
             if name=="ATH":
                 gates["terminalDateMatchesIssuer"]+=lasts=={"2021-12-31"}
-            gates["verifiedPredecessorRawEntry"]+=raw_quote(row["ticker"],row["entry_date"])
+            entry_quote=raw_quote_value(row["ticker"],row["entry_date"])
+            gates["verifiedPredecessorRawEntry"]+=entry_quote is not None
             events=db.execute("""SELECT lower(trim(action)),try_cast(value AS DOUBLE) FROM actions
                 WHERE trim(ticker)=? AND try_cast(date AS DATE)>? AND try_cast(date AS DATE)<=?""",
                 [row["ticker"],row["entry_date"],row["exit_date"]]).fetchall()
@@ -296,7 +315,8 @@ def main(root):
             if {cik_from_sec_url(u) for i,u in successors}!={new_cik} or len({i for i,u in successors})!=1:
                 gates["successorMetadataNotUnique"]+=1
                 continue
-            gates["verifiedSuccessorRawScheduledExit"]+=raw_quote(new_ticker,row["exit_date"])
+            exit_quote=raw_quote_value(new_ticker,row["exit_date"])
+            gates["verifiedSuccessorRawScheduledExit"]+=exit_quote is not None
             succ_actions=db.execute("""SELECT lower(trim(action)) FROM actions
                  WHERE trim(ticker)=? AND try_cast(date AS DATE)>=? AND try_cast(date AS DATE)<=?""",
                  [new_ticker,close_date,row["exit_date"]]).fetchall()
@@ -309,11 +329,20 @@ def main(root):
                          try_cast(? AS DATE)-INTERVAL 60 DAY AND try_cast(? AS DATE)-INTERVAL 1 DAY
                    ORDER BY try_cast(date AS DATE) DESC LIMIT 25""",
                    [new_ticker,close_date,close_date]).fetchall()
-                gates["cashInLieuPriceInputsPresent"]+=int(len(p)>=25 and len({d for d,v in p})==len(p)
-                    and all(v is not None and math.isfinite(v) and v>0 for _,v in p))
+                # Exactly 25 consecutive exchange weekdays from 20 Feb to
+                # 26 Mar 2001 inclusive; Presidents' Day was 19 Feb.
+                end_date=dt.date.fromisoformat(close_date)
+                expected=sorted((end_date-dt.timedelta(days=n) for n in range(1,36)
+                                if (end_date-dt.timedelta(days=n)).weekday()<5),reverse=True)[:25]
+                complete=[d for d,v in p]==expected and all(v is not None and math.isfinite(v) and v>0 for _,v in p)
+                gates["cashInLieuPriceInputsPresent"]+=complete
+                if complete and entry_quote and exit_quote and gates["matchingAcquisitionRatio"]==1 and gates["predecessorOtherEconomicEvents"]==0 and all(t=="acquisitionof" for t, in succ_actions):
+                    average=sum(v for _,v in p[5:25])/20
+                    fraction_model[name]=fraction_cash_sensitivity(entry_quote,exit_quote,average)
         share_gate[name]=dict(gates)
     report["shareConversionArchiveGates"]=share_gate
     report["shareConversionIsFormalRepair"]=False
+    report["fractionCashSensitivity"]=fraction_model
     db.close()
 
     user_agent = os.environ.get("SEC_USER_AGENT") or "StockPoolResearch huashihao94-ux@users.noreply.github.com"

@@ -25,9 +25,18 @@ class NoRedirect(HTTPRedirectHandler):
 def scan(content, issuer):
     identity = bool(re.search(r"(?<!\d)"+re.escape(issuer)+r"(?!\d)", content))
     rows = []
+    tight_document=re.sub(r"\s","",content)
+    document_quarter=bool(PERIOD.search(tight_document[:5000]))
+    quarter_titles=re.compile(r"主要会计数据|主要财务指标|非经常性损益项目|合并利润表")
     for page, physical in enumerate(content.split("\f"), 1):
         text = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", physical)
-        if not PERIOD.search(re.sub(r"\s", "", text)):
+        compact=re.sub(r"\s", "", text)
+        explicit_period=bool(PERIOD.search(compact))
+        # Later statements in an original quarterly report may carry the
+        # period on the opening page only. Keep lower-confidence context in
+        # the encrypted queue, never a patch or a selected current column.
+        section_only=(document_quarter and bool(quarter_titles.search(compact)))
+        if not (explicit_period or section_only):
             continue
         lines = text.splitlines()
         for i, row in enumerate(lines):
@@ -36,7 +45,7 @@ def scan(content, issuer):
             context = " ".join(lines[max(i-2,0):i+3])
             tight = re.sub(r"\s", "", context)
             if (NI.search(tight) or ADJ.search(tight)):
-                rows.append({"page":page,"row":row.strip()[:350],"neighbors":context[:850],
+                rows.append({"page":page,"periodEvidence":"page" if explicit_period else "document_title_and_section", "row":row.strip()[:350],"neighbors":context[:850],
                              "periodHeaders":[x.strip()[:250] for x in lines if PERIOD.search(re.sub(r"\s","",x))][:5]})
     return identity, rows[:24]
 
@@ -45,6 +54,9 @@ def check():
     assert len(scan(sample,"123456")[1])==2
     assert not scan(sample,"555555")[0]
     assert not scan(sample.replace("2012","2013"),"123456")[1]
+    no_local_period="股票代码：123456 2012年度第一季度\f主要会计数据\n归属于上市公司股东的净利润    5,800.01"
+    assert scan(no_local_period,"123456")[1][0]["periodEvidence"]=="document_title_and_section"
+    assert not scan(no_local_period.replace("主要会计数据","附注"),"123456")[1]
     assert URL.fullmatch("https://evil.test/finalpage/2012-05-01/234.PDF") is None
 
 def main(catalog, out, fixture=False):

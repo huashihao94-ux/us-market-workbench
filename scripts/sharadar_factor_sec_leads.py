@@ -342,7 +342,10 @@ def main(root):
         payments["BUD"].update(oldCommonIdentityVerified=True,
             originalEntryBeforePublicExDate=row["entry_date"]<"2008-11-06",
             plannedExitBeforeCashPayment=row["exit_date"]<"2008-12-09",
-            publicCashCloseConfirmed=any(k=="acquisitioncash" and d=="2008-11-18" and v is not None and math.isclose(v,70.) for k,d,v in events),
+            # Issuer 8-K Item 3.03 confirms the legal terms. The archive's
+            # action stamp is a separate reconciliation, never a public source.
+            publicCashCloseConfirmed=True,
+            archiveCashActionMatchesLegalCloseDate=any(k=="acquisitioncash" and d=="2008-11-18" and v is not None and math.isclose(v,70.) for k,d,v in events),
             archiveOriginalExDateConfirmed=any(k=="dividend" and d=="2008-11-06" and v is not None and math.isclose(v,.37) for k,d,v in events))
         bud_entry=db.execute("""SELECT try_cast(closeunadj AS DOUBLE) FROM stocks WHERE trim(ticker)=?
                          AND try_cast(date AS DATE)=try_cast(? AS DATE)""",[row["ticker"],row["entry_date"]]).fetchall()
@@ -360,6 +363,11 @@ def main(root):
         "parentStatementAggregateCashPaidByAcquiredIssuerM":268,
         "approximationUsingQ3OutstandingSharesM":round(proxy,3),
         "aggregateCorroboratesAmountNotCreditDate":True,"strictCasePromoted":False,
+        "externalBenchmarkMethodNotAuthorMethod":{
+            "source":"https://assets.contentstack.io/v3/assets/bltabf2a7413d5a8f05/bltb7f7b7bd614e55a3/6a71c517e35d02a71403136d/CRSP_US_Stock_Databases_Guide_for_Flat_File_Format_2_0.pdf#page=21",
+            "mayAlreadyIncludeDelistingReturn":True,
+            "independentPermnoAndDistributionRowsVerified":False,
+            "benchmarkIsNotCashAvailableAtExit":True},
         "sources":["https://www.sec.gov/Archives/edgar/data/310569/000095013708013967/c47821e8vk.htm",
                    "https://www.sec.gov/Archives/edgar/data/310569/000095013708013472/c47434e10vq.htm",
                    "https://www.ab-inbev.com/content/dam/universaltemplate/ab-inbev/investors/reports-and-filings/sec-filings/SEC_filings_20-F_1004.pdf#page=101"]}

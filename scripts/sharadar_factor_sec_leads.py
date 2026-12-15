@@ -317,6 +317,38 @@ def main(root):
                 AND try_cast(firstpricedate AS DATE)<=try_cast(? AS DATE)
                 AND try_cast(lastpricedate AS DATE)>=try_cast(? AS DATE)""",
                 [new_ticker,row["exit_date"],row["exit_date"]]).fetchall()
+            if name=="EXPE_2003":
+                # Disclosure says common share, not merely same issuer. Look
+                # for different archive alias and require permanent identity,
+                # dated availability, issuer, the acquisition's reciprocal
+                # event, and same unadjusted quote if aliases both resolve.
+                known={"IACI","USAI","IAC","IAC1","IACI1","IACI2","MTCH"}
+                candidate_rows=db.execute("""SELECT DISTINCT trim(ticker),trim(permaticker),secfilings,
+                       CAST(try_cast(firstpricedate AS DATE) AS VARCHAR),CAST(try_cast(lastpricedate AS DATE) AS VARCHAR)
+                       FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep')
+                       AND (secfilings LIKE '%891103%' OR upper(trim(ticker)) IN ('IACI','USAI','IAC','IAC1','IACI1','IACI2','MTCH'))""").fetchall()
+                candidates=[(sym,ident) for sym,ident,url,lo,hi in candidate_rows if sym and ident and lo and hi
+                            and lo<=close_date<=row["exit_date"]<=hi and cik_from_sec_url(url)==new_cik]
+                matches=sorted(set(candidates))
+                gates["sameCikDatedSymbols"]=len({sym for sym,ident in matches})
+                gates["sameCikDatedPermanentIdentities"]=len({ident for sym,ident in matches})
+                gates["publicAliasMetadataRows"]=sum(sym in known for sym,_,_,_,_ in candidate_rows)
+                verified={}
+                for symbol,ident in matches:
+                    px=raw_quote_value(symbol,row["exit_date"])
+                    if px is None:
+                        continue
+                    gates["rawExitAmongDatedSameCikAliases"]+=1
+                    both=db.execute("""SELECT count(*) FROM actions WHERE trim(ticker)=?
+                       AND lower(trim(action))='acquisitionof'
+                       AND abs(date_diff('day',try_cast(date AS DATE),try_cast(? AS DATE)))<=2""",
+                       [symbol,close_date]).fetchone()[0]
+                    if both==1:
+                        verified[(symbol,ident)]=px
+                gates["sameCikQuoteAndOneAcquisitionOfNearby"]=len(verified)
+                gates["uniqueReciprocalArchiveIdentity"]=len({i for _,i in verified})==1 and len(set(verified.values()))==1
+                # Literal IACI meta gate remains unchanged below. A same-CIK
+                # alternate alone does not prove the common class or fraction cash.
             if {cik_from_sec_url(u) for i,u in successors}!={new_cik} or len({i for i,u in successors})!=1:
                 gates["successorMetadataNotUnique"]+=1
                 continue

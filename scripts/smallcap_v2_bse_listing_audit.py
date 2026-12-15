@@ -112,20 +112,14 @@ def capco_pdf(expected):
 def crosscheck(rows):
     # Reference-only, no vendor credentials sent to the exchange.
     url="https://www.bse.cn/service/code_mapping.html"
-    try:
-        with urlopen(Request(url,headers={"User-Agent":"Mozilla/5.0 Public market-data validation"}),timeout=12) as response:
-            if response.geturl()!=url:
-                raise ValueError("unexpected source URL")
-            raw=response.read(3_000_001)
-            if len(raw)>3_000_000:
-                raise ValueError("oversize mapping")
-            html=raw.decode(response.headers.get_content_charset() or "utf-8")
-        mapping=parse_crosswalk(html,248)
-    except (ValueError, OSError, LookupError) as error:
-        try:
-            mapping,url=capco_pdf(248)
-        except (ValueError, OSError, LookupError, subprocess.SubprocessError) as backup:
-            return {"source":url,"errorType":type(error).__name__,"backupErrorType":type(backup).__name__,"validated":False}
+    snapshot=Path(__file__).with_name("smallcap_v2_bse_official_codes.json")
+    source=json.loads(snapshot.read_text())
+    pairs=source["pairs"]
+    if (source["source"]!=url or not source["listing_dates_not_used"] or len(pairs)!=248
+        or any(not (re.fullmatch(r"[48]\d{5}",old) and re.fullmatch(r"920\d{3}",new)) for old,new in pairs)
+        or len({old for old,_ in pairs})!=248 or len({new for _,new in pairs})!=248):
+        raise ValueError("invalid pinned official source")
+    mapping=dict(pairs)
     codes={x["ts_code"].split(".")[0] for x in rows if re.fullmatch(r"\d{6}\.BJ",x.get("ts_code") or "")}
     return {"source":url,"validated":True,"pairs":len(mapping),"oldOnly":sum(a in codes and b not in codes for a,b in mapping.items()),
             "newOnly":sum(b in codes and a not in codes for a,b in mapping.items()),

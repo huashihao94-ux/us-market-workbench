@@ -44,38 +44,50 @@ def month_groups(db):
 
 def derive_selections(market,finance,dividend,meta,months,delist,certified):
     sig=SIGNAL
-    ic=pd.DataFrame(PREHEAT,index=pd.period_range("2013-01","2013-12",freq="M"),columns=FIVE)
-    signals=[]
+    initial=pd.DataFrame(PREHEAT,index=pd.period_range("2013-01","2013-12",freq="M"),columns=FIVE)
+    ic={name:initial.copy() for name in ("baseline","corrected")}
+    paths={name:[] for name in ic}
+    comparison=[]
     for days in months:
         signal=pd.to_datetime(sig,format="%Y%m%d")
         pool=archived_universe_smoke(market,meta,mark=sig,for_candidates=True)
         data=real_financial_feature_smoke(finance,market,pool=pool,signal=signal.date())
         caps={code:mc for code,mc in zip(data.code,data.MC) if positive(mc)}
-        values=archived_dividend_smoke(market,dividend,caps=caps,signal=signal.date(),
-            certified_stock_only=certified)
-        data["D"]=data.code.map(values)
+        values={"baseline":archived_dividend_smoke(market,dividend,caps=caps,signal=signal.date()),
+                "corrected":archived_dividend_smoke(market,dividend,caps=caps,signal=signal.date(),
+                    certified_stock_only=certified)}
+        if any(values["corrected"].get(t)!=v for t,v in values["baseline"].items()):
+            raise ValueError("new evidence changed a known cash yield")
         data["Lraw"]=data.code.map(archived_volatility_smoke(market,codes=set(data.code),signal=sig))
         start=(pd.Period(signal,freq="M")-36).start_time.strftime("%Y%m%d")
         j,_=archived_residual_inputs(market,meta,set(data.code),mark=sig,start=start)
         data["Jraw"]=data.code.map(j)
-        c,_,_=candidate_scores(data)
-        w,info=dynamic_weights(ic,pd.Period(signal,freq="M"))
-        chosen=tuple(select(c,w).code)
-        signals.append(Signal(sig,days[0],chosen))
-        why=int((data.D.isna() & data[[x for x in REQUIRED if x!="D"]].notna().all(axis=1)).sum())
-        print(json.dumps({"conditionalRoster2014":{"signal":sig,"entry":days[0],
-            "candidates":len(c),"targets":len(chosen),"dividendOnlyGap":why,"fallback":info["fallback"]}}),flush=True)
+        ranks={}
+        weights={}
+        for name,v in values.items():
+            data["D"]=data.code.map(v)
+            r,_,_=candidate_scores(data)
+            ranks[name]=r
+            w,_=dynamic_weights(ic[name],pd.Period(signal,freq="M"))
+            weights[name]=w
+            paths[name].append(Signal(sig,days[0],tuple(select(r,w).code)))
+        replacements=len(set(paths["corrected"][-1].stocks)-set(paths["baseline"][-1].stocks))
+        row={"entry":days[0],"baselineCandidates":len(ranks["baseline"]),"correctedCandidates":len(ranks["corrected"]),
+             "newUsableDividendYields":len(set(values["corrected"])-set(values["baseline"])),
+             "targetReplacements":replacements}
+        comparison.append(row)
+        print(json.dumps({"pairedDividendSignal":row}),flush=True)
         if days is months[-1]:
             break
         first=(signal-pd.DateOffset(months=3)).strftime("%Y%m%d")
-        y,_=archive_windows(market,set(c.code),days[0],days[-1],first,days)
-        y.update({code:-1. for code in c.code if any(days[0]<d<=days[-1] for d in delist.get(code,()))})
-        value=monthly_ic(c,pd.Series(y,dtype=float))
-        ic.loc[pd.Period(pd.to_datetime(days[-1],format="%Y%m%d"),freq="M")]=value
-        print(json.dumps({"conditionalIC2014":{"labelThrough":days[-1],"labels":len(y),
-              "computedFactors":int(value.notna().sum())}}),flush=True)
+        union=set().union(*(set(r.code) for r in ranks.values()))
+        y,_=archive_windows(market,union,days[0],days[-1],first,days)
+        y.update({code:-1. for code in union if any(days[0]<d<=days[-1] for d in delist.get(code,()))})
+        label=pd.Period(pd.to_datetime(days[-1],format="%Y%m%d"),freq="M")
+        for name,r in ranks.items():
+            ic[name].loc[label]=monthly_ic(r,pd.Series(y,dtype=float))
         sig=days[-1]
-    return signals
+    return paths,comparison
 
 
 def sessions_for_signals(market,execution,months,signals,listing):
@@ -181,22 +193,26 @@ def main(root):
         raise ValueError("unexpected correction scope")
     groups=month_groups(market)
     expected=sum(map(len,groups))
-    signals=derive_selections(market,finance,dividend,meta,groups,delist,certified)
-    sessions,raw_block=sessions_for_signals(market,execution,groups,signals,delist)
-    out,account_block=verified_replay(sessions,signals)
-    report={"formal":False,"year":2014,"calendarSessions":expected,"blocker":account_block or raw_block,
-            "fullCalendarYear":False,"selectionMonthsComputed":len(signals),"authorPublishedAnnual":AUTHOR,
-            "sourcedNoncashEventCorrections":len(certified),"sourceArchiveModified":False,
-            "authorBenchmark":"Strategy Guide, page 14: no month-level author data"}
-    if out:
-        m,full,risk=out
-        report.update(verifiedSessions=len(full)-1,fullCalendarYear=len(full)-1==expected,
-                      rebalanceCount=len(m),riskTargets=[row["officialTarget"] for row in m])
-        for name,a in [("fullStock",full),("volatilityControl",risk)]:
-            report[name]=stats(a)
-            if report["fullCalendarYear"]:
-                report[name]["indicativeGapPercentagePoints"]=100*(report[name]["netReturn"]-AUTHOR[name])
-    print(json.dumps({"sinaCorrectedCalendar2014Replay":report}),flush=True)
+    paths,comparison=derive_selections(market,finance,dividend,meta,groups,delist,certified)
+    outputs={}
+    for name,signals in paths.items():
+        sessions,raw_block=sessions_for_signals(market,execution,groups,signals,delist)
+        out,account_block=verified_replay(sessions,signals)
+        if not out or len(out[1])-1!=expected or account_block or raw_block:
+            print(json.dumps({"pairedDividendAttributionIncomplete":{"variant":name,
+                "blocker":account_block or raw_block,"sessions":len(out[1])-1 if out else 0}}),flush=True)
+            return
+        outputs[name]=out
+    for idx,days in enumerate(groups):
+        first=sum(len(d) for d in groups[:idx])
+        last=first+len(days)
+        row=comparison[idx]
+        row["riskTarget"]={name:out[0][idx]["officialTarget"] for name,out in outputs.items()}
+        row["feeAfterRiskReturn"]={name:out[2][last]["nav"]/out[2][first]["nav"]-1 for name,out in outputs.items()}
+        row["riskReturnDifferencePercentagePoints"]=100*(row["feeAfterRiskReturn"]["corrected"]-row["feeAfterRiskReturn"]["baseline"])
+    report={name:{"fullStock":stats(out[1]),"volatilityControl":stats(out[2])} for name,out in outputs.items()}
+    print(json.dumps({"pairedDividend2014Attribution":{"formal":False,"sourceArchiveModified":False,
+        "sessions":expected,"sameInputArchives":True,"monthly":comparison,"results":report}}),flush=True)
 
 
 if __name__=="__main__":

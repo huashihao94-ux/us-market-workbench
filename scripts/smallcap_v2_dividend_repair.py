@@ -37,7 +37,7 @@ def certified_kind(row, signal):
     gross,net=map(finite,(row.get("cash_div_tax"),row.get("cash_div")))
     if gross is not None and gross>0 and not issues and (net is None or 0<=net<=gross):
         return "cash"
-    if (gross==0 and (net is None or net==0) and row.get("pay_date") in (None,"")
+    if (gross==0 and (net is None or net==0) and (row.get("pay_date") in (None,"") or pd.isna(row.get("pay_date")))
         and set(issues) <= {"pay_date_missing_or_invalid"}
         and any(positive(row.get(k)) for k in ("stk_div","stk_bo_rate","stk_co_rate"))):
         return "stock_only"
@@ -70,11 +70,7 @@ class DividendOverlay:
                 out=[]
                 for row in rows:
                     kind,replacement=self.patch.get(identity(row),(None,None))
-                    if kind=="stock_only":
-                        # Supply a normalized zero-cash event without inventing a cash payout date.
-                        # The ex-date is used as a schema placeholder only for explicit zero yuan.
-                        replacement={**replacement,"pay_date":day}
-                    out.append(replacement if kind else row)
+                    out.append(replacement if kind=="cash" else row)
                 yield day,json.dumps(out),n
         return records()
 
@@ -106,10 +102,11 @@ def main(root):
     caps={c:v for c,v in zip(data.code,data.MC) if positive(v)}
     known=archived_dividend_smoke(market,archive,caps=caps,signal=stamp)
     eligible=set(data.loc[data[[k for k in REQUIRED if k!="D"]].notna().all(axis=1),"code"])
+    missing=eligible-set(known)
     focus=defaultdict(list)
     for raw, in archive.execute("SELECT raw FROM source_data WHERE endpoint='dividend' AND query_key>? AND query_key<=?",("20121231",SIGNAL)):
         for row in json.loads(raw):
-            if row["ts_code"] in eligible-set(known) and term_failures(row,stamp)[0]:
+            if row["ts_code"] in missing and term_failures(row,stamp)[0]:
                 focus[row["ts_code"]].append(row)
     assert len(focus)==15 and sum(map(len,focus.values()))==15,"unexpected historical cohort"
     token=os.environ.get("TUSHARE_TOKEN")
@@ -141,7 +138,8 @@ def main(root):
                 if matches and all(finite(r.get("cash_div_tax")) is None for r in matches):
                     counts["noExplicitPretaxCash"]+=1
         time.sleep(1.2)
-    repaired=archived_dividend_smoke(market,DividendOverlay(archive,patch),caps=caps,signal=stamp)
+    repaired=archived_dividend_smoke(market,DividendOverlay(archive,patch),caps=caps,signal=stamp,
+        certified_stock_only={key for key,(kind,_) in patch.items() if kind=="stock_only"})
     print(json.dumps({"januaryDividendRepair":{"targetIssuers":len(focus),"evidence":dict(counts),
         "restoredUsableYields":len(set(repaired)-set(known)),
         "archiveChanged":False,"formal":False}}),flush=True)

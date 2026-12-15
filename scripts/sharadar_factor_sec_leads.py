@@ -452,6 +452,25 @@ def main(root):
                     average=sum(v for _,v in p[5:25])/20
                     fraction_model[name]=fraction_cash_sensitivity(entry_quote,exit_quote,average)
         share_gate[name]=dict(gates)
+    # Separate realized aggregate cash-flow evidence from exact per-share receipt.
+    # The June statement is common only; the audited split-period line combines
+    # common and preferred, so an apparent tie is corroboration, not attribution.
+    keyspan_june_shares=175_936_537
+    keyspan_aug1_est=keyspan_june_shares*.475/1e6
+    keyspan_stub_est=keyspan_june_shares*.237/1e6
+    assert round(keyspan_aug1_est,1)==round(250.4-166.8,1)==83.6
+    assert round(keyspan_stub_est,1)==41.7
+    report["keyspanDividendPaymentBridge"]={
+        "commonPaidThroughJuneM":166.8,"combinedPaidThroughClosingM":250.4,
+        "combinedPaidSuccessorThroughMar2008M":41.7,
+        "regularDivUsingJulyRecordDateShareCountM":round(keyspan_aug1_est,3),
+        "stubDivUsingJulyShareCountProxyM":round(keyspan_stub_est,3),
+        "numericalTieIsNotExactAttribution":True,
+        "stubPayDateOrMonthlyCashAvailableUnverified":True,
+        "sources":["https://www.sec.gov/Archives/edgar/data/1062379/000106237907000029/ks10q-june2007.txt",
+                   "https://www.nationalgrid.com/sites/default/files/documents/ngy08-keyspancorpmarch2008.pdf#page=6",
+                   "https://www.sec.gov/Archives/edgar/data/1062379/000106237907000027/ex991-8kaug307.txt"],
+        "formalRepair":False}
     # Two separate events from the SEC, not a single exchange:
     # Oct 25 ex-distribution: 1.047732 FNT; Nov 9 final merger: 0.537410 FIS.
     # The close Form 8-K overrides the preliminary 0.537228 figure, not vendor data.

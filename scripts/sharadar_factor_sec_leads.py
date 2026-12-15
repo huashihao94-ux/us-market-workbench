@@ -231,6 +231,21 @@ def main(root):
                              try_cast(value AS DOUBLE) FROM actions WHERE trim(ticker)=?
                              AND try_cast(date AS DATE) BETWEEN DATE '2008-11-03' AND DATE '2008-12-09'""",
                           [row["ticker"]]).fetchall()
+        # The issuer's actual legal closing date is independent of a vendor's
+        # action stamp. Verify the signed session difference without releasing a quote.
+        bud_cash_dates=[d for k,d,v in events if k=="acquisitioncash" and d and v is not None and math.isclose(v,70.)]
+        sec_close=dt.date(2008,11,18)
+        meta_dates=db.execute("""SELECT DISTINCT CAST(try_cast(lastpricedate AS DATE) AS VARCHAR)
+          FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep')
+          AND trim(ticker)=? AND trim(permaticker)=?""",[row["ticker"],next(iter(identities))]).fetchall()
+        lag=[(dt.date.fromisoformat(d)-sec_close).days for d in bud_cash_dates]
+        price_lag=[(dt.date.fromisoformat(d)-sec_close).days for d, in meta_dates if d]
+        payments["BUD"].update(
+            uniqueCashActionWithPublicAmount=len(lag)==1,
+            vendorCashActionDaysRelativeToClosing=lag if len(lag)==1 else [],
+            metadataLastPriceDaysRelativeToClosing=price_lag if len(price_lag)==1 else [],
+            dividendRecordBeforeClosing=True,
+            dividendNotReinvestableAtPlannedExit=row["exit_date"]<"2008-12-09")
         payments["BUD"].update(oldCommonIdentityVerified=True,
             originalEntryBeforePublicExDate=row["entry_date"]<"2008-11-06",
             plannedExitBeforeCashPayment=row["exit_date"]<"2008-12-09",

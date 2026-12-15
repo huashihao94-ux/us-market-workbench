@@ -7,7 +7,7 @@ import sys
 
 import pandas as pd
 from smallcap_v2_2014_benchmark import month_groups, sessions_for_signals, stats, verified_replay
-from smallcap_v2_account import Signal
+from smallcap_v2_account import Mark, Session, Signal, direction
 from smallcap_v2_dividend_audit import term_failures
 from smallcap_v2_factors import FIVE, REQUIRED, candidate_scores, dynamic_weights, select
 from smallcap_v2_jan2014_pilot import ENTRY, PREHEAT, SIGNAL, partition
@@ -121,6 +121,65 @@ def entry_evidence(market, execution, picks, entry_marks, original):
     return dict(flags)
 
 
+def carry_verified_initial_halt(market, execution, sessions, picks, original, archived_dates):
+    """Never buy while halted. Only bridge first reopening from a dated real close."""
+    if len(sessions)<2:
+        return sessions,{}
+    targets=set(picks)-set(original)-set(sessions[1].marks)
+    targets &= partition(execution,"suspend_d",ENTRY)
+    if not targets:
+        return sessions,{}
+    historical=[d for d in archived_dates if d<=SIGNAL][-60:]
+    bases={}
+    basis_count=0
+    for code in targets:
+        # The adjustment factor on every intervening date must match the
+        # last real traded close; a missing session or corporate action blocks.
+        factor0=partition(market,"adj_factor",SIGNAL).get(code,{}).get("adj_factor")
+        if not positive(factor0):
+            continue
+        for day in reversed(historical):
+            q=partition(market,"daily",day).get(code,{})
+            a=partition(market,"adj_factor",day).get(code,{}).get("adj_factor")
+            if not positive(a) or not math.isclose(a,factor0,rel_tol=0,abs_tol=1e-8):
+                break
+            if positive(q.get("vol")):
+                if positive(q.get("close")):
+                    bases[code]=a*q["close"]
+                    basis_count+=1
+                break
+    fixed=[sessions[0]]
+    success=Counter(exactInitialHaltTargets=len(targets),verifiedLastRealClose=basis_count)
+    still_pending=set(bases)
+    for old in sessions[1:]:
+        marks=dict(old.marks)
+        day=old.date
+        for code in set(still_pending):
+            q=partition(market,"daily",day).get(code,{})
+            a=partition(market,"adj_factor",day).get(code,{}).get("adj_factor")
+            halted=code in partition(execution,"suspend_d",day)
+            if halted and not positive(q.get("vol")):
+                if positive(a) and math.isclose(
+                    a,partition(market,"adj_factor",SIGNAL).get(code,{}).get("adj_factor"),
+                    rel_tol=0,abs_tol=1e-8):
+                    marks[code]=Mark(1.,False,False)
+                    success["haltedNoBuyMarks"]+=1
+                else:
+                    still_pending.remove(code)
+                continue
+            still_pending.remove(code)
+            if halted or not all(positive(v) for v in (a,q.get("close"),q.get("pre_close"),q.get("vol"))):
+                continue
+            lim=partition(execution,"stk_limit",day).get(code,{})
+            up,dn=lim.get("up_limit"),lim.get("down_limit")
+            if positive(up) and positive(dn) and up>=dn:
+                buy,sell=direction(q["close"],q["pre_close"],up,dn,None,True,False,True,day)
+                marks[code]=Mark(q["close"]*a/bases[code],buy,sell)
+                success["verifiedReopenMarks"]+=1
+        fixed.append(Session(day,marks,old.delistings))
+    return fixed,dict(success)
+
+
 def main(root):
     from smallcap_v2_dividend_audit import state
     from smallcap_v2_warmup import official_session_days
@@ -188,10 +247,11 @@ def main(root):
         rosters[name]=picks
         signals=[Signal(SIGNAL,ENTRY,picks)]
         days,block=sessions_for_signals(market,execution,jan,signals,{})
-        replay,stop=verified_replay(days,signals)
         first_marks=days[1].marks if len(days)>1 else {}
         entry_checks=entry_evidence(market,execution,picks,first_marks,rosters["baseline"])
-        out[name]={"entryEvidenceMissingReasons":entry_checks,"candidateCount":len(candidates),"blocker":block or stop,
+        days,halt_audit=carry_verified_initial_halt(market,execution,days,picks,rosters["baseline"],official_session_days())
+        replay,stop=verified_replay(days,signals)
+        out[name]={"haltCarryEvidence":halt_audit,"entryEvidenceMissingReasons":entry_checks,"candidateCount":len(candidates),"blocker":block or stop,
                    "verifiedSessions":len(replay[1])-1 if replay else 0,
                    "riskAccount":stats(replay[2]) if replay else None}
     base=out["baseline"]

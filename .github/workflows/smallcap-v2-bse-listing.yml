@@ -1,0 +1,32 @@
+name: A-share Beijing Exchange dated listing audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-smallcap-offline]
+    paths:
+      - scripts/smallcap_v2_bse_listing_audit.py
+      - .github/workflows/smallcap-v2-bse-listing.yml
+permissions:
+  contents: read
+jobs:
+  bse-listing-audit:
+    if: github.ref == 'refs/heads/dot/a-smallcap-offline'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pandas numpy scipy tushare six cryptography
+      - name: Count dated records from the existing encrypted snapshot without using vendor quota
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$scratch/metadata.enc.json"
+          python scripts/smallcap_v2_bse_listing_audit.py "$scratch/metadata.enc.json"

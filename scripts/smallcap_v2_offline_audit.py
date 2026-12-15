@@ -255,7 +255,7 @@ def execution_input_smoke(market, execution, orders=None):
     """Inspect actual close inputs across one known signal and next session."""
     import math
     from collections import defaultdict
-    from smallcap_v2_account import direction
+    from smallcap_v2_account import direction, Mark, Session, Signal, replay_both
 
     signal, fill = "20160630", "20160701"
     following = market.execute(
@@ -294,6 +294,7 @@ def execution_input_smoke(market, execution, orders=None):
     def get(mapping, code):
         return mapping.get(code, [{}])[0]
     counts=Counter()
+    marks={}
     codes=set(now)|set(prev)|set(suspensions) if orders is None else set(orders)
     for code in sorted(codes):
         signal_row,trade_row=get(prev,code),get(now,code)
@@ -314,6 +315,9 @@ def execution_input_smoke(market, execution, orders=None):
             continue
         basis=bool(pos(signal_row,"close") and pos(get(prev_adj,code),"adj_factor"))
         buy,sell=direction(close,preclose,upper,lower,None,True,False,basis,fill)
+        if orders is not None and basis:
+            gross=(close*pos(get(now_adj,code),"adj_factor"))/(pos(signal_row,"close")*pos(get(prev_adj,code),"adj_factor"))
+            marks[code]=Mark(gross,buy,sell)
         counts["checkedQuotedSecurities"]+=1
         counts["buyPermittedByInputChecks"]+=buy
         counts["sellPermittedByInputChecks"]+=sell
@@ -328,12 +332,28 @@ def execution_input_smoke(market, execution, orders=None):
         check_count=counts["checkedQuotedSecurities"]
         if len(codes)!=20 or check_count+pending_inputs!=len(codes):
             raise AssertionError("not all 20 diagnostic orders reconciled")
+        account={"state":"insufficient_marks","accountNAVComputed":False}
+        if set(marks)==codes:
+            signals=[Signal(signal,fill,tuple(sorted(codes)))]
+            monthly,full,risk=replay_both([Session(signal,{}),Session(fill,marks)],signals)
+            record=full[-1]
+            if (monthly[0]["officialTarget"]!=1. or monthly[0]["windowDays"]!=0
+                    or not math.isclose(record["nav"],1.-record["fees"],rel_tol=0,abs_tol=1e-10)
+                    or not math.isclose(risk[-1]["nav"],record["nav"],rel_tol=0,abs_tol=1e-10)):
+                raise AssertionError("initial account fees or warm-up target failed")
+            account={"state":"two_dates_real_input_research_only","accountNAVComputed":True,
+                     "simulatedHoldings":len(record["holdings"]),
+                     "initialStockWeight":round(record["stockWeight"],6),
+                     "feesPerUnitStartingNAV":round(record["fees"],7),
+                     "cashPerUnitStartingNAV":round(record["cash"],6),
+                     "unfilledOrderNotionalPerUnit":round(record["pendingBuy"],6),
+                     "accountWarmupDays":monthly[0]["windowDays"],"fullMonthReturnComputed":False}
         return {"execution":fill,"targets":len(codes),
                 "passesBuyInputGate":counts["buyPermittedByInputChecks"],
                 "verifiedInputButBuyDisallowed":check_count-counts["buyPermittedByInputChecks"],
                 "unresolvedTradeInputs":pending_inputs,
                 "diagnosticCounts":dict(counts),
-                "actualOrdersSent":False,"accountNAVComputed":False}
+                "actualOrdersSent":False,"researchAccount":account}
     if not counts["checkedQuotedSecurities"]:
         raise AssertionError("no real execution inputs checked")
     return {"signal":signal,"execution":fill,"counts":dict(counts),
@@ -429,8 +449,10 @@ def archived_dividend_smoke(market, archive, caps=None):
     by_code=defaultdict(list)
     rejected=set()
     seen=set()
+    max_day_rows=0
     for stamp,raw,n in archive.execute("SELECT query_key,raw,rows FROM source_data WHERE endpoint='dividend' AND query_key>? AND query_key<=?",(token(start),token(signal))):
         seen.add(stamp)
+        max_day_rows=max(max_day_rows,n)
         payload=json.loads(raw)
         if not isinstance(payload,list) or len(payload)!=n:
             raise ValueError("dividend archive count mismatch")
@@ -457,6 +479,13 @@ def archived_dividend_smoke(market, archive, caps=None):
                                        cash_total=cash*shares,record_date=token(rec),pay_date=token(pay)))
     counts["expectedCalendarPartitions"]=len(days)
     counts["archivedCalendarPartitions"]=len(seen)
+    counts["maxRowsPerDailyDividendPartition"]=max_day_rows
+    counts["partitionsAtOrAboveProviderRowLimit"]=archive.execute(
+        "SELECT count(*) FROM source_data WHERE endpoint='dividend' AND query_key>? AND query_key<=? AND rows>=2000",
+        (token(start),token(signal))).fetchone()[0]
+    counts["failedDividendPartitions"]=archive.execute(
+        "SELECT count(*) FROM failed_partitions WHERE endpoint='dividend' AND query_key>? AND query_key<=?",
+        (token(start),token(signal))).fetchone()[0]
     counts["unresolvedIssuerEventHistories"]=len(rejected)
     counts["noEventObservedNotCertifiedZero"]=len(set(known)-set(by_code)-rejected)
     counts["eventIssuersWithNormalizedInputs"]=len(set(by_code)-rejected)

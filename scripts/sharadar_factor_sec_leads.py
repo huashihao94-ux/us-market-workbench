@@ -212,6 +212,36 @@ def main(root):
         payments[symbol]={"matchingReplayCases":1,"matchedAmounts":matched,
                           "otherActionTypes":dict(Counter(typ for typ,_ in events if typ not in expected)),
                           "archiveActionsEstablishPaymentDate":False}
+    # KeySpan legally closed on Aug 24. This inventory tests the original
+    # archived position and dates, not an owner cash-credit assumption.
+    for row in anomalies:
+        if not (re.fullmatch(r"KSE[0-9]*",row["ticker"]) and row["month"]=="2007-08"
+                and row["entry_present"] and not row["exit_present"]):
+            continue
+        ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
+        if len(ids)!=1:
+            continue
+        meta=db.execute("""SELECT DISTINCT secfilings FROM tickers
+            WHERE lower("table") IN ('stocks','sep','sharadar/sep') AND trim(ticker)=?
+            AND trim(permaticker)=?""",[row["ticker"],next(iter(ids))]).fetchall()
+        if {cik_from_sec_url(url) for url, in meta}!={"0001062379"}:
+            continue
+        e,x=row["entry_date"],row["exit_date"]
+        dates=db.execute("""SELECT lower(trim(action)),CAST(try_cast(date AS DATE) AS VARCHAR)
+            FROM actions WHERE trim(ticker)=? AND try_cast(date AS DATE)
+            BETWEEN DATE '2007-08-01' AND DATE '2007-10-01'
+            AND ((lower(trim(action))='acquisitioncash' AND abs(try_cast(value AS DOUBLE)-42)<.0001)
+                OR (lower(trim(action))='dividend' AND abs(try_cast(value AS DOUBLE)-.237)<.0001))""",
+            [row["ticker"]]).fetchall()
+        quote=db.execute("""SELECT try_cast(closeunadj AS DOUBLE) FROM stocks
+            WHERE trim(ticker)=? AND try_cast(date AS DATE)=try_cast(? AS DATE)""",[row["ticker"],e]).fetchall()
+        payments["KSE"].update(commonIdentityVerified=True,originalBuyAfterRegularDividendExDate=e>"2007-07-09",
+            originalBuyBeforeClosing=e<"2007-08-24",scheduledSellAfterClosing=x>"2007-08-24",
+            singleGapMonth=month_counts[row["month"]]==1,
+            archiveDatedTerms=[{"type":t,"offsetFromClosingDays":(dt.date.fromisoformat(d)-dt.date(2007,8,24)).days,
+                                "afterScheduledSell":d>x} for t,d in sorted(set(dates))],
+            rawEntryVerified=len(quote)==1 and quote[0][0] is not None and math.isfinite(quote[0][0]) and quote[0][0]>0,
+            identifiedCashCreditDate=False)
     # PartnerRe 8-K (CIK 911421) establishes Mar 18 closing, 137.50
     # consideration and separate 3.00 and 0.13 rights. The last component's
     # credit date is not asserted here. Compare trade window and raw quote only.

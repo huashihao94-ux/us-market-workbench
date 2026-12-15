@@ -1,5 +1,6 @@
 """Verify the candidate BSE replay shard at bounded, dated anchors without data calls."""
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import date, timedelta
 from pathlib import Path
 import json, re, sys
 from smallcap_v2_warmup import open_shards
@@ -9,17 +10,27 @@ ENDPOINTS=("daily","daily_basic","adj_factor","stk_limit","suspend_d")
 def main(root):
     rows=json.loads(Path(__file__).with_name("smallcap_v2_bse_official_codes.json").read_text())["pairs"]
     alias={old+".BJ":new+".BJ" for old,new in rows}
+    # BSE 2024 published calendar: Jan 1 closed, Lunar New Year starts Feb 9.
+    # https://www.bse.cn/Rest_arrangement/200020259.html
+    start, end = date(2023, 10, 31), date(2024, 2, 7)
+    sessions = tuple(d.strftime("%Y%m%d") for d in
+        (start + timedelta(days=i) for i in range((end-start).days+1))
+        if d.weekday()<5 and d != date(2024,1,1))
+    assert set(DAYS).issubset(sessions)
     with open_shards(root,"market","execution") as db:
         summary={}
         if len(alias) != len(rows) or len(set(alias.values())) != len(alias) or set(alias) & set(alias.values()):
             raise ValueError("BSE official code mapping is not one-to-one")
 
-        for day in DAYS:
+        checks=Counter()
+        absent=defaultdict(list)
+        for day in sessions:
             info={}
             buckets={}
             for ep in ENDPOINTS:
                 parts=db.execute("SELECT raw,rows FROM source_data WHERE endpoint=? AND query_key=?",(ep,day)).fetchall()
                 if len(parts)!=1:
+                    absent[ep].append(day)
                     info[ep]={"partitionCount":len(parts),"status":"unavailable_or_ambiguous"}
                     continue
                 raw,n=parts[0]
@@ -68,8 +79,17 @@ def main(root):
                     "suspendEventWithoutDailyQuote":None if events is None else len(set(events)-set(quotes)),
                     "suspendObservationIsNotExecutableState":True,
                 }
-            summary[day]=info
+                checks["marketBundles"]+=len(unique)
+                checks["rejectedQuotes"]+=sum(rejected.values())
+                checks["allFourMarketPartitions"]+=1
+                if events is not None:
+                    checks["sessionsWithAllFivePartitions"]+=1
+                    checks["crossAliasSuspendMatches"]+=info["pointInTimeCodeJoin"]["matchedViaDifferentSuspendAlias"]
+            if day in DAYS:
+                summary[day]=info
         print(json.dumps({"bseArchiveQuoteGate":{"dateScope":summary,
+              "calendarWindow":{"start":"20231031","end":"20240207","expectedSessions":len(sessions),
+                                "totals":dict(checks),"absentOrAmbiguousPartitions":dict(absent)},
               "executablePositionsVerified":False,"verifiedHistoricalReplay":False}}),flush=True)
 
 if __name__=="__main__":

@@ -327,9 +327,9 @@ def main(root):
                        CAST(try_cast(firstpricedate AS DATE) AS VARCHAR),CAST(try_cast(lastpricedate AS DATE) AS VARCHAR)
                        FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep')
                        AND (secfilings LIKE '%891103%' OR upper(trim(ticker)) IN ('IACI','USAI','IAC','IAC1','IACI1','IACI2','MTCH'))""").fetchall()
-                candidates=[(sym,ident) for sym,ident,url,lo,hi in candidate_rows if sym and ident and lo and hi
+                alias_candidates=[(sym,ident) for sym,ident,url,lo,hi in candidate_rows if sym and ident and lo and hi
                             and lo<=close_date<=row["exit_date"]<=hi and cik_from_sec_url(url)==new_cik]
-                matches=sorted(set(candidates))
+                matches=sorted(set(alias_candidates))
                 gates["sameCikDatedSymbols"]=len({sym for sym,ident in matches})
                 gates["sameCikDatedPermanentIdentities"]=len({ident for sym,ident in matches})
                 gates["publicAliasMetadataRows"]=sum(sym in known for sym,_,_,_,_ in candidate_rows)

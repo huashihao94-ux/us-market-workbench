@@ -51,6 +51,7 @@
 <section><h2>200日均线及偏离曲线</h2><label>指数 <select id="which"><option value="sp500">标普500</option><option value="nasdaq">纳斯达克综合指数</option></select></label><p class="muted" id="chartnote"></p><div class="chart-plan-layout"><div class="chart-plan-plots"><div id="priceChart"></div><div id="devChart"></div></div><aside class="chart-plan-panel" aria-label="纳指综合策略"><h3>纳指综合策略</h3><button type="button" id="openChartPlan0" aria-haspopup="dialog" aria-controls="chartPlan0"><strong>方案 1</strong><span>基础 · 200 日均线</span></button><button type="button" id="openChartPlan1" aria-haspopup="dialog" aria-controls="chartPlan1"><strong>方案 2</strong><span>辅助 · 深跌例外</span></button></aside></div></section><dialog class="chart-plan-dialog" id="chartPlan0" aria-labelledby="chartPlanTitle0"><form method="dialog"><button type="submit" aria-label="关闭方案 1">关闭</button></form><h2 id="chartPlanTitle0">方案 1 · 基础 · 200 日均线</h2><p>作者方案② · 纳斯达克综合指数</p><h3>策略规则</h3><p>高于 MA200 持有或恢复持有，低于 MA200 空仓；收盘判断，下一交易日执行。</p><h3>所用指标</h3><p>纳指综合收盘价、200 日均线、收盘相对均线的偏离率。</p><p class="muted">作者主回测年化 11.1%，最大回撤 −48.7%。价格指数不含股息，空仓按零收益，未扣交易成本。</p></dialog><dialog class="chart-plan-dialog" id="chartPlan1" aria-labelledby="chartPlanTitle1"><form method="dialog"><button type="submit" aria-label="关闭方案 2">关闭</button></form><h2 id="chartPlanTitle1">方案 2 · 辅助 · 深跌例外</h2><p>作者方案③ · 纳斯达克综合指数</p><h3>策略规则</h3><p>收盘不高于 0.9 × MA200，且均线上行、符合冷却规则，才在下一交易日买入。持有 20 个交易日，到期按基础方案判断；若仍在均线下方而退出，再入场要求偏离比退出日再低 5 个百分点，重新站上均线可解除冷却。</p><h3>所用指标</h3><p>纳指综合收盘价、MA200、20 个交易日前的 MA200、偏离率及冷却阈值。</p><p class="muted">作者主回测年化 12.5%，最大回撤 −44.8%。价格指数不含股息，空仓按零收益，未扣交易成本。</p></dialog>
 <section><h2>情绪、估值与利率</h2><div class="grid" id="risk"></div><p class="muted">不同指标按其实际观测日显示；估值日度推算不是正式当日财报估值。若日期早于指数收盘日，标注滞后。实际利率、通胀补偿与NFCI读取新增公共数据字段；未发布或滞后时标注。信用利差授权待确认，不把缺失视为安全。</p><label>历史曲线 <select id="riskwhich"><option value="treasury">10年美债收益率</option><option value="real10">10年实际利率</option><option value="breakeven10">10年通胀补偿</option><option value="nfci">NFCI金融条件</option><option value="cape">席勒PE（月度）</option><option value="pe">普通PE（月度）</option><option value="sharpe">标普252日夏普</option><option value="vix">VIX（现有缓存）</option></select></label><div id="riskChart"></div></section>
 <section id="yieldCurve" aria-labelledby="yieldCurveTitle"><h2 id="yieldCurveTitle">美债收益率曲线 · 倒挂观察</h2>
+<div id="yieldRiskGauge" class="tile" role="status" aria-live="polite" style="margin-bottom:12px">等待有效期限利差数据。</div>
 <div class="grid" id="yieldCurveReadings" aria-live="polite">正在读取期限利差。</div>
 <p id="yieldCurveDriver" class="muted"></p>
 <div id="yieldCurveRanges" role="group" aria-label="利差图时间范围">
@@ -203,9 +204,38 @@ function rateShockState(rows) {
  return {state:active?"急升进行中":lastEvent?.state||"未识别到急升事件",
    event:active||lastEvent,change:changes[last],threshold:Math.max(60,1.5*sd)};
 }
+function yieldRiskSnapshot(series, now){
+ const finite=v=>typeof v==="number"&&Number.isFinite(v);
+ const valid=x=>x&&!x.stale&&finite(x.value)&&/^\d{4}-\d{2}-\d{2}$/.test(x.asof)&&(now-Date.parse(x.asof))/864e5>=-1&&(now-Date.parse(x.asof))/864e5<=7&&Array.isArray(x.history)&&x.history.at(-1)?.d===x.asof&&x.history.at(-1)?.v===x.value;
+ const events=series.map(x=>{
+   if(!valid(x))return "数据不足";
+   if(x.value>=0)return "当前未倒挂";
+   const a=x.history;let i=a.length-1;
+   while(i>=0&&finite(a[i].v)&&a[i].v<0)i--;
+   const start=a[i+1]?.d;let n=0;
+   while(i>=0&&finite(a[i].v)&&a[i].v>=0){n++;i--;}
+   return n>=20&&i>=0&&finite(a[i].v)&&a[i].v<0?"再次倒挂 "+start:"倒挂中（未确认再次倒挂）";
+ });
+ if(!series.every(valid)||new Set(series.map(x=>x.asof)).size!==1)return {level:null,events};
+ const count=series.filter(x=>x.value<0).length;
+ const allNonPositive=series.some(x=>x.value===0);
+ const maps=series.map(x=>new Map(x.history.filter(z=>finite(z.v)).map(z=>[z.d,z.v])));
+ const union=[...new Set(maps.flatMap(m=>[...m.keys()]))].sort().slice(-20);
+ const persistent=union.length===20&&union.every(d=>maps.every(m=>finite(m.get(d))&&m.get(d)<0));
+ return {level:count===3?(persistent?4:3):count===2?2:count===1||allNonPositive||series[0].value<.25?1:0,count,events,asof:series[0].asof,persistent};
+}
+function renderYieldRisk(series){
+ const out=$("yieldRiskGauge"), snapshot=yieldRiskSnapshot(series,Date.now());
+ const labels=["正常","预警","风险升高","高风险","危机观察"];
+ const colors=["#4b9b76","#d0b348","#df9143","#d45e45","#a72f39"];
+ const active=snapshot.level;
+ const heading=active===null?"数据不齐或日期不一致 · 暂停评级":labels[active]+" · "+snapshot.count+"/3 项倒挂 · "+snapshot.asof;
+ out.innerHTML='<h3>美债期限利差 · 五级风险观察</h3><p class="status '+(active===null?"muted":active===0?"good":active>=3?"bad":"warn")+'">'+esc(heading)+'</p><div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;text-align:center">'+labels.map((label,i)=>'<div><div style="height:23px;font-weight:bold" aria-hidden="true">'+(active===i?"▼":"")+'</div><div style="height:13px;border-radius:4px;background:'+colors[i]+';opacity:'+(active===null?.35:1)+'"></div><small style="font-size:clamp(10px,2.2vw,13px)">'+label+'</small></div>').join("")+'</div><p class="muted">仅为期限利差定性研究评级，非衰退概率或综合市场风险；不改变任何买入、持有、减仓或做空规则。</p><p>'+["10年−2年","10年−3个月","5年−2年"].map((label,i)=>esc(label+"："+snapshot.events[i])).join("；")+'</p><details><summary>查看观察规则</summary><p>正常：无倒挂、无触及零线且10年−2年至少25bp；预警：一项倒挂、触及零线或10年−2年不足25bp；风险升高：两项倒挂；高风险：三项倒挂；危机观察：三项在最近20个共同观测日持续倒挂。最后一档不代表实际经济危机。再次倒挂：曾倒挂，连续至少20个有效观测日非负后再转负。以上为自定义、未经回测的观察阈值，缺失、滞后或不同日数据不评级。</p></details>';
+}
 function renderYieldCurve(d){
- const r=d.riskMonitor||{}, series=[r.curve2y,r.curve3m];
- const labels=["10 年减 2 年","10 年减 3 个月"];
+ const r=d.riskMonitor||{}, series=[r.curve2y,r.curve3m,r.curve5y2y];
+ const labels=["10 年减 2 年","10 年减 3 个月","5 年减 2 年"];
+ renderYieldRisk(series);
  const fresh=x=>x && !x.stale && ok(x.value) && (Date.now()-Date.parse(x.asof))/864e5<=7 && (Date.now()-Date.parse(x.asof))/864e5>=-1;
  $("yieldCurveReadings").innerHTML=series.map((x,i)=>{
    if(!fresh(x))return '<div class="tile"><h3>'+labels[i]+'</h3><p>暂无有效读数；末次观测 '+esc(x?.asof||"未知")+'</p></div>';
@@ -242,7 +272,7 @@ function renderYieldCurveHistory(series){
    const rows=[...packed.values()].sort((a,b)=>a.d.localeCompare(b.d));
    $("yieldCurveCoverage").textContent=rows.length?"数据范围 "+rows[0].d+" 至 "+rows.at(-1).d:"所选范围内暂无有效日线";
    chart("yieldCurveChart",rows,[
-     {k:"curve0",name:"10年减2年",color:"#27668e"},{k:"curve1",name:"10年减3个月",color:"#976825"},{k:"zero",name:"倒挂零线",color:"#8291a0",dash:true}
+     {k:"curve0",name:"10年减2年",color:"#27668e"},{k:"curve1",name:"10年减3个月",color:"#976825"},{k:"curve2",name:"5年减2年",color:"#24775f"},{k:"zero",name:"倒挂零线",color:"#8291a0",dash:true}
    ]," 个百分点",v=>f(v*100,0)+" bp");
  };
  buttons.forEach(button=>{button.onclick=()=>renderRange(button);});
@@ -476,7 +506,7 @@ function render(d){
  $("risk").innerHTML=[["vix","VIX恐慌指数",""],["treasury","10年期美债收益率","%"],["cape","席勒PE","倍"],["pe","普通PE（TTM）","倍"],["sharpe","标普252日滚动夏普",""],["real10","10年TIPS实际利率","%"],["breakeven10","10年通胀补偿","%"],["nfci","NFCI金融条件",""]].map(([k,name,u])=>{const x=risks[k];if(!x)return '<div class="tile">'+name+'：暂无</div>';const est=x.estimate, val=est?.v??x.value, day=est?.d??x.asof, p=est?rank(x.history,val):x.percentile??rank(x.history,val);return '<div class="tile"><small>'+name+'</small><div class="big">'+f(val)+' '+u+'</div><p>'+esc(day)+(est?' · 估算（基准 '+esc(est.baseMonth)+'）':"")+(day<date?' · 滞后于指数':"")+(x.stale?" · 旧缓存":"")+'</p><small>'+ (ok(p)?'历史分位 '+f(p,1)+'%':'分位暂无')+'</small>'+(ok(p)?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,p))+'%"></i></div>':'')+'<small>'+esc(x.source||"原股票池数据")+'</small></div>'}).join("")+'<div class="tile"><small>高收益债信用利差</small><p>再发布许可待核实 · 不参与信号</p><a href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2">FRED原始指标</a></div>';
  renderDecisions(d,valid);renderRateShock(d);renderYieldCurve(d);renderCharts();riskChart();authorSignals(d,valid);renderLayeredRisk(d,valid);
 }
-async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("layeredRisk").textContent="刷新失败，暂停新增风控观察。";$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("etfPositionChart").textContent="刷新失败，暂停显示仓位。";$("rateShockStatus").textContent="刷新失败，暂停判断";$("rateShockEvidence").textContent="";$("rateShockDrivers").textContent="";$("yieldCurveReadings").textContent="刷新失败，暂停判断。";$("yieldCurveDriver").textContent="";renderYieldCurveHistory([]);$("etfCurrentBias").textContent="刷新失败，暂停判断";$("etfRule").onchange=null;$("etfCapital").oninput=null;$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
+async function load(){ $("refresh").disabled=true;try{const res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);data=await res.json();render(data)}catch(e){$("layeredRisk").textContent="刷新失败，暂停新增风控观察。";$("updated").textContent="刷新失败："+e.message+"；以下如有数值为上次读取，信号暂停。";$("decisions").textContent="行情读取失败，暂停信号。";$("shortStrategyStatus").textContent="行情读取失败，暂停判断";$("shortStrategy").textContent="";$("momentumDecisions").textContent="";$("etfPositionChart").textContent="刷新失败，暂停显示仓位。";$("rateShockStatus").textContent="刷新失败，暂停判断";$("rateShockEvidence").textContent="";$("rateShockDrivers").textContent="";$("yieldRiskGauge").textContent="刷新失败，暂停期限利差评级。";$("yieldCurveReadings").textContent="刷新失败，暂停判断。";$("yieldCurveDriver").textContent="";renderYieldCurveHistory([]);$("etfCurrentBias").textContent="刷新失败，暂停判断";$("etfRule").onchange=null;$("etfCapital").oninput=null;$("crisisBacktest").textContent="行情读取失败。";$("signal").textContent="数据读取失败，暂停判断";$("reason").textContent="请检查网络或后台数据发布。"}finally{$("refresh").disabled=false}}
 [0,1].forEach(i=>{$("openChartPlan"+i).onclick=()=>$("chartPlan"+i).showModal();});
 $("refresh").onclick=load;$("which").onchange=renderCharts;$("riskwhich").onchange=riskChart;load();
 </script></body></html>

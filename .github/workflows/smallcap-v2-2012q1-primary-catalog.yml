@@ -1,0 +1,55 @@
+name: A-share 2012 Q1 official announcement search
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-smallcap-offline]
+    paths:
+      - 'scripts/smallcap_v2_2012q1_primary_catalog.py'
+      - '.github/workflows/smallcap-v2-2012q1-primary-catalog.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  archive-audit:
+    if: github.ref == 'refs/heads/dot/a-smallcap-offline'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Check exact listing dates and whether primary archive has the 2012Q1 record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="$1" dest="$2" id
+            gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.name==\"$name\" and .expired==false) | [.created_at,.id] | @tsv" > "$root/checkpoints"
+            id=$(sort -r "$root/checkpoints" | head -1 | cut -f2)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$dest"
+            test -s "$dest"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          evidence_id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49553185701/artifacts?per_page=100" --jq '[.artifacts[]|select(.name=="m1-jan2014-private-gaps" and .expired==false)]|if length==1 then .[0].id else error("missing gap inventory") end')
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$evidence_id/zip" > "$root/gaps.zip"
+          unzip -p "$root/gaps.zip" m1-gap.enc > "$root/m1-gap.enc"
+          python scripts/smallcap_v2_2012q1_primary_catalog.py "$root" "$RUNNER_TEMP/q1-catalog.enc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: q1-2012-primary-filings-catalog
+          path: ${{ runner.temp }}/q1-catalog.enc
+          if-no-files-found: error
+          retention-days: 14
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/q1-catalog.enc"

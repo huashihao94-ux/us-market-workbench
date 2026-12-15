@@ -5,6 +5,7 @@ on:
     branches: [dot/a-smallcap-offline]
     paths:
       - 'scripts/smallcap_v2_dividend_audit.py'
+      - 'scripts/smallcap_v2_dividend_repair.py'
       - '.github/workflows/smallcap-v2-dividend-audit.yml'
 permissions:
   actions: read
@@ -47,79 +48,6 @@ jobs:
           restore_named private-v2-bulk-dividend-2012-2016 "$root/dividend_new.enc"
           git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
           git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
-          python scripts/smallcap_v2_dividend_audit.py "$root"
-
-          PYTHONPATH=scripts python - "$root" <<'PY'
-          import contextlib
-          import io
-          import json
-          import os
-          from collections import Counter, defaultdict
-          from pathlib import Path
-          import sys
-          import time
-          
-          import pandas as pd
-          import tushare as ts
-          from smallcap_v2_dividend_audit import term_failures
-          from smallcap_v2_factors import REQUIRED
-          from smallcap_v2_offline_audit import archived_universe_smoke, archived_dividend_smoke, real_financial_feature_smoke
-          from smallcap_v2_warmup import open_shards, positive
-          
-          token=os.environ.get("TUSHARE_TOKEN")
-          if not token:
-              print('{"issuerDividendCrosscheck":{"status":"existing_permission_unavailable"}}')
-              raise SystemExit(0)
-          root=Path(sys.argv[1])
-          m=open_shards(root,"market")
-          f=open_shards(root,"finance_old","finance_new")
-          d=open_shards(root,"dividend_old","dividend_new")
-          signal=pd.Timestamp("2013-12-31").date()
-          pool=archived_universe_smoke(m,root/"metadata.enc.json",mark="20131231",for_candidates=True)
-          frame=real_financial_feature_smoke(f,m,pool=pool,signal=signal)
-          caps={c:v for c,v in zip(frame.code,frame.MC) if positive(v)}
-          known=archived_dividend_smoke(m,d,caps=caps,signal=signal)
-          eligible=set(frame.loc[frame[[x for x in REQUIRED if x!="D"]].notna().all(axis=1),"code"])
-          focus=defaultdict(set)
-          for raw, in d.execute(
-              "SELECT raw FROM source_data WHERE endpoint='dividend' AND query_key>? AND query_key<=?",
-              ("20121231","20131231"),
-          ):
-              for row in json.loads(raw):
-                  if row["ts_code"] in eligible and row["ts_code"] not in known and term_failures(row,signal)[0]:
-                      focus[row["ts_code"]].add((row["ex_date"],row["end_date"],row["record_date"]))
-          if len(focus)!=15 or sum(map(len,focus.values()))!=15:
-              print(json.dumps({"issuerDividendCrosscheck":{"status":"cohort_changed","issuers":len(focus)}}))
-              raise SystemExit(0)
-          pro=ts.pro_api(token)
-          counts=Counter()
-          fields="ts_code,end_date,div_proc,cash_div,cash_div_tax,stk_div,stk_bo_rate,stk_co_rate,base_share,base_date,record_date,ex_date,pay_date,imp_ann_date"
-          for code, keys in sorted(focus.items()):
-              try:
-                  with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                      results=pro.dividend(ts_code=code,fields=fields)
-                  counts["queried"]+=1
-              except Exception:
-                  counts["provider_error"]+=1
-                  break
-              if results is None or results.empty or len(results)>=2000:
-                  counts["empty_or_truncated"]+=1
-                  continue
-              exact=[row for row in results.to_dict("records") if row.get("ts_code")==code and
-                     (row.get("ex_date"),row.get("end_date"),row.get("record_date")) in keys]
-              if not exact:
-                  counts["no_exact_event_identity"]+=1
-                  continue
-              for name, state in (
-                  ("has_exact_event",True),
-                  ("has_complete_valid_terms",any(not term_failures(row,signal)[0] for row in exact)),
-                  ("has_pretax_cash",any(positive(row.get("cash_div_tax")) for row in exact)),
-                  ("has_positive_stock_distribution",any(positive(row.get(k)) for row in exact for k in ("stk_div","stk_bo_rate","stk_co_rate"))),
-              ):
-                  counts[name]+=int(state)
-              time.sleep(1.2)
-          print(json.dumps({"issuerDividendCrosscheck":{
-              "targetIssuers":len(focus),"evidence":dict(counts),"modifiedBacktest":False,
-              "independentVendor":False,"verifiedZeroPromotions":0,
-          }}),flush=True)
-          PY
+          restore_named private-v2-bulk-market-2014-2016 "$root/market_2014.enc"
+          restore_named private-v2-bulk-execution-2014-2016 "$root/execution_2014.enc"
+          python scripts/smallcap_v2_dividend_repair.py "$root"

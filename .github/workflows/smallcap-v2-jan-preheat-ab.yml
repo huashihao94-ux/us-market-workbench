@@ -69,6 +69,7 @@ jobs:
           gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$preheat_run/jobs?per_page=100" --jq '.jobs[] | select(.conclusion=="success") | .id' > "$root/jobs"
           test "$(wc -l < "$root/jobs")" -eq 3
           while read -r id; do
-            gh api "/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$root/ic-$id.log"
+            # Save log bytes to a private temp file, never to the terminal; parser consumes strict JSON only.
+            gh api --allow-escape-sequences "/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$root/ic-$id.log"
           done < "$root/jobs"
           python scripts/smallcap_v2_jan_preheat_ab.py "$root"

@@ -11,6 +11,9 @@ def main(root):
     alias={old+".BJ":new+".BJ" for old,new in rows}
     with open_shards(root,"market","execution") as db:
         summary={}
+        if len(alias) != len(rows) or len(set(alias.values())) != len(alias) or set(alias) & set(alias.values()):
+            raise ValueError("BSE official code mapping is not one-to-one")
+
         for day in DAYS:
             info={}
             buckets={}
@@ -36,6 +39,35 @@ def main(root):
                 d,f=buckets["daily"],buckets["adj_factor"]
                 info["quoteWithSameRawCodeAdjustment"]=sum(bool(raws & f.get(code,set())) for code,raws in d.items())
                 info["quoteWithoutSameRawCodeAdjustment"]=len(d)-info["quoteWithSameRawCodeAdjustment"]
+            # Keep the raw code end-to-end for each market-data join.  An alias
+            # only indexes the issuer; it cannot supply another quote or factor.
+            required=("daily","daily_basic","adj_factor","stk_limit")
+            if all(ep in buckets for ep in required):
+                quotes=buckets["daily"]
+                unique={}
+                rejected=defaultdict(int)
+                for code,raws in quotes.items():
+                    if any(len(buckets[ep].get(code,()))>1 for ep in required):
+                        rejected["ambiguous_alias"]+=1
+                        continue
+                    if any(not buckets[ep].get(code) for ep in required):
+                        rejected["missing_market_input"]+=1
+                        continue
+                    if any(buckets[ep][code]!=raws for ep in required):
+                        rejected["market_alias_mismatch"]+=1
+                        continue
+                    unique[code]=next(iter(raws))
+                events=buckets.get("suspend_d")
+                info["pointInTimeCodeJoin"]={
+                    "uniqueSameRawCodeMarketBundle":len(unique),
+                    "rejectedQuoteCount":sum(rejected.values()),
+                    "rejectionReasons":dict(rejected),
+                    "marketBundleIntersectsSuspendEvent":None if events is None else len(set(unique)&set(events)),
+                    "matchedViaDifferentSuspendAlias":None if events is None else sum(
+                        code in events and raw not in events[code] for code,raw in unique.items()),
+                    "suspendEventWithoutDailyQuote":None if events is None else len(set(events)-set(quotes)),
+                    "suspendObservationIsNotExecutableState":True,
+                }
             summary[day]=info
         print(json.dumps({"bseArchiveQuoteGate":{"dateScope":summary,
               "executablePositionsVerified":False,"verifiedHistoricalReplay":False}}),flush=True)

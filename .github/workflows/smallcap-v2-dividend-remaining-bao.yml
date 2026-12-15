@@ -101,7 +101,8 @@ jobs:
           if login is None or login.error_code!="0":
               counts["loginFailed"]=1
           else:
-              for fullcode in todo:
+              consecutive_failures=0
+              for fullcode in todo[75:]:
                   num,market=fullcode.split(".")
                   code=market.lower()+"."+num
                   try:
@@ -111,8 +112,12 @@ jobs:
                   except Exception:
                       data=None
                   if data is None:
-                      counts["queryFailed"]=1
-                      break
+                      counts["queryFailed"]+=1
+                      consecutive_failures+=1
+                      if consecutive_failures>=5:
+                          break
+                      continue
+                  consecutive_failures=0
                   counts["queried"]+=1
                   frame=data.to_dict("records")
                   rows=[a for a in frame if a.get("code")==code and all(
@@ -131,6 +136,6 @@ jobs:
                   else:
                       counts["datedEventWithMissingCash"]+=1
                   time.sleep(.15)
-          print(json.dumps({"remainingBaoDividendScan":{"targetIssuers":len(todo),"evidence":dict(counts),
+          print(json.dumps({"remainingBaoDividendScan":{"targetIssuers":len(todo),"resumeOffset":75,"evidence":dict(counts),
               "archiveChanged":False,"absencePromotedToZero":False}}),flush=True)
           PY

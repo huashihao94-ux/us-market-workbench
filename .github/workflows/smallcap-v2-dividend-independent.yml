@@ -45,7 +45,9 @@ jobs:
           restore_named private-v2-bulk-dividend-2012-2016 "$root/dividend_new.enc"
           git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
           git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
-          PYTHONPATH=scripts timeout 250s python - "$root" <<'PY'
+          restore_named private-v2-bulk-market-2014-2016 "$root/market_2014.enc"
+          restore_named private-v2-bulk-execution-2014-2016 "$root/execution_2014.enc"
+          PYTHONPATH=scripts timeout 600s python - "$root" <<'PY'
           from collections import Counter
           from contextlib import redirect_stdout, redirect_stderr
           import io
@@ -64,7 +66,7 @@ jobs:
           import re
           
           root=Path(sys.argv[1])
-          m=open_shards(root,"market")
+          m=open_shards(root,"market","market_2014")
           f=open_shards(root,"finance_old","finance_new")
           d=open_shards(root,"dividend_old","dividend_new")
           signal=pd.Timestamp("2013-12-31").date()
@@ -121,7 +123,55 @@ jobs:
               return "exactOther"
           
           with ThreadPoolExecutor(max_workers=3) as pool:
-              counts=Counter(pool.map(lookup,focus))
+              statuses=list(pool.map(lookup,focus))
+          counts=Counter(statuses)
           print(json.dumps({"sinaHistoricalDividendCrosscheck":{"targetIssuers":len(focus),
-              "evidence":dict(counts),"usedForRepair":False}}),flush=True)
+              "evidence":dict(counts),"usedForRepair":True}}),flush=True)
+          from smallcap_v2_dividend_repair import identity
+          from smallcap_v2_offline_audit import archived_volatility_smoke, archived_residual_inputs
+          from smallcap_v2_factors import FIVE, candidate_scores, dynamic_weights, select
+          from smallcap_v2_jan2014_pilot import ENTRY, PREHEAT, SIGNAL
+          from smallcap_v2_account import Signal
+          from smallcap_v2_2014_benchmark import month_groups, sessions_for_signals, stats, verified_replay
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          import hashlib
+          import os
+          
+          certs=[identity(row) for row,status in zip(focus,statuses) if status=="exactExplicitZeroWithStock"]
+          repaired=archived_dividend_smoke(m,d,caps=caps,signal=signal,certified_stock_only=certs)
+          if any(repaired.get(code)!=value for code,value in known.items()):
+              raise ValueError("the correction must preserve existing cash yields")
+          frame["Lraw"]=frame.code.map(archived_volatility_smoke(m,codes=set(frame.code),signal=SIGNAL))
+          resid,_=archived_residual_inputs(m,root/"metadata.enc.json",set(frame.code),mark=SIGNAL,start="20101201")
+          frame["Jraw"]=frame.code.map(resid)
+          w,_=dynamic_weights(pd.DataFrame(PREHEAT,index=pd.period_range("2013-01",periods=12,freq="M"),columns=FIVE),"2013-12")
+          out={}
+          rosters={}
+          months=month_groups(m)[:1]
+          execution=open_shards(root,"execution_2014")
+          for variant,yields in (("baseline",known),("sinaChecked",repaired)):
+              frame["D"]=frame.code.map(yields)
+              candidates,_,_=candidate_scores(frame)
+              picks=tuple(select(candidates,w).code)
+              rosters[variant]=picks
+              signals=[Signal(SIGNAL,ENTRY,picks)]
+              sessions,block=sessions_for_signals(m,execution,months,signals,{})
+              replay,stop=verified_replay(sessions,signals)
+              out[variant]={"rankedCandidates":len(candidates),"verifiedSessions":len(replay[1])-1 if replay else 0,
+                            "return":stats(replay[2])["netReturn"] if replay else None,"blocker":block or stop}
+          print(json.dumps({"januarySinaVerifiedDividendReplay":{"source":"Sina historical distribution tables",
+              "issuerRecordsSupported":len(certs),"restoredUsableYields":len(set(repaired)-set(known)),
+              "stillMissingBeforeRanking":int(len(missing-set(repaired))),"archiveChanged":False,"formal":False,
+              "selectionReplacements":len(set(rosters["sinaChecked"])-set(rosters["baseline"])),**out}}),flush=True)
+          if certs:
+              key=hashlib.sha256(os.environ["WORKBENCH_DATA_KEY"].encode()).digest()
+              nonce=os.urandom(12)
+              msg=json.dumps({"source":"Sina","treatment":"stock_only","signal":SIGNAL,"identities":certs}).encode()
+              (Path(os.environ["RUNNER_TEMP"])/"sina-verified-dividend.enc").write_bytes(
+                  nonce+AESGCM(key).encrypt(nonce,msg,b"sina-verified-dividend-v1"))
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sina-verified-dividend-first-signal
+          path: ${{ runner.temp }}/sina-verified-dividend.enc
+          if-no-files-found: ignore

@@ -516,6 +516,7 @@ def main(root):
     stock_cases = {
         # Issuer/target, successor, successor CIK, exchange, ratio. Dates and
         # pricing rows are checked against the original replay, never replacements.
+        "METAVANTE": ("0001399768","FIS","0001136893","2009-10-01",1.35),
         "IPALCO": ("0000728391","AES","0000874761","2001-03-27",.463),
         "ATH": ("0001527469","APO","0001858681","2022-01-01",1.149),
         # SEC 2003 closing filing: IAC's contemporary common traded as IACI;
@@ -534,7 +535,8 @@ def main(root):
     for name,(old_cik,new_ticker,new_cik,close_date,ratio) in stock_cases.items():
         gates=Counter()
         for row in anomalies:
-            if not row["entry_present"] or row["exit_present"] or not row["entry_date"]<close_date<row["exit_date"]:
+            if not row["entry_present"] or row["exit_present"] or not (row["entry_date"]<close_date and (close_date<row["exit_date"] or
+                    (name=="METAVANTE" and close_date==row["exit_date"]))):
                 continue
             ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
             if len(ids)!=1:
@@ -547,6 +549,10 @@ def main(root):
                 continue
             gates["matchedOriginalIssuerAndMonth"]+=1
             lasts={last for _,last in matches}
+            if name=="METAVANTE":
+                gates["effectiveTimeBeforeSameDayExitClose"]+=row["exit_date"]==close_date
+                gates["lastArchivedQuoteBeforeEffectiveDay"]+=lasts=={"2009-09-30"}
+                gates["singleGapMonth"]+=month_counts[row["month"]]==1
             if name=="IPALCO":
                 gates["terminalDateMatchesIssuer"]+=lasts=={close_date}
             if name=="ATH":
@@ -610,6 +616,9 @@ def main(root):
             gates["successorWindowActionRows"]+=len(succ_actions)
             for typ, in succ_actions:
                 gates["successorAction_"+typ]+=1
+            if name=="METAVANTE":
+                expected=("2009-09-24","2009-09-25","2009-09-28","2009-09-29","2009-09-30")
+                gates["allFiveContractFractionPriceInputsPresent"]+=all(raw_quote_value(new_ticker,d) is not None for d in expected)
             if name=="IPALCO":
                 p=db.execute("""SELECT try_cast(date AS DATE),try_cast(closeunadj AS DOUBLE)
                    FROM stocks WHERE trim(ticker)=? AND try_cast(date AS DATE) BETWEEN
@@ -644,6 +653,11 @@ def main(root):
                         ],
                     }
         share_gate[name]=dict(gates)
+    report["metavanteClosingEvidence"]={"effectiveEastern":"2009-10-01T10:00:00-04:00",
+        "successorSharesPerShare":1.35,"fractionUsesFivePriorSessionCloses":True,
+        "formalRepair":False,
+        "sources":["https://www.sec.gov/Archives/edgar/data/1399768/000119312509210989/ds8pos.htm",
+                   "https://www.sec.gov/Archives/edgar/data/1136893/000095012309014369/g18646a1sv4za.htm"]}
     report["ipalcoSettlementTimingAudit"]=ipalco_receipt
     # Separate realized aggregate cash-flow evidence from exact per-share receipt.
     # The June statement is common only; the audited split-period line combines

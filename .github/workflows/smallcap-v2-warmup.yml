@@ -13,7 +13,12 @@ jobs:
   archive-audit:
     if: github.ref == 'refs/heads/dot/a-smallcap-offline'
     runs-on: ubuntu-latest
-    timeout-minutes: 27
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        offset: [0, 4, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,7 +26,7 @@ jobs:
           python-version: '3.11'
       - run: pip install pandas numpy scipy tushare six cryptography
       - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
-      - name: Restore archived shards and calculate first original-schedule IC row
+      - name: Restore archived shards and calculate four original-schedule IC rows
         env:
           GH_TOKEN: ${{ github.token }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
@@ -46,4 +51,4 @@ jobs:
           restore_named private-v2-bulk-dividend-2012-2016 "$root/dividend_new.enc"
           git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
           git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
-          python scripts/smallcap_v2_warmup.py "$root" 1 0
+          python scripts/smallcap_v2_warmup.py "$root" 4 ${{ matrix.offset }}

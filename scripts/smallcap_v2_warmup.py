@@ -78,6 +78,19 @@ def listing_payload(meta):
     return json.loads(AESGCM(key).decrypt(dec("iv"),dec("ciphertext"),None))["listing"]
 
 
+# SSE 2013 holiday notice:
+# https://www.sse.com.cn/aboutus/mediacenter/hotandd/c/c_20150912_3988635.shtml
+SSE_2013_CLOSED=(
+    ("20130101","20130103"),("20130209","20130215"),("20130404","20130406"),
+    ("20130429","20130501"),("20130610","20130612"),("20130919","20130921"),
+    ("20131001","20131007"),
+)
+
+def official_session_days():
+    weekdays=pd.bdate_range("2012-12-01","2013-12-31").strftime("%Y%m%d")
+    return [day for day in weekdays if not any(a<=day<=b for a,b in SSE_2013_CLOSED)]
+
+
 def windows(market):
     by_endpoint={}
     for ep in ("daily","daily_basic","adj_factor"):
@@ -90,6 +103,8 @@ def windows(market):
     days=by_endpoint["daily"]
     if any(days!=v for v in by_endpoint.values()):
         raise ValueError("archived session calendars disagree")
+    if days!=official_session_days():
+        raise ValueError("archived sessions do not match exchange calendar")
     groups={str(p).replace("-",""):[] for p in pd.period_range("2012-12","2013-12",freq="M")}
     for day in days:
         groups[day[:6]].append(day)
@@ -109,7 +124,7 @@ def main(root, count=1, offset=0):
     dividend=open_shards(root,"dividend_old","dividend_new")
     schedule=windows(market)
     print(json.dumps({"warmupActualSessions":[[s,d[0],d[-1],len(d)] for s,d in schedule],
-                      "scope":"agreement of three archived endpoints, not independent exchange validation"}),flush=True)
+                      "scope":"three archived endpoints matched official exchange holiday schedule"}),flush=True)
     calculated=0
     for stamp, days in schedule[offset:offset+count]:
         signal=pd.to_datetime(stamp,format="%Y%m%d").date()

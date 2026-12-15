@@ -184,6 +184,7 @@ def main(root):
         reviewed_sources.add("https://psc.ky.gov/pscscf/2011%20cases/2011-00124/20110404_duke_application_volume_3_of_4.pdf#page=38")
     report["reviewedTerminationPublicSources"]=sorted(reviewed_sources)
     attach(db, root, "actions")
+    attach(db, root, "stocks")
     payment_cases = {"PRE": ("2016-03", {"acquisitioncash": (137.50,), "dividend": (3., .13)}),
                      "KSE": ("2007-08", {"acquisitioncash": (42.,), "dividend": (.237,)}),
                      "BUD": ("2008-11", {"acquisitioncash": (70.,), "dividend": (.37,)})}
@@ -339,7 +340,6 @@ def main(root):
     report["stockTransferPublicDirectory"]=[f"https://data.sec.gov/submissions/CIK{cik}.json"
                        for cik in list(dict.fromkeys(cik for _,_,cik in sorted(transfer_leads, reverse=True)))[:5]]
     report["stockTransferSingleGapLeads"]=sum(flag for flag,_,_ in transfer_leads)
-    attach(db, root, "stocks")
     stock_cases = {
         # Issuer/target, successor, successor CIK, exchange, ratio. Dates and
         # pricing rows are checked against the original replay, never replacements.

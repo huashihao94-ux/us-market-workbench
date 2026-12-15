@@ -242,6 +242,20 @@ def main(root):
                                 "afterScheduledSell":d>x} for t,d in sorted(set(dates))],
             rawEntryVerified=len(quote)==1 and quote[0][0] is not None and math.isfinite(quote[0][0]) and quote[0][0]>0,
             identifiedCashCreditDate=False)
+        # Accept neither timing treatment here. Compare the size of only the
+        # stub's potential effect as a non-production, single-trade audit.
+        if (payments["KSE"]["rawEntryVerified"]
+                and payments["KSE"]["originalBuyAfterRegularDividendExDate"]
+                and payments["KSE"]["originalBuyBeforeClosing"]
+                and payments["KSE"]["scheduledSellAfterClosing"]):
+            entry=quote[0][0]
+            low=42.0/entry-1
+            high=(42.0+.237)/entry-1
+            impact=(high-low)*10_000
+            assert math.isclose(impact,.237/entry*10_000,rel_tol=1e-10)
+            payments["KSE"]["stubInclusionGrossTradeImpactTenBpBand"]=[
+                10*math.floor(impact/10),10*math.ceil(impact/10)]
+            payments["KSE"]["sensitivityOnlyNotPortfolioReturn"]=True
     # PartnerRe 8-K (CIK 911421) establishes Mar 18 closing, 137.50
     # consideration and separate 3.00 and 0.13 rights. The last component's
     # credit date is not asserted here. Compare trade window and raw quote only.

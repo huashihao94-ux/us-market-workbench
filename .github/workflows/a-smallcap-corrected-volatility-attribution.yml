@@ -1,0 +1,134 @@
+name: A-share January 2024 volatility attribution
+on:
+  push:
+    branches: [dot/a-smallcap-corrected-volatility-attribution]
+    paths: ['.github/workflows/a-smallcap-corrected-volatility-attribution.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-corrected-volatility-attribution
+  cancel-in-progress: false
+jobs:
+  continuous:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7260d8beb084403af3648f40c431388a6f8649e1
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Reuse all 14 completed encrypted year artifacts from run 49841507186
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p yearly
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49841507186/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false) | [.name,.id] | @tsv' > yearly/inventory
+          for year in $(seq 2013 2026); do
+            id=$(awk -F '\t' -v name="v2-year-$year" '$1==name' yearly/inventory | cut -f2)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > yearly/input.zip
+            unzip -p yearly/input.zip "year-$year.enc" > "yearly/year-$year.enc"
+            test -s "yearly/year-$year.enc"
+            rm yearly/input.zip
+          done
+      - name: Replay both accounts continuously from the original initial signal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          # UTC timestamp verified in the original restore step 153657548767.
+          cutoff=2026-12-16T17:52:00Z
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' | awk -F '\t' -v cutoff="$cutoff" '$2<=cutoff' > "$root/inventory"
+          for kind in market execution; do
+            for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+              if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+              name="private-v2-bulk-$kind-$part"
+              id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+              if [ -z "$id" ]; then echo "Missing archive $name"; exit 1; fi
+              gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+              unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind-$part.enc"
+              test -s "$root/$kind-$part.enc"
+              rm "$root/input.zip"
+            done
+          done
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          PYTHONPATH=scripts python -u - "$root" yearly <<'PY'
+          import json, math, sys, statistics
+          from pathlib import Path
+          import smallcap_v2_full_history_research as run
+          original = run.replay_both
+          def window(rows, end):
+              rows = [r for r in rows if r["date"] <= end]
+              assert rows and rows[-1]["date"] == end
+              peak = rows[0]
+              worst = {"drawdown": 0.0, "peak": peak["date"], "trough": peak["date"]}
+              for r in rows:
+                  assert r["nav"] > 0 and math.isfinite(r["nav"])
+                  if r["nav"] > peak["nav"]:
+                      peak = r
+                  dd = r["nav"] / peak["nav"] - 1.0
+                  if dd < worst["drawdown"]:
+                      worst = {"drawdown": dd, "peak": peak["date"], "trough": r["date"]}
+              return {"return": rows[-1]["nav"] / rows[0]["nav"] - 1.0, **worst}
+          audit={}
+          def capture(sessions, plans):
+              monthly, full, dynamic = original(sessions, plans)
+              jan = next(r for r in monthly if r["execution"].startswith("202401"))
+              eligible = [r for r in full if r["date"] <= jan["signal"]]
+              sample = eligible[-60:]
+              assert len(sample) == jan["windowDays"] == 60
+              assert (sample[0]["date"], sample[-1]["date"]) == ("20231009","20231229")
+              mean = statistics.mean(r["dailyReturn"] for r in sample)
+              def vol(rows):
+                  return statistics.stdev(r["dailyReturn"] for r in rows)*math.sqrt(252)
+              assert math.isclose(vol(sample), jan["annualizedVolatility"], abs_tol=1e-12)
+              assert math.isclose(vol(sample), 0.3953118011374389, abs_tol=1e-10)
+              def contribution(rows):
+                  return sum((r["dailyReturn"]-mean)**2 for r in rows)*252/59
+              old = {"202310":(17,.17935817199387222), "202311":(22,.5407735225172057), "202312":(21,.2053029482604867)}
+              buckets={}
+              for month,(n,oldvol) in old.items():
+                  rows=[r for r in sample if r["date"].startswith(month)]
+                  assert len(rows)==n
+                  newvol=vol(rows)
+                  buckets[month]={"sessions":n,"oldVol":oldvol,"correctedVol":newvol,
+                                  "oldToNewWithinMonthVarianceContribution":(newvol**2-oldvol**2)*(n-1)/59,
+                                  "correctedShareOf60dVariance":contribution(rows)/vol(sample)**2,
+                                  "meanStockWeight":statistics.mean(r["stockWeight"] for r in rows),
+                                  "pendingBuyDays":sum(r["pendingBuy"]>1e-10 for r in rows)}
+              assert math.isclose(sum(x["correctedShareOf60dVariance"] for x in buckets.values()),1,abs_tol=1e-12)
+              audit["volatilityAttribution"]={"months":buckets,"sampleStart":sample[0]["date"],
+                  "sampleEnd":sample[-1]["date"],"correctedPreviousSessionVol":vol(eligible[-61:-1]),
+                  "oldAnnualizedVol":0.3693631704905429,"correctedAnnualizedVol":vol(sample),
+                  "thresholdFor30Percent":0.15/.35,"matchedMonthCountsAndEndpointsOnly":True}
+              audit.update(formal=False, months=len(plans),
+                  jan2024={"target":jan["officialTarget"],"annualizedVolatility":jan["annualizedVolatility"]},
+                  windows={end:{"full":window(full,end),"dynamic":window(dynamic,end)}
+                           for end in ("20261127","20261130")})
+              return monthly, full, dynamic
+          run.replay_both = capture
+          run.replay(Path(sys.argv[1]),Path(sys.argv[2]))
+          # Terminal values from the verified corrected successful job 153657548767.
+          expected={"full":29.17537584812378,"dynamic":9.957505245185136}
+          assert audit["formal"] is False and audit["months"] == 155
+          assert audit["jan2024"]["target"] == 0.4
+          for sleeve in ("full","dynamic"):
+              assert math.isclose(expected[sleeve],audit["windows"]["20261130"][sleeve]["return"],
+                                  rel_tol=1e-10,abs_tol=1e-10), "Nov30 NAV mismatch"
+          audit["nov30ChecksPassed"]=True
+          audit["archiveIdentityPinned"]=False
+          print(json.dumps({"continuousAccountRiskAudit":audit},allow_nan=False),flush=True)
+          PY

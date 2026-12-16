@@ -2,7 +2,7 @@ import unittest
 
 import duckdb
 
-from sharadar_factor_replay import action_leads, compare_month_end, monthindex, prepare_execution_identity, resolve_execution, select
+from sharadar_factor_replay import action_leads, author_comparison, compare_month_end, holding_bounds, monthindex, prepare_execution_identity, resolve_execution, select
 
 
 class ExecutionIdentityTest(unittest.TestCase):
@@ -54,6 +54,20 @@ class ExecutionIdentityTest(unittest.TestCase):
         ex=resolve_execution(self.db,holdings,self.a,self.b)
         self.assertEqual(set(ex),set(holdings))
         self.assertTrue(all(x["reason"]=="exact_series" for x in ex.values()))
+
+    def test_author_month_end_convention_separate_from_execution(self):
+        first={"2000-07":"2000-07-03","2000-08":"2000-08-01"}
+        last={"2000-06":"2000-06-30","2000-07":"2000-07-31"}
+        self.assertEqual(holding_bounds("2000-06","2000-07","2000-08",first,last,True),
+                         ("2000-06-30","2000-07-31"))
+        self.assertEqual(holding_bounds("2000-06","2000-07","2000-08",first,last),
+                         ("2000-07-03","2000-08-01"))
+
+    def test_author_comparison_withholds_incomplete_history(self):
+        result=author_comparison({},["2000-07"],{"scenarios":{"0.0":{"triple":{"cagr":.135,"maxDrawdown":-.53}}}},["triple"],None)
+        self.assertFalse(result["fullPeriodObserved"])
+        self.assertIsNone(result["legs"]["triple"]["measured"])
+        self.assertAlmostEqual(result["legs"]["triple"]["scenarioDifference"]["cagr"],-.012)
 
     def test_exact_series(self):
         self.meta("ORIGINAL", "1")

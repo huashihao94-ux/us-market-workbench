@@ -5,12 +5,26 @@ import pathlib,sys,json,datetime,statistics,math,re,collections,traceback
 from urllib.request import urlopen
 from io import BytesIO
 from zipfile import ZipFile, BadZipFile
-import csv
+import csv, os
 import duckdb
 from sharadar_private_read import restore,attach,encrypt_output
 from sharadar_factor_preview import num,positive,capped,ranks
 from sharadar_factor_cash_exit import CASH_EVENTS,ReviewedClosing,check_cash_exit,non_cash_action_pairs,reviewed_cash_raw_result
 from sharadar_factor_sec_leads import cik_from_sec_url
+
+def summarize_execution_gap_multiplicity(gaps):
+    """Return only counts; never disclose dates, security identities, or prices."""
+    counts = collections.Counter(
+        row["count"] for row in gaps
+        if row["reason"] == "missing_execution_or_delisting_return"
+    )
+    return {
+        "byUnresolvedTradeCount": {str(n): counts[n] for n in sorted(counts)},
+        "singleGapMonths": counts[1],
+        "multiGapMonths": sum(v for n, v in counts.items() if n > 1),
+        "unresolvedTradeMonths": sum(n * v for n, v in counts.items()),
+    }
+
 
 def select(rows,history,asof):
     basic=[]
@@ -620,6 +634,8 @@ def main():
           "method":"Same selected holdings at exact market month ends; no inferred terminal prices or settlement. Action records are leads only. Neither is counted as an execution repair."},
       "missingReturnSensitivity":missing_sensitivity(sensitivity_rows,expected,keys),
       "verifiedCashCases":settled,"cashValidationGates":dict(cash_gates), "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys,rf) if prefix else {}}
+    if os.environ.get("SHARADAR_REPLAY_AGGREGATE_GAPS") == "1":
+        out["executionGapMultiplicity"] = summarize_execution_gap_multiplicity(gaps)
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
     print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps")}),flush=True)
 if __name__=="__main__":

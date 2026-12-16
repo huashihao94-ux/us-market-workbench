@@ -69,7 +69,9 @@ jobs:
               assert ranks.index.is_unique
               data[lane]=(ranks,w,inf,frame)
           ro,wo,io,fo=data['old']; rn,wn,ine,fn=data['new']
-          so=set(a.select(ro,wo).code); sn=set(a.select(rn,wn).code)
+          def choose(ranks,weights):
+              return a.select(ranks.reset_index(drop=True),weights)
+          so=set(choose(ro,wo).code); sn=set(choose(rn,wn).code)
           assert len(so)==len(sn)==20 and len(so&sn)==19
           common=ro.index.intersection(rn.index)
           co=ro.loc[common]; cn=rn.loc[common]
@@ -89,7 +91,7 @@ jobs:
               'oldFinalFactorWeights':io['finalWeights'],'newFinalFactorWeights':ine['finalWeights'],
               'replacementScoreMargin':{'oldScoresOldWeights':gap(slo),'newScoresOldWeights':gap(score(rn,wo)),
                   'oldScoresNewWeights':gap(score(ro,wn)),'newScoresNewWeights':gap(sln)},
-              'newPickUnderOldWeightsAndNewRanks':newcomer in set(a.select(rn,wo).code),
-              'newPickUnderNewWeightsAndOldRanks':newcomer in set(a.select(ro,wn).code),
+              'newPickUnderOldWeightsAndNewRanks':newcomer in set(choose(rn,wo).code),
+              'newPickUnderNewWeightsAndOldRanks':newcomer in set(choose(ro,wn).code),
               'archiveIdentityAssumed':False,'formal':False}},allow_nan=False),flush=True)
           PY

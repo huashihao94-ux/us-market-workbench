@@ -1,0 +1,123 @@
+"""Yearly independent signal calculation; one continuous account in final stage.
+No change to author factors, no inferred zero returns, no public security rows.
+Research-only until historical source identity, disclosure and dividends are certified.
+"""
+import hashlib,json,os,sys
+from pathlib import Path
+import numpy as np
+import pandas as pd
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from smallcap_v2_2024_minimal_research import shard,panel,metadata,scores,research_ic_labels,period_stats
+from smallcap_v2_factors import FIVE,REQUIRED,monthly_ic,dynamic_weights,select
+from smallcap_v2_account import Signal,replay_both
+import smallcap_v2_halt_fixed_roster as execution_engine
+from tushare_data_center import query
+
+MARKET=("2007-2013","2014-2016","2017-2021","2022-2026")
+FIN=("2007-2011","2012-2016","2017-2021","2022-2026")
+EXEC=("2014-2016","2017-2021","2022-2026")
+def overlaps(parts,lo,hi):
+    return tuple(p for p in parts if int(p[:4])<=hi and int(p[-4:])>=lo)
+def window(year):
+    start=pd.Period(f"{year-1}-12",freq="M")
+    end=pd.Period(f"{year}-"+("11" if year==2026 else "12"),freq="M")
+    return (start-37).start_time.strftime("%Y%m%d"),end.end_time.strftime("%Y%m%d")
+def required(year):
+    low,high=window(year)
+    return {"market":overlaps(MARKET,int(low[:4]),year),
+            "finance":overlaps(FIN,year-6,year),"dividend":overlaps(FIN,year-2,year)}
+def calendar(market,lo,hi):
+    official=query(os.environ["TUSHARE_TOKEN"],"trade_cal",exchange="SSE",
+                   start_date=lo,end_date=hi,is_open="1",fields="cal_date,is_open")
+    dates=sorted(official.cal_date.astype(str).tolist())
+    if not dates or len(dates)!=len(set(dates)) or len(dates)>=6000 or not (official.is_open.astype(str)=="1").all():
+        raise ValueError("invalid reference exchange calendar")
+    groups={}
+    for ep in ("daily","adj_factor","daily_basic"):
+        actual=[d for d, in market.execute("SELECT query_key FROM raw_source_data WHERE endpoint=? AND query_key BETWEEN ? AND ? ORDER BY query_key",(ep,lo,hi))]
+        if actual!=dates:
+            print(json.dumps({"fullV2CalendarGap":{"endpoint":ep,"missing":len(set(dates)-set(actual)),
+                   "extra":len(set(actual)-set(dates)),"duplicate":len(actual)-len(set(actual))}}),flush=True)
+            raise ValueError("archive differs from reference exchange calendar")
+    for d in dates:groups.setdefault(d[:6],[]).append(d)
+    return groups
+def seal(path,obj):
+    nonce=os.urandom(12);key=hashlib.sha256(os.environ["WORKBENCH_DATA_KEY"].encode()).digest()
+    path.write_bytes(nonce+AESGCM(key).encrypt(nonce,json.dumps(obj,allow_nan=False,separators=(",",":")).encode(),b"v2-year-signal-v1"))
+def unseal(path):
+    blob=path.read_bytes();key=hashlib.sha256(os.environ["WORKBENCH_DATA_KEY"].encode()).digest()
+    return json.loads(AESGCM(key).decrypt(blob[:12],blob[12:],b"v2-year-signal-v1"))
+def prepare(root,year,out):
+    lo,hi=window(year);p=required(year)
+    market=shard(root,"market",p["market"]);fin=shard(root,"finance",p["finance"]);div=shard(root,"dividend",p["dividend"])
+    groups=calendar(market,lo,hi)
+    members,explain,delists,daily=panel(market,metadata(root),lo,hi)
+    records=[]
+    for month in pd.period_range(f"{year}-01",f"{year}-"+("11" if year==2026 else "12"),freq="M"):
+        m=month.strftime("%Y%m");sig=groups[(month-1).strftime("%Y%m")][-1];days=groups[m]
+        ranks,complete,audit=scores(market,fin,div,members,explain,sig)
+        g=research_ic_labels(daily,days[0],days[-1],ranks.code,delists)
+        ic=monthly_ic(ranks,g)
+        row={"month":m,"signal":sig,"days":days,"ranks":ranks[["code",*FIVE,"S"]].to_dict("records"),
+             "ic":{k:float(ic[k]) if np.isfinite(ic[k]) else None for k in FIVE}}
+        records.append(row)
+        stats={"month":m,"universe":len(members(sig)),"small":int(members(sig).size_group.eq("small").sum()),
+               "noIndustryInSmall":int(members(sig).loc[members(sig).size_group.eq("small"),"industry"].isna().sum()),
+               "noMarketCap":int(members(sig).MC.isna().sum()),"financialAndDividendComplete":int(audit["complete"]),
+               "candidates":len(ranks),"validICLabels":int(g.notna().sum()),"finiteIC":int(ic.notna().sum()),
+               "industryNeutralCandidateRanks":int(ranks.S.eq(.5).sum())}
+        print(json.dumps({"fullV2SignalPrepared":stats}),flush=True)
+    seal(out,{"year":year,"records":records})
+def replay(root,signal_dir):
+    records=[]
+    for year in range(2013,2027):
+        a=unseal(signal_dir/f"year-{year}.enc")
+        if a["year"]!=year:raise ValueError("wrong signal artifact year")
+        records.extend(a["records"])
+    expected=[m.strftime("%Y%m") for m in pd.period_range("2013-01","2026-11",freq="M")]
+    if [x["month"] for x in records]!=expected:raise ValueError("noncontiguous monthly signal artifacts")
+    market=shard(root,"market",MARKET);execution=shard(root,"execution",EXEC)
+    _,_,delists,_unused=({}, {}, {}, None)
+    from collections import defaultdict
+    from smallcap_v2_2024_minimal_research import lift,present
+    delists=defaultdict(set)
+    for x in metadata(root)["listing"]:
+        if x.get("ts_code") and present(x.get("delist_date")):delists[lift(x["ts_code"])].add(x["delist_date"])
+    ic=pd.DataFrame(columns=FIVE,dtype=float);plans=[];months=[]
+    for x in records:
+        m=pd.Period(x["month"][:4]+"-"+x["month"][4:],freq="M")
+        if m.year>=2014:
+            w,info=dynamic_weights(ic,m-1)
+            r=pd.DataFrame(x["ranks"])
+            plans.append(Signal(x["signal"],x["days"][0],tuple(select(r,w).code)))
+            months.append(x["days"])
+            print(json.dumps({"fullV2MonthlyPlan":{"month":x["month"],"fallback":info["fallback"],"weights":info["finalWeights"]}}),flush=True)
+        ic.loc[m]=pd.Series(x["ic"],dtype=float)
+    execution_engine.SIGNAL=plans[0].date
+    sessions,block=execution_engine.sessions_for_signals(market,execution,months,plans,delists,reviewed=True)
+    if block:
+        print(json.dumps({"fullV2ReplayBlocked":block}),flush=True);raise SystemExit(1)
+    monthly,full,risk=replay_both(sessions,plans)
+    def yearly(rows):
+        result={};base=rows[0]["date"]
+        for y in range(2014,2027):
+            end=max(r["date"] for r in rows if r["date"].startswith(str(y)))
+            result[str(y)]=period_stats(rows,base,end);base=end
+        return result
+    print(json.dumps({"fullV2ContinuousResearch":{"formal":False,"months":len(plans),
+          "firstExecution":plans[0].execution,"lastSession":sessions[-1].date,
+          "preheatMonths":12,"full":yearly(full),"dynamic":yearly(risk),
+          "2024JanuaryTarget":next(x["officialTarget"] for x in monthly if x["execution"].startswith("202401")),
+          "remainingGates":["historical source identity and industry vintage","dividend no-event coverage and financial version provenance","window-edge last valid cap/quote completeness"]}}),flush=True)
+
+if __name__=="__main__":
+    mode=sys.argv[1]
+    if mode=="inputs":
+        year=int(sys.argv[2])
+        for kind,parts in required(year).items():
+            for p in parts:print(kind,p)
+    elif mode=="prepare":
+        prepare(Path(sys.argv[2]),int(sys.argv[3]),Path(sys.argv[4]))
+    elif mode=="replay":
+        replay(Path(sys.argv[2]),Path(sys.argv[3]))
+    else:raise ValueError("unknown mode")

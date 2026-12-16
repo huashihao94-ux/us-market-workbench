@@ -25,9 +25,9 @@ class V2Tests(unittest.TestCase):
         self.assertEqual(c.loc[6,"L"],.5)
         self.assertEqual(c.loc[6,"S"],1)
         self.assertEqual(len(select(c,FALLBACK)),20)
-    def test_v2_component_rank_means_without_extra_outer_rank(self):
-        # The guide section 7.4 explicitly averages component ranks for V/Q/G.
-        # Use discordant inputs so a second outer rank is detectably different.
+    def test_v2_every_nested_rank_layer(self):
+        # Guide pp. 8-9 require outer percentile after each component-rank mean.
+        # Discordant inputs distinguish nested ranks from raw means.
         f=pd.DataFrame({k:[1.,2.,3.,4.,5.] for k in REQUIRED})
         f["code"]=list("ABCDE")
         f["MC"]=[10.,20.,30.,40.,50.]
@@ -45,10 +45,10 @@ class V2Tests(unittest.TestCase):
         q=f[["Q1","Q2","Q3"]].rank(pct=True).mean(axis=1)
         g=f[["G1","G2"]].rank(pct=True).mean(axis=1)
         self.assertFalse(np.allclose(v,v.rank(pct=True)))
-        np.testing.assert_allclose(ranked.V,v)
-        np.testing.assert_allclose(ranked.Q,q)
-        np.testing.assert_allclose(ranked.G,g)
-        np.testing.assert_allclose(ranked.H,((q+g)/2).rank(pct=True))
+        np.testing.assert_allclose(ranked.V,v.rank(pct=True))
+        np.testing.assert_allclose(ranked.Q,q.rank(pct=True))
+        np.testing.assert_allclose(ranked.G,g.rank(pct=True))
+        np.testing.assert_allclose(ranked.H,((q.rank(pct=True)+g.rank(pct=True))/2).rank(pct=True))
 
     def test_lowvol(self):
         f=pd.DataFrame({"a":np.arange(252)/10000,"b":np.nan})

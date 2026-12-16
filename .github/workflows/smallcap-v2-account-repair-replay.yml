@@ -21,6 +21,8 @@ jobs:
           python-version: '3.11'
       - run: pip install pandas numpy scipy tushare six cryptography
       - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      # The guide's nested ranks are restored to the exact pre-change factor code.
+      # Reuse the proven pre-change year artifacts instead of redoing the 14-year factor stage.
       - name: Reuse all 14 completed encrypted year artifacts from run 49791644731
         env:
           GH_TOKEN: ${{ github.token }}

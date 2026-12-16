@@ -543,6 +543,28 @@ def main(root):
         # the 2005 Expedia spin-off cannot be used as the predecessor.
         "EXPE_2003": ("0001095357","IACI","0000891103","2003-08-08",1.93875),
     }
+    # Nasdaq confirms the legacy COHR merger closed before the July 1 open;
+    # a positive archive mark cannot turn that day into a valid buy.
+    coherent=Counter()
+    for row in anomalies:
+        if month_counts[row["month"]]!=1 or not row["entry_present"] or row["exit_present"]:
+            continue
+        ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
+        if len(ids)!=1 or not re.fullmatch(r"COHR[0-9]*",row["ticker"]):
+            continue
+        meta=db.execute("""SELECT DISTINCT secfilings FROM tickers
+            WHERE lower("table") IN ('stocks','sep','sharadar/sep')
+             AND trim(ticker)=? AND trim(permaticker)=?""",[row["ticker"],next(iter(ids))]).fetchall()
+        if {cik_from_sec_url(url) for url, in meta}!={"0000021510"}:
+            continue
+        coherent["singleGapLegacyIssuerIdentity"]+=1
+        coherent["scheduledBuyBeforeClosure"]+=row["entry_date"]<"2022-07-01"
+        coherent["scheduledBuyOnOrAfterBeforeOpenClosure"]+=row["entry_date"]>="2022-07-01"
+        coherent["scheduledExitAfterClosure"]+=row["exit_date"]>"2022-07-01"
+    report["legacyCoherentExchangeAudit"]={"archiveGates":dict(coherent),"formalRepair":False,
+        "publicClosingBeforeMarketOpen":True,"cashPerShare":220,"successorSharesPerShare":0.91,
+        "sources":["https://www.nasdaqtrader.com/TraderNews.aspx?id=eca2022-159",
+                   "https://www.sec.gov/Archives/edgar/data/21510/000110465922076572/tm2220124d1_8k.htm"]}
     share_gate={}
     fraction_model={}
     ipalco_receipt={}

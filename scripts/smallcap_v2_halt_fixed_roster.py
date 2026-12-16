@@ -91,7 +91,28 @@ def derive_selections(market,finance,dividend,meta,months,delist,certified):
     return paths,comparison
 
 
-def sessions_for_signals(market,execution,months,signals,listing,reviewed=False):
+def seed_initial_basis(market, signal, names):
+    """Search backwards for the last valid same-code adjusted quote, not a fixed day."""
+    remaining=set(names)
+    result={}
+    days=[d for d, in market.execute(
+        "SELECT query_key FROM source_data WHERE endpoint='daily' AND query_key<=? ORDER BY query_key DESC",(signal,))]
+    if len(days)!=len(set(days)):
+        raise ValueError("duplicate prior quote partition")
+    for day in days:
+        if not remaining:
+            break
+        quotes=partition(market,"daily",day)
+        factors=partition(market,"adj_factor",day)
+        for code in sorted(remaining & quotes.keys() & factors.keys()):
+            row=quotes[code]
+            px,af=row.get("close"),factors[code].get("adj_factor")
+            if positive(px) and positive(af) and positive(row.get("vol")):
+                result[code]=px*af
+        remaining-=result.keys()
+    return result
+
+def sessions_for_signals(market,execution,months,signals,listing,reviewed=False,strict_initial_basis=False):
     names=set().union(*(set(s.stocks) for s in signals))
     start=partition(market,"daily",SIGNAL)
     factors=partition(market,"adj_factor",SIGNAL)
@@ -100,6 +121,14 @@ def sessions_for_signals(market,execution,months,signals,listing,reviewed=False)
         px,af=start.get(code,{}).get("close"),factors.get(code,{}).get("adj_factor")
         if positive(px) and positive(af):
             basis[code]=px*af
+    if strict_initial_basis:
+        # The initial cash account has no holdings yet. Retain historical
+        # quote basis for pending orders; a verified halt must not block replay.
+        initial=set(signals[0].stocks)
+        basis.update(seed_initial_basis(market,SIGNAL,initial))
+        print(json.dumps({"initialExecutionBasisAudit":{"initialTargets":len(initial),
+              "priorValidBasis":len(initial & basis.keys()),
+              "missingPriorBasis":len(initial-basis.keys())}}),flush=True)
     sessions=[Session(SIGNAL,{})]
     known_block=None
     flat=[d for m in months for d in m]
@@ -137,12 +166,16 @@ def sessions_for_signals(market,execution,months,signals,listing,reviewed=False)
             quoted=positive(close) and positive(factor) and positive(o.get("vol"))
             prev=basis.get(code)
             if not quoted:
-                if code in halted and prev and not positive(o.get("vol")):
+                if code in halted and (prev or strict_initial_basis) and not positive(o.get("vol")):
                     marks[code]=Mark(1.,False,False)
                 continue
             px=close*factor
             basis[code]=px
             if prev is None:
+                if strict_initial_basis:
+                    # First valid quote establishes basis; no return and no buy
+                    # until a prior valid adjusted quote is available (PDF 12.2–12.3).
+                    marks[code]=Mark(1.,False,False)
                 continue
             if code in halted:
                 marks[code]=Mark(px/prev,False,False)

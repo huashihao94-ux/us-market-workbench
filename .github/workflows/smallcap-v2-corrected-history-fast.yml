@@ -1,0 +1,190 @@
+name: A-share V2 use prior history and verified dividend axes then fast continuous research replay
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-corrected-history-fast.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-corrected-history-fast
+  cancel-in-progress: false
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Build prior valid capitalization and price basis once for all fourteen factor windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          cp "$root/inventory" source-inventory.tsv
+          for part in 2002-2006 2007-2013 2014-2016 2017-2021 2022-2026; do restore_named market "$part"; done
+          python -u scripts/smallcap_v2_prior_basis.py "$root" history-seeds.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prior-history-bases
+          path: |
+            history-seeds.enc
+            source-inventory.tsv
+          if-no-files-found: error
+  dividend-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Reuse existing corrected issuer evidence as soon as it finishes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prior=49933842427
+          for attempt in $(seq 1 270); do
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$prior/artifacts?per_page=100" --jq '.artifacts[] | select(.name=="corrected-dividend-issuer-evidence" and .expired==false) | .id')
+            if [ -n "$id" ]; then break; fi
+            status=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$prior" --jq .status)
+            if [ "$status" = completed ]; then break; fi
+            sleep 30
+          done
+          test -n "$id"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > dividend.zip
+          unzip -p dividend.zip reconciled.enc > dividend-evidence.enc
+          test -s dividend-evidence.enc
+          rm dividend.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-dividend-evidence
+          path: dividend-evidence.enc
+          if-no-files-found: error
+  prepare:
+    needs: [seed, dividend-evidence]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix:
+        year: [2013,2014,2015,2016,2017,2018,2019,2020,2021,2022,2023,2024,2025,2026]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-dividend-evidence
+          path: inputs
+      - name: Recompute author ranks and IC using prior basis and two-axis dividend evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          YEAR: ${{ matrix.year }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          cp inputs/source-inventory.tsv "$root/inventory"
+          cp inputs/history-seeds.enc "$root/history-seeds.enc"
+          cp inputs/dividend-evidence.enc "$root/dividend-evidence.enc"
+          test -s "$root/history-seeds.enc"
+          test -s "$root/dividend-evidence.enc"
+          python scripts/smallcap_v2_full_history_research.py inputs "$YEAR" > "$root/inputs"
+          while read -r kind part; do restore_named "$kind" "$part"; done < "$root/inputs"
+          python -u scripts/smallcap_v2_full_history_research.py prepare "$root" "$YEAR" "year-$YEAR.enc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-year-${{ matrix.year }}
+          path: year-${{ matrix.year }}.enc
+          if-no-files-found: error
+  continuous:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: yearly
+          merge-multiple: true
+      - name: Replay the one author strategy and its documented account comparisons
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          cp inputs/source-inventory.tsv "$root/inventory"
+          for kind in market execution; do
+            for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+              if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+              restore_named "$kind" "$part"
+            done
+          done
+          python -u scripts/smallcap_v2_full_history_research.py replay "$root" yearly

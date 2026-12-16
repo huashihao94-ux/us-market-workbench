@@ -159,6 +159,43 @@ class V2Tests(unittest.TestCase):
         self.assertGreater(f[1]["buyOrders"]["A"],0)
         self.assertGreater(f[2]["holdings"]["A"],0)
 
+    def test_prior_archive_basis_and_listing_interval(self):
+        import sqlite3,json
+        from smallcap_v2_2024_minimal_research import panel
+        db=sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE raw_source_data(endpoint TEXT,query_key TEXT,raw TEXT,rows INTEGER)")
+        a,b="600001.SH","600002.SH"
+        def put(ep,d,rows):
+            db.execute("INSERT INTO raw_source_data VALUES(?,?,?,?)",(ep,d,json.dumps(rows),len(rows)))
+        for d,p in (("20140102",11.),("20140103",12.)):
+            put("daily",d,[dict(ts_code=a,trade_date=d,close=p,vol=1.),dict(ts_code=b,trade_date=d,close=100.,vol=1.)])
+            put("adj_factor",d,[dict(ts_code=a,trade_date=d,adj_factor=1.),dict(ts_code=b,trade_date=d,adj_factor=1.)])
+            put("daily_basic",d,[])
+        meta={"listing":[dict(ts_code=a,list_date="20000101",delist_date=None),
+                         dict(ts_code=b,list_date="20140201",delist_date=None)],"industryIntervals":{}}
+        seed={"windowStart":"20140101","caps":{a:["20131231",123.]},
+              "basis":{a:["20131231",10.,"20000101"]},"bseSeen":{}}
+        members,_,_,daily=panel(db,meta,"20140101","20140103",seed=seed)
+        self.assertAlmostEqual(daily.loc["20140102",a],.1)
+        self.assertAlmostEqual(daily.loc["20140103",a],12/11-1)
+        self.assertNotIn(b,daily.columns)
+        self.assertEqual(members("20140103").iloc[0].MC,123.)
+
+    def test_dividend_zero_requires_issuer_evidence(self):
+        import sqlite3,json
+        from smallcap_v2_offline_audit import archived_dividend_smoke
+        market,div=sqlite3.connect(":memory:"),sqlite3.connect(":memory:")
+        for db in (market,div):db.execute("CREATE TABLE source_data(endpoint TEXT,query_key TEXT,raw TEXT,rows INTEGER)")
+        div.execute("CREATE TABLE failed_partitions(endpoint TEXT,query_key TEXT)")
+        signal=pd.Timestamp("20141231").date()
+        a,b="600001.SH","600002.SH"
+        market.execute("INSERT INTO source_data VALUES(?,?,?,?)",("daily_basic","20141231",json.dumps([{"ts_code":a,"total_mv":1.},{"ts_code":b,"total_mv":1.}]),2))
+        div.executemany("INSERT INTO source_data VALUES(?,?,?,?)",[("dividend",d,"[]",0) for d in pd.date_range("20140101","20141231").strftime("%Y%m%d")])
+        result=archived_dividend_smoke(market,div,caps={a:100.,b:100.},signal=signal,certified_no_event={a})
+        self.assertEqual(result,{a:0.})
+        div.execute("INSERT INTO failed_partitions VALUES(?,?)",("dividend","20140701"))
+        self.assertEqual(archived_dividend_smoke(market,div,caps={a:100.,b:100.},signal=signal,certified_no_event={a}),{})
+
     def test_dual(self):
         codes=tuple(str(i) for i in range(20))
         days=["20251231","20260102","20260105"]

@@ -190,54 +190,82 @@ def canonical_values(values):
         out.setdefault(lift(raw),values[raw])
     return out
 
-def panel(market,meta,low='20190901',high='20241129'):
-    prices={}; factors={}; cap_snapshots={}; seen={}
-    for ep,d,raw,n in market.execute("""SELECT endpoint,query_key,raw,rows FROM raw_source_data
-      WHERE endpoint IN ('daily','adj_factor','daily_basic') AND query_key BETWEEN ? AND ?
-      ORDER BY query_key,endpoint""",(low,high)):
-        rows=keyed(raw,n,d)
-        if ep=="daily":
-            if d in prices: raise ValueError("duplicate daily partition")
-            prices[d]={c:x["close"] for c,x in rows.items() if positive(x.get("vol")) and positive(x.get("close"))}
-            for c in prices[d]:
-                if c.endswith(".BJ") and d>="20211115": seen.setdefault(lift(c),d)
-        elif ep=="adj_factor":
-            if d in factors: raise ValueError("duplicate adjustment partition")
-            factors[d]={c:x["adj_factor"] for c,x in rows.items() if positive(x.get("adj_factor"))}
-        else:
-            if d in cap_snapshots: raise ValueError("duplicate capitalization partition")
-            cap_snapshots[d]={c:float(x["total_mv"])*10000 for c,x in rows.items() if positive(x.get("total_mv"))}
-    ds=sorted(prices)
-    if not ds or ds[0][:6]!=low[:6] or any(set(ds)!=set(z) for z in (factors,cap_snapshots)):
-        raise ValueError("minimum Sep 2019-2024 factor input archive is incomplete")
-    caps={}; snapshots={}; adjusted=[]; gaps=[]
-    grouping=pd.PeriodIndex(pd.to_datetime(ds,format="%Y%m%d"),freq="M")
-    ends=dict(zip(grouping,ds))
-    for d in ds:
-        p,f=prices.pop(d),factors.pop(d)
-        adjusted.append(canonical_values({c:v*f[c] for c,v in p.items() if c in f}))
-        gaps.append({lift(c):True for c in p.keys()-f.keys()})
-        caps.update({c:(d,v) for c,v in canonical_values(cap_snapshots.pop(d)).items()})
-        if d in ends.values(): snapshots[d]=caps.copy()
-    shares=pd.DataFrame(adjusted,index=ds,dtype=float)
-    daily=valid_daily_returns(shares)
-    returns=monthly_returns(daily)
-    valid_gap=pd.DataFrame(gaps,index=ds).eq(True).groupby(grouping).any().reindex(columns=shares.columns,fill_value=False)
-    had_base=shares.ffill().shift(1).groupby(grouping).nth(0).notna()
-    had_base.index=pd.PeriodIndex(pd.to_datetime(had_base.index,format="%Y%m%d"),freq="M")
-    # Do not discard valid observations merely because another date has no
-    # adjusted quote. Still report those input gaps as unresolved data quality.
-    print(json.dumps({"strictV2MonthlyReturnAudit":{
-        "validMonthlyObservations":int(returns.notna().sum().sum()),
-        "previouslyExcludedValidMonths":int((returns.notna()&(~had_base|valid_gap)).sum().sum()),
-        "monthsWithUnmatchedAdjustments":int(valid_gap.sum().sum())
-    }}),flush=True)
+def historical_listings(meta):
     listing=defaultdict(set)
     for x in meta["listing"]:
         c=lift(x.get("ts_code"))
         a,b=x.get("list_date"),x.get("delist_date")
         if c and present(a) and (not b or (present(b) and a<=b)):
             listing[c].add((a,b or ""))
+    return listing
+
+def active_listing_start(listing, raw, day):
+    """Guide §3.1: dated A-share identity only; never treat pre-listing quotes as valid."""
+    c=lift(raw)
+    if not c or not c.endswith((".SH",".SZ",".BJ")) or c[:3] in {"200","900","689"}:return None
+    if c.endswith(".BJ") and day<"20211115":return None
+    active=[a for a,b in listing.get(c,()) if a<=day and (not b or day<b)]
+    return active[0] if len(active)==1 else None
+
+def panel(market,meta,low='20190901',high='20241129',seed=None):
+    listing=historical_listings(meta)
+    prices={}; factors={}; cap_snapshots={}; seen={}
+    if seed:
+        if seed["windowStart"]!=low:raise ValueError("prior history seed does not match window")
+        seen.update({c:d for c,d in seed["bseSeen"].items() if d<low})
+    for ep,d,raw,n in market.execute("""SELECT endpoint,query_key,raw,rows FROM raw_source_data
+      WHERE endpoint IN ('daily','adj_factor','daily_basic') AND query_key BETWEEN ? AND ?
+      ORDER BY query_key,endpoint""",(low,high)):
+        rows=keyed(raw,n,d)
+        if ep=="daily":
+            if d in prices:raise ValueError("duplicate daily partition")
+            prices[d]={c:x["close"] for c,x in rows.items() if positive(x.get("vol")) and positive(x.get("close"))}
+        elif ep=="adj_factor":
+            if d in factors:raise ValueError("duplicate adjustment partition")
+            factors[d]={c:x["adj_factor"] for c,x in rows.items() if positive(x.get("adj_factor"))}
+        else:
+            if d in cap_snapshots:raise ValueError("duplicate capitalization partition")
+            cap_snapshots[d]={c:float(x["total_mv"])*10000 for c,x in rows.items() if positive(x.get("total_mv"))}
+    ds=sorted(prices)
+    if not ds or ds[0][:6]!=low[:6] or any(set(ds)!=set(z) for z in (factors,cap_snapshots)):
+        raise ValueError("factor input archive is incomplete")
+    caps={c:tuple(v) for c,v in (seed or {}).get("caps",{}).items()}
+    prior_basis={c:tuple(v) for c,v in (seed or {}).get("basis",{}).items()}
+    initial_basis=set(prior_basis)
+    if any(d>=low for d,_ in caps.values()) or any(d>=low for d,_,_ in prior_basis.values()):
+        raise ValueError("look-ahead in prior history seed")
+    snapshots={}; daily_records=[]; counts=defaultdict(int); observed=set()
+    grouping=pd.PeriodIndex(pd.to_datetime(ds,format="%Y%m%d"),freq="M")
+    ends=dict(zip(grouping,ds))
+    for d in ds:
+        p,f=prices.pop(d),factors.pop(d)
+        # Compute once per canonical security per session, and join prices to
+        # exact raw-code factors before any canonical identity deduplication.
+        active={lift(c):active_listing_start(listing,c,d) for c in p}
+        active_p={c:v for c,v in p.items() if active[lift(c)] is not None}
+        counts["outsideHistoricalListingQuoteRowsExcluded"]+=len(p)-len(active_p)
+        for c in active_p:
+            if c.endswith(".BJ"):seen.setdefault(lift(c),d)
+        adjusted=canonical_values({c:v*f[c] for c,v in active_p.items() if c in f})
+        counts["eligibleCanonicalQuoteWithoutSameRawFactor"]+=len({lift(c) for c in active_p}-set(adjusted))
+        ret={}
+        for c,v in adjusted.items():
+            observed.add(c);prev=prior_basis.get(c);a=active[c]
+            if prev and prev[2]==a and positive(prev[1]):
+                ret[c]=v/prev[1]-1
+                if c in initial_basis:
+                    counts["priorArchiveBasisUsed"]+=1
+            initial_basis.discard(c)
+            prior_basis[c]=(d,v,a)
+        daily_records.append(ret)
+        pcap=cap_snapshots.pop(d)
+        valid_caps={c:v for c,v in pcap.items() if active_listing_start(listing,c,d) is not None}
+        caps.update({c:(d,v) for c,v in canonical_values(valid_caps).items()})
+        if d in ends.values():snapshots[d]=caps.copy()
+    daily=pd.DataFrame(daily_records,index=ds,dtype=float).reindex(columns=sorted(observed))
+    returns=monthly_returns(daily)
+    counts["validMonthlyObservations"]=int(returns.notna().sum().sum())
+    print(json.dumps({"strictV2MonthlyReturnAudit":dict(counts)}),flush=True)
     industries=defaultdict(list)
     for industry,rows in meta["industryIntervals"].items():
         for x in rows:
@@ -249,33 +277,38 @@ def panel(market,meta,low='20190901',high='20241129'):
     def members(d):
         out=[]
         for c,records in listing.items():
-            if not c.endswith((".SH",".SZ",".BJ")) or c[:3] in {"200","900","689"}: continue
-            if c.endswith(".BJ") and (d<"20211115" or seen.get(c,"99999999")>d): continue
-            active=[a for a,b in records if a<=d and (not b or d<b)]
-            if len(active)!=1: continue
+            a=active_listing_start(listing,c,d)
+            if a is None:continue
+            # BSE membership is separately gated by observed dated exchange identity.
+            if c.endswith(".BJ") and seen.get(c,"99999999")>d:continue
             dt,mc=snapshots[d].get(c,("",None))
-            ind={i for a,b,i in industries[c] if a<=d and (not b or d<b)}
-            out.append(dict(code=c,MC=mc if dt>=active[0] else None,
+            ind={i for a0,b,i in industries[c] if a0<=d and (not b or d<b)}
+            out.append(dict(code=c,MC=mc if dt>=a else None,
                             industry=next(iter(ind)) if len(ind)==1 else None))
         return split_market(pd.DataFrame(out))
 
     explain={}
     for m in returns.index:
         prev_d=ends.get(m-1)
-        if prev_d is None: continue
+        if prev_d is None:continue
         own=returns.loc[m].where(returns.loc[m]>-1)
         a,b,i=explanation(members(prev_d),own)
-        if np.isfinite(a) and np.isfinite(b): explain[m]=(a,b,i,own)
+        if np.isfinite(a) and np.isfinite(b):explain[m]=(a,b,i,own)
     return members,explain,{c:{b for _,b in a if b} for c,a in listing.items()},daily
 
-def scores(market,fin,div,members,explain,d):
+def scores(market,fin,div,members,explain,d,*,daily=None,certified_dividend_codes=()):
     t=pd.Timestamp(d)
     pool=members(d)
     pool=pool.loc[pool.size_group.eq("small"),["code","MC","industry"]]
     rows=real_financial_feature_smoke(fin,market,pool=pool,signal=t.date())
     caps={c:v for c,v in zip(rows.code,rows.MC) if positive(v)}
-    rows["D"]=rows.code.map(archived_dividend_smoke(market,div,caps=caps,signal=t.date()))
-    rows["Lraw"]=rows.code.map(archived_volatility_smoke(market,codes=set(rows.code),signal=d))
+    rows["D"]=rows.code.map(archived_dividend_smoke(market,div,caps=caps,signal=t.date(),certified_no_event=certified_dividend_codes))
+    if daily is None:
+        rows["Lraw"]=rows.code.map(archived_volatility_smoke(market,codes=set(rows.code),signal=d))
+    else:
+        from smallcap_v2_factors import low_vol
+        window=daily.loc[daily.index<=d].tail(252).reindex(columns=list(rows.code))
+        rows["Lraw"]=rows.code.map(low_vol(window))
     month=t.to_period("M")
     useful={m:v for m,v in explain.items() if month-35<=m<=month}
     if len(useful)!=36: raise ValueError("incomplete 36-month regression reference window")

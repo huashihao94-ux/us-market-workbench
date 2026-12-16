@@ -51,11 +51,16 @@ def prepare(root,year,out):
     lo,hi=window(year);p=required(year)
     market=shard(root,"market",p["market"]);fin=shard(root,"finance",p["finance"]);div=shard(root,"dividend",p["dividend"])
     groups=calendar(market,lo,hi)
-    members,explain,delists,daily=panel(market,metadata(root),lo,hi)
+    seed_file=root/"history-seeds.enc"
+    seed=unseal(seed_file)["years"][str(year)] if seed_file.is_file() else None
+    meta=metadata(root)
+    members,explain,delists,daily=panel(market,meta,lo,hi,seed=seed)
+    from smallcap_v2_dividend_certificate import certified_codes
+    dividend_codes=certified_codes(root,meta) if (root/"dividend-evidence.enc").is_file() else set()
     records=[]
     for month in pd.period_range(f"{year}-01",f"{year}-"+("11" if year==2026 else "12"),freq="M"):
         m=month.strftime("%Y%m");sig=groups[(month-1).strftime("%Y%m")][-1];days=groups[m]
-        ranks,complete,audit=scores(market,fin,div,members,explain,sig)
+        ranks,complete,audit=scores(market,fin,div,members,explain,sig,daily=daily,certified_dividend_codes=dividend_codes)
         g=research_ic_labels(daily,days[0],days[-1],ranks.code,delists)
         ic=monthly_ic(ranks,g)
         row={"month":m,"signal":sig,"days":days,"ranks":ranks[["code",*FIVE,"S"]].to_dict("records"),

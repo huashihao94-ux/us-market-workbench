@@ -1,0 +1,78 @@
+name: US factor corporate action gate
+on:
+  push:
+    branches: [dot/us-factor-corporate-action-gate]
+    paths: ['.github/workflows/us-factor-corporate-action-gate.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install cryptography
+      - name: Check public corporate-action candidates without exporting records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          for pair in 16796171248:49364201139; do
+            id=${pair%%:*}
+            run=${pair##*:}
+            api="/repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            test "$(gh api "$api" --jq '.workflow_run.id')" = "$run"
+            gh api "$api/zip" > "$root/$id.zip"
+            unzip -p "$root/$id.zip" private-factor-replay.enc > "$root/$id.enc"
+            test -s "$root/$id.enc"
+          done
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import collections, json, sys
+          from pathlib import Path
+          from sharadar_private_read import restore
+          def load(root, id, months):
+              p = root / (id + '.json')
+              restore(root / (id + '.enc'), p)
+              d = json.loads(p.read_bytes())
+              p.unlink()
+              if d.get('validMonths') != months or d.get('expectedMonths') != 312:
+                  raise ValueError
+              return d
+          try:
+              # Public closing filings verified separately; closes must fall inside the original hold.
+              candidates = [
+                  ({'VIA','VIAB'}, '2019-12-04'),
+                  ({'VMED'}, '2013-06-07'),
+                  ({'SWY'}, '2015-01-30'),
+              ]
+              d = load(Path(sys.argv[1]), '16796171248', 272)
+              rows = d['anomalyRecords']
+              if len(rows) != 41:
+                  raise ValueError()
+              counts = collections.Counter(r['month'] for r in rows)
+              eligible = []
+              for r in rows:
+                  if not r.get('entry_present') or r.get('exit_present'):
+                      continue
+                  a, b = (str(r[k]).replace('-', '') for k in ('entry_date','exit_date'))
+                  if any(r['ticker'].upper() in tickers and a < close.replace('-', '') <= b
+                         for tickers,close in candidates):
+                      eligible.append(r)
+              print(json.dumps({'corporateActionGate':{
+                  'publicCandidatesChecked':len(candidates),
+                  'matchingExistingExitGaps':len(eligible),
+                  'matchingSingleGapMonths':sum(counts[r['month']]==1 for r in eligible)
+              }}))
+          except Exception:
+              raise SystemExit('Protected corporate-action gate could not verify inputs') from None
+          PY

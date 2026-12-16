@@ -11,6 +11,7 @@ jobs:
   reconstruct-2024:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    # Raw identity matching audit; unchanged selection and risk formulas.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

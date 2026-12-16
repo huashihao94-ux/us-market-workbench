@@ -2,6 +2,10 @@
 Every month is audited; missing executions/returns are never silently dropped.
 """
 import pathlib,sys,json,datetime,statistics,math,re,collections,traceback
+from urllib.request import urlopen
+from io import BytesIO
+from zipfile import ZipFile, BadZipFile
+import csv
 import duckdb
 from sharadar_private_read import restore,attach,encrypt_output
 from sharadar_factor_preview import num,positive,capped,ranks
@@ -57,14 +61,59 @@ def select(rows,history,asof):
     return legs
 def monthindex(s):
     y,m=map(int,s[:7].split("-"));return y*12+m-1
-def metrics(rows,keys):
+RF_URL="https://mba.tuck.dartmouth.edu/Pages/Faculty/Ken.French/Data_Library/Historical_Archives/09%202026%20Update/ftp/F-F_Research_Data_Factors_CSV.zip"
+
+def parse_monthly_rf(payload):
+    result={}
+    with ZipFile(BytesIO(payload)) as z:
+        names=[name for name in z.namelist() if name.lower().endswith(".csv")]
+        if len(names)!=1 or z.getinfo(names[0]).file_size>2_000_000: raise ValueError("invalid RF archive")
+        data=z.read(names[0]).decode("utf-8-sig")
+    header=False
+    for raw in csv.reader(data.splitlines()):
+        fields=[x.strip() for x in raw]
+        if not header:
+            header=fields==["","Mkt-RF","SMB","HML","RF"]
+            continue
+        if not fields or not re.fullmatch(r"\d{6}",fields[0]):
+            if result:break
+            continue
+        if len(fields)!=5:raise ValueError("invalid RF row")
+        month=datetime.datetime.strptime(fields[0],"%Y%m").strftime("%Y-%m")
+        v=float(fields[4])
+        if month in result or not math.isfinite(v) or v in (-99.99,-999):raise ValueError("invalid monthly RF")
+        result[month]=v/100
+    if not result:raise ValueError("no monthly RF rows")
+    return result
+
+def monthly_rf(expected):
+    try:
+        with urlopen(RF_URL,timeout=20) as response:
+            payload=response.read(2_000_001)
+        if len(payload)>2_000_000:raise ValueError("invalid RF archive size")
+        values=parse_monthly_rf(payload)
+        if max(values)!="2026-08":raise ValueError("wrong RF archive vintage")
+        available=[m for m in expected if m in values]
+        if len(available)!=len(expected):
+            return None,{"status":"withheld_incomplete_official_series","matchedMonths":len(available)}
+        return values,{"status":"ready","matchedMonths":len(available),"start":available[0],"end":available[-1]}
+    except (OSError,ValueError,UnicodeError,KeyError,RuntimeError,BadZipFile) as e:
+        return None,{"status":"withheld_official_series_unavailable","errorType":type(e).__name__}
+
+def metrics(rows,keys,rf=None):
+    months=[r["month"] for r in rows]
+    aligned=(rf is not None and len(months)>=2 and all(m in rf for m in months)
+             and all(monthindex(b)==monthindex(a)+1 for a,b in zip(months,months[1:])))
     out={}
     for k in keys:
         nav=peak=1.;dd=0.;curve=[];a=[]
         for r in rows:
             v=r["returns"][k];a.append(v);nav*=1+v;peak=max(peak,nav);dd=min(dd,nav/peak-1)
             curve.append({"month":r["month"],"nav":nav})
-        out[k]={"months":len(a),"cagr":nav**(12/len(a))-1,"maxDrawdown":dd,"annualVol":statistics.stdev(a)*math.sqrt(12) if len(a)>1 else None,"sharpe":None,"curve":curve}
+        excess=[v-rf[m] for v,m in zip(a,months)] if aligned else []
+        sd=statistics.stdev(excess) if excess else 0.
+        sharpe=statistics.mean(excess)/sd*math.sqrt(12) if sd>0 else None
+        out[k]={"months":len(a),"cagr":nav**(12/len(a))-1,"maxDrawdown":dd,"annualVol":statistics.stdev(a)*math.sqrt(12) if len(a)>1 else None,"sharpe":sharpe,"curve":curve}
     return out
 def prepare_execution_identity(db):
     """Bind archive quotes to stable share-class IDs; never guess a recycled ticker."""
@@ -535,6 +584,9 @@ def main():
         result.append({"month":month,"returns":r})
     db.close()
     expected=[ym(i) for i in range(monthindex("2000-07"),monthindex("2026-06")+1)]
+    rf,rf_status=monthly_rf(expected)
+    rf_status.update(source=RF_URL,vintage="September 2026 release / August 2026 cut",
+                     convention="monthly portfolio minus same-label one-month T-bill return; annualized by sqrt(12)")
     accepted={x["month"]:x for x in result}
     prefix=[]
     for m in expected:
@@ -550,7 +602,7 @@ def main():
     longest=max(segments,key=len,default=[])
     diagnostic={}
     if longest:
-        stats=metrics(longest,keys)
+        stats=metrics(longest,keys,rf)
         diagnostic={"start":longest[0]["month"],"end":longest[-1]["month"],"months":len(longest),
                     "metrics":{k:{n:v for n,v in x.items() if n!="curve"} for k,x in stats.items()},
                     "warning":"Longest available contiguous segment, selected by coverage, not the 26-year result."}
@@ -558,7 +610,8 @@ def main():
     out={"version":1,"stage":"preliminary_historical_replay","source":"Sharadar","start":expected[0],"end":expected[-1],
       "expectedMonths":len(expected),"selectedMonths":selection_count,"validMonths":len(accepted),"contiguousMonths":len(prefix),
       "fullReplayVerified":False,"executionConvention":"first trading session adjusted close to next first session adjusted close",
-      "warnings":["Current metadata; primary share class, historical exchange and financial versions not certified.","Delisting/absence or extreme return blocks affected months; no fabricated or skipped-month compounding.","No French risk-free series yet; Sharpe withheld. Excludes costs."],
+      "warnings":["Current metadata; primary share class, historical exchange and financial versions not certified.","Delisting/absence or extreme return blocks affected months; no fabricated or skipped-month compounding.","Sharpe needs contiguous replay and complete official monthly RF. Segment Sharpe is diagnostic only; excludes costs."],
+      "riskFreeSharpeInputs":rf_status,"fullPeriodSharpePublished":False,
       "gapReasons":dict(collections.Counter(x["reason"] for x in gaps)),
       "missingExecutionDetail":dict(missing_detail),"longestSegmentDiagnostic":diagnostic,
       "missingEntryDiagnostics":{**dict(missing_entry_gates),
@@ -566,7 +619,7 @@ def main():
       "alternativeDiagnostics":{**{k:diagnostic_counts[k] for k in ("audited","completeMonthEndPairs","anyActionLead","acquisitionLead","monthEndPairAndActionLead")},
           "method":"Same selected holdings at exact market month ends; no inferred terminal prices or settlement. Action records are leads only. Neither is counted as an execution repair."},
       "missingReturnSensitivity":missing_sensitivity(sensitivity_rows,expected,keys),
-      "verifiedCashCases":settled,"cashValidationGates":dict(cash_gates), "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys) if prefix else {}}
+      "verifiedCashCases":settled,"cashValidationGates":dict(cash_gates), "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys,rf) if prefix else {}}
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
     print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps")}),flush=True)
 if __name__=="__main__":

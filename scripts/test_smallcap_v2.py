@@ -66,6 +66,25 @@ class V2Tests(unittest.TestCase):
         self.assertEqual(labels["delisted"],-1.)
         labels=research_ic_labels(daily,"20240103","20240108",["empty"],{"empty":{"20240103"}})
         self.assertTrue(np.isnan(labels["empty"]))
+    def test_raw_code_pair_before_canonicalization(self):
+        import json
+        from smallcap_v2_2024_minimal_research import ALIASES, paired_market_rows, canonical_rows
+        old,new=next(iter(ALIASES.items()))
+        day="20241129"
+        def row(c,**kw):return dict(ts_code=c,trade_date=day,**kw)
+        p=json.dumps([row(old,close=10),row(new,close=20)])
+        a=json.dumps([row(old,adj_factor=2),row(new,adj_factor=3)])
+        q,f=paired_market_rows(p,a,day)
+        self.assertEqual((q[0]["ts_code"],q[0]["close"],f[0]["adj_factor"]),(new,20,3))
+        q,f=paired_market_rows(p,json.dumps([row(old,adj_factor=2)]),day)
+        self.assertEqual((q[0]["close"],f[0]["adj_factor"]),(10,2))
+        q,f=paired_market_rows(json.dumps([row(old,close=10)]),json.dumps([row(new,adj_factor=3)]),day)
+        self.assertEqual(q[0]["ts_code"],new)
+        self.assertEqual(f,[])
+        self.assertEqual(canonical_rows([row(old,total_mv=1),row(new,total_mv=2)],day)[0]["total_mv"],2)
+        with self.assertRaises(ValueError):
+            paired_market_rows(json.dumps([row(old,close=10),row(old,close=11)]),a,day)
+
     def test_versions(self):
         x=pd.DataFrame(dict(period=["20250930"]*4,ann_date=["20251020","20251020","20251101","20251201"],f_ann_date=["20251020","20251020","20251101","20251201"],NI=[1,2,3,4]))
         p=pd.Period("2025Q3")

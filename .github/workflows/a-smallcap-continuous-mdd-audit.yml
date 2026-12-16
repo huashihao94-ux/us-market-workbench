@@ -1,0 +1,95 @@
+name: A-share V2 continuous drawdown audit
+on:
+  push:
+    branches: [dot/a-smallcap-continuous-mdd-audit]
+    paths: ['.github/workflows/a-smallcap-continuous-mdd-audit.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-continuous-history
+  cancel-in-progress: false
+jobs:
+  continuous:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Reuse all 14 completed encrypted year artifacts from run 49791644731
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p yearly
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49791644731/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false) | [.name,.id] | @tsv' > yearly/inventory
+          for year in $(seq 2013 2026); do
+            id=$(awk -F '\t' -v name="v2-year-$year" '$1==name' yearly/inventory | cut -f2)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > yearly/input.zip
+            unzip -p yearly/input.zip "year-$year.enc" > "yearly/year-$year.enc"
+            test -s "yearly/year-$year.enc"
+            rm yearly/input.zip
+          done
+      - name: Replay both accounts continuously from the original initial signal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | select(.created_at <= "2026-12-16T14:17:28Z") | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          for kind in market execution; do
+            for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+              if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+              name="private-v2-bulk-$kind-$part"
+              id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+              if [ -z "$id" ]; then echo "Missing archive $name"; exit 1; fi
+              gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+              unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind-$part.enc"
+              test -s "$root/$kind-$part.enc"
+              rm "$root/input.zip"
+            done
+          done
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          PYTHONPATH=scripts python -u - "$root" yearly <<'PY'
+          import json, math, sys
+          from pathlib import Path
+          import smallcap_v2_full_history_research as run
+          original = run.replay_both
+          def window(rows, end):
+              rows = [r for r in rows if r["date"] <= end]
+              assert rows and rows[-1]["date"] == end
+              peak = rows[0]
+              worst = {"drawdown": 0.0, "peak": peak["date"], "trough": peak["date"]}
+              for r in rows:
+                  assert r["nav"] > 0 and math.isfinite(r["nav"])
+                  if r["nav"] > peak["nav"]:
+                      peak = r
+                  dd = r["nav"] / peak["nav"] - 1.0
+                  if dd < worst["drawdown"]:
+                      worst = {"drawdown": dd, "peak": peak["date"], "trough": r["date"]}
+              return {"return": rows[-1]["nav"] / rows[0]["nav"] - 1.0, **worst}
+          def capture(sessions, plans):
+              monthly, full, dynamic = original(sessions, plans)
+              jan = next(r for r in monthly if r["execution"].startswith("202401"))
+              print(json.dumps({"continuousAccountRiskAudit":{
+                  "formal":False, "months":len(plans),
+                  "jan2024":{"target":jan["officialTarget"],"annualizedVolatility":jan["annualizedVolatility"]},
+                  "windows":{end:{"full":window(full,end),"dynamic":window(dynamic,end)}
+                             for end in ("20261127","20261130")}
+              }},allow_nan=False),flush=True)
+              return monthly, full, dynamic
+          run.replay_both = capture
+          run.replay(Path(sys.argv[1]),Path(sys.argv[2]))
+          PY

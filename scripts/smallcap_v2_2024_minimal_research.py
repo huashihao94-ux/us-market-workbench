@@ -10,7 +10,7 @@ from smallcap_v2_bulk_collect import restore
 from smallcap_v2_account import FEE, Signal, replay_full_stock
 import smallcap_v2_halt_fixed_roster as execution_engine
 from smallcap_v2_factors import (FIVE, candidate_scores, dynamic_weights,
-    explanation, monthly_ic, monthly_returns, residual_momentum, select, split_market)
+    explanation, low_vol, monthly_ic, monthly_returns, residual_momentum, select, split_market)
 from smallcap_v2_offline_audit import (archived_dividend_smoke,
     archived_volatility_smoke, real_financial_feature_smoke)
 from smallcap_v2_warmup import positive
@@ -196,14 +196,30 @@ def panel(market,meta):
         if np.isfinite(a) and np.isfinite(b): explain[m]=(a,b,i,own)
     return members,explain,{c:{b for _,b in a if b} for c,a in listing.items()},daily
 
-def scores(market,fin,div,members,explain,d):
+def complete_dividend_pool(pool, yields):
+    """D is required before S0 rankings; evaluating only finite D rows is equivalent."""
+    d=pool.code.map(yields)
+    return pool.loc[np.isfinite(d)].copy()
+
+
+def scores(market,fin,div,members,explain,d,daily):
     t=pd.Timestamp(d)
     pool=members(d)
     pool=pool.loc[pool.size_group.eq("small"),["code","MC","industry"]]
-    rows=real_financial_feature_smoke(fin,market,pool=pool,signal=t.date())
-    caps={c:v for c,v in zip(rows.code,rows.MC) if positive(v)}
-    rows["D"]=rows.code.map(archived_dividend_smoke(market,div,caps=caps,signal=t.date()))
-    rows["Lraw"]=rows.code.map(archived_volatility_smoke(market,codes=set(rows.code),signal=d))
+    caps={c:v for c,v in zip(pool.code,pool.MC) if positive(v)}
+    yields=archived_dividend_smoke(market,div,caps=caps,signal=t.date())
+    eligible=complete_dividend_pool(pool,yields)
+    if eligible.empty:
+        raise ValueError("no small-cap candidates with verified dividend inputs")
+    rows=real_financial_feature_smoke(fin,market,pool=eligible,signal=t.date())
+    rows["D"]=rows.code.map(yields)
+    # The complete daily adjusted-return panel was already read and validated.
+    # Reuse it rather than decompressing 253 daily partitions for every month.
+    # A return on the first window day may use an earlier valid quote.
+    window=daily.loc[:d].tail(252).reindex(columns=rows.code.tolist())
+    rows["Lraw"]=rows.code.map(low_vol(window))
+    print(json.dumps({"fastV2SignalInputs":{"signal":d,"smallPool":len(pool),
+                     "finiteDividend":len(eligible),"lowVolSessions":len(window)}}),flush=True)
     month=t.to_period("M")
     useful={m:v for m,v in explain.items() if month-35<=m<=month}
     if len(useful)!=36: raise ValueError("incomplete 36-month regression reference window")
@@ -289,7 +305,7 @@ def main(root, attribution=False):
     end_month=pd.Period("2024-05" if attribution else "2024-12",freq="M")
     for m in pd.period_range("2022-10",end_month,freq="M"):
         days=groups[m.strftime("%Y%m")]; d=groups[(m-1).strftime("%Y%m")][-1]
-        ranks,_,audit=scores(market,fin,div,members,explain,d)
+        ranks,_,audit=scores(market,fin,div,members,explain,d,daily)
         datum={"holdingMonth":m.strftime("%Y%m"),"signal":d,"candidates":len(ranks),
                "bseCandidates":int(ranks.code.str.endswith(".BJ").sum())}
         if days[0]>START:

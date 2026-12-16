@@ -280,6 +280,12 @@ def reviewed_closings(db):
     at_open["UVN"]=("0001017008","2007-03-28","2007-03-29",36.25,
         "https://www.sec.gov/Archives/edgar/data/1017008/000119312507074568/dex991.htm",
         ("2007-03-29",))
+    # OCC information memo 47060 confirms consummation BEFORE the May 29
+    # 2020 open, with $136.50 net cash per common share. SEC Form 4
+    # accession 0001104659-20-067711 independently corroborates conversion.
+    # https://infomemo.theocc.com/infomemos?number=47060
+    # https://www.sec.gov/Archives/edgar/data/1390844/000110465920067711/tm2021234d1_4.xml
+    at_open["WBC"]=deals["WBC"]
     deals.update(at_open)
     # The exact final market close is not asserted for these cases. Use the
     # original raw entry and the final cash claim only, with documented dates

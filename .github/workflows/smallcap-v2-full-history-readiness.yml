@@ -1,0 +1,84 @@
+name: A-share full-history archive readiness
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-smallcap-offline]
+    paths: ['.github/workflows/smallcap-v2-full-history-readiness.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inventory:
+    if: github.ref == 'refs/heads/dot/a-smallcap-offline'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        period: ['2014-2016','2017-2021','2022-2026']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install cryptography tushare six pandas
+      - name: Inventory dated market, execution, finance and cash-distribution inputs offline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINDOW: ${{ matrix.period }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/checkpoints"
+          for kind in market execution finance dividend; do
+            part="$WINDOW"
+            if [ "$WINDOW" = 2014-2016 ] && { [ "$kind" = finance ] || [ "$kind" = dividend ]; }; then part=2012-2016; fi
+            name="private-v2-bulk-$kind-$part"
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/checkpoints" | sort -k2,2r | head -1 | cut -f3 || true)
+            if [ -z "$id" ]; then continue; fi
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind.enc"
+            test -s "$root/$kind.enc"
+            rm "$root/input.zip"
+          done
+          PYTHONPATH=scripts python - "$root" "$WINDOW" <<'PY'
+          import collections,json,re,sqlite3,sys
+          from pathlib import Path
+          from smallcap_v2_bulk_collect import restore
+          root, window=Path(sys.argv[1]),sys.argv[2]
+          start,end=window.split("-")
+          lo,hi=start+"0101",min(end+"1231","20261127")
+          panels={}
+          dated={}
+          for kind in ("market","execution","finance","dividend"):
+              encrypted=root/(kind+".enc")
+              if not encrypted.is_file():
+                  panels[kind]={"status":"archive_missing"}
+                  continue
+              db_file=root/(kind+".sqlite")
+              restore(encrypted,db_file)
+              with sqlite3.connect(db_file.as_uri()+"?mode=ro",uri=True) as db:
+                  totals={e:{"partitions":n,"rows":m} for e,n,m in db.execute(
+                        "SELECT endpoint,COUNT(*),COALESCE(SUM(rows),0) FROM source_data GROUP BY endpoint")}
+                  failed={e:n for e,n in db.execute("SELECT endpoint,COUNT(*) FROM failed_partitions GROUP BY endpoint")}
+                  panels[kind]={"endpoints":totals,"failedPartitions":failed}
+                  for e,key in db.execute("SELECT endpoint,query_key FROM source_data WHERE query_key>=? AND query_key<=?",(lo,hi)):
+                      if re.fullmatch(r"\d{8}",str(key)):
+                          dated.setdefault((kind,e),collections.Counter())[str(key)]+=1
+              db_file.unlink()
+          ref=set(dated.get(("market","daily"),{}))
+          result={}
+          for kind, ep in (("market","daily"),("market","daily_basic"),("market","adj_factor"),("execution","stk_limit"),("execution","suspend_d")):
+              days=dated.get((kind,ep),{})
+              result[ep]={"observed":len(days),"earliest":min(days,default=None),"latest":max(days,default=None),
+                          "missingVersusMarketQuoteDates":len(ref-set(days)) if ref else None,
+                          "duplicateDates":sum(n>1 for n in days.values())}
+          months=collections.Counter(day[:6] for day in ref)
+          print(json.dumps({"fullHistoryArchiveReadiness":{"window":window,"start":lo,"end":hi,
+                 "marketObservedMonths":len(months),"datedEndpoints":result,"storedArchiveInventory":panels,
+                 "marketDatesAreNotIndependentExchangeCalendar":True,
+                 "doesNotVerifyStockLevelCoverageOrReturn":True}}),flush=True)
+          PY

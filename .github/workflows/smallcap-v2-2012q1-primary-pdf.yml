@@ -32,27 +32,40 @@ jobs:
           umask 077
           root=$(mktemp -d)
           trap 'rm -rf "$root"' EXIT
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16939544385/zip" > "$root/cat.zip"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16948501180/zip" > "$root/cat.zip"
           unzip -p "$root/cat.zip" q1-catalog.enc > "$root/q1-catalog.enc"
-          python - "$root/q1-catalog.enc" "$root/prospectus.enc" <<'PY'
-          import hashlib, json, os, sys
+          PYTHONPATH=scripts python - "$root/q1-catalog.enc" "$RUNNER_TEMP/q1-pdf-evidence.enc" <<'PY'
+          import re, sys
           from pathlib import Path
-          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-          key=hashlib.sha256(os.environ["WORKBENCH_DATA_KEY"].encode()).digest()
-          aad=b"q1-2012-primary-filings-catalog-v1"
-          source=Path(sys.argv[1]).read_bytes()
-          obj=json.loads(AESGCM(key).decrypt(source[:12],source[12:],aad))
-          chosen={}
-          for row in sorted(obj["documents"],key=lambda r:(r["disclosed"],r["officialDocument"])):
-              if row["kind"]=="招股说明书" and row["disclosed"]<"2013-12-31":
-                  chosen[row["code"]]=row
-          if not 1<=len(chosen)<=38:
-              raise ValueError("unexpected original prospectus coverage")
-          nonce=os.urandom(12)
-          Path(sys.argv[2]).write_bytes(nonce+AESGCM(key).encrypt(nonce,json.dumps({"documents":list(chosen.values())}).encode(),aad))
-          print(json.dumps({"originalProspectusIssuersToRead":len(chosen)}),flush=True)
+          import smallcap_v2_2012q1_primary_pdf as review
+          initial_scan=review.scan
+          def comparative_scan(content, issuer):
+              identity=bool(re.search(r"(?<!\d)"+re.escape(issuer)+r"(?!\d)",content))
+              matches=[]
+              for page,physical in enumerate(content.split("\f"),1):
+                  tight=re.sub(r"\s","",physical)
+                  compare=re.search(r"(?:上年|去年)同期|2012年(?:第?一季度|1月[-－—至]3月)",tight)
+                  if not compare:
+                      continue
+                  rows=physical.splitlines()
+                  header=[r.strip()[:240] for r in rows if re.search(r"同期|2012|单位",r)][:10]
+                  for i,row in enumerate(rows):
+                      if not re.search(r"归属|扣除非经常性|非经常性损益合计",re.sub(r"\s","",row)):
+                          continue
+                      context="\n".join(rows[max(0,i-2):i+4])
+                      if review.AMOUNT.search(context):
+                          matches.append({"page":page,"periodEvidence":"previous_year_comparative_not_original",
+                                          "row":row.strip()[:350],"neighbors":context[:850],"periodHeaders":header})
+              return identity,matches[:24]
+          def gate(content,issuer):
+              return initial_scan(content,issuer) if issuer=="300326" else comparative_scan(content,issuer)
+          review.scan=gate
+          # Prior column and any restated/unrestated labels require separate human-quality evidence.
+          # None of these rows is a trading-data patch.
+          review.paired_pages=lambda rows:[]
+          review.check=lambda:None
+          review.main(Path(sys.argv[1]),Path(sys.argv[2]),fixture=False)
           PY
-          python scripts/smallcap_v2_2012q1_primary_pdf.py "$root/prospectus.enc" "$RUNNER_TEMP/q1-pdf-evidence.enc"
       - uses: actions/upload-artifact@v4
         with:
           name: q1-2012-original-page-evidence

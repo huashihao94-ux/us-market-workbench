@@ -447,7 +447,41 @@ def missing_sensitivity(rows, expected, keys):
                      "maxWeightInAnyMonth":max(values,default=0.)}
     return {"state":"scenario_only","months":len(rows),"exposure":exposure,"scenarios":result,"note":note}
 
+AUTHOR_METRICS={
+    "value":{"cagr":.156,"annualVol":.251,"maxDrawdown":-.63,"sharpe":.64},
+    "momentum":{"cagr":.137,"annualVol":.300,"maxDrawdown":-.70,"sharpe":.52},
+    "lowvol":{"cagr":.107,"annualVol":.105,"maxDrawdown":-.26,"sharpe":.84},
+    "dual":{"cagr":.139,"annualVol":.157,"maxDrawdown":-.45,"sharpe":.79},
+    "triple":{"cagr":.147,"annualVol":.175,"maxDrawdown":-.51,"sharpe":.77},
+    "SPY":{"cagr":.084,"annualVol":.152,"maxDrawdown":-.51,"sharpe":.49},
+}
+
+def holding_bounds(signal,month,following,first,last,month_end_study=False):
+    """Research month-return labels versus first-session live execution."""
+    if month_end_study:
+        return last.get(signal),last.get(month)
+    return first.get(month),first.get(following)
+
+def author_comparison(accepted, expected, sensitivity, keys, rf):
+    """Do not compare a stitched set of observed months to the full period."""
+    full=all(m in accepted for m in expected)
+    zero=sensitivity.get("scenarios",{}).get("0.0",{})
+    output={}
+    measured=metrics([accepted[m] for m in expected],keys,rf) if full else {}
+    for key in keys:
+        source=AUTHOR_METRICS[key]
+        actual={k:measured[key][k] for k in source} if full else None
+        scenario=zero.get(key)
+        output[key]={"author":source,"measured":actual,
+                     "measuredDifference":{k:actual[k]-v if actual[k] is not None else None
+                                           for k,v in source.items()} if actual else None,
+                     "zeroMissingReturnScenario":scenario,
+                     "scenarioDifference":{k:scenario[k]-source[k] for k in scenario if k in source} if scenario else None}
+    return {"source":"03 Momentum handbook table 6-2, 2000-07 to 2026-06, gross monthly returns",
+            "fullPeriodObserved":full,"observedMonths":len(accepted),"legs":output}
+
 def main():
+    month_end_study="--month-end-study" in sys.argv[3:]
     root=pathlib.Path(sys.argv[1]);restore(root/"joined.enc",root/"joined.parquet")
     db=duckdb.connect();db.execute("SET memory_limit='3GB'");db.execute("SET threads=2")
     spill=str(root/"spill").replace("'","''");db.execute(f"SET temp_directory='{spill}'")
@@ -488,9 +522,9 @@ def main():
     def ym(i):return f"{i//12:04d}-{i%12+1:02d}"
     for signal,asof in dates:
         idx=monthindex(signal);month=ym(idx+1);following=ym(idx+2)
-        if month not in cal or following not in cal:
+        a,b=holding_bounds(signal,month,following,cal,month_ends,month_end_study)
+        if not a or not b or a>=b:
             gaps.append({"month":month,"reason":"execution_calendar"});continue
-        a,b=cal[month],cal[following]
         cur=db.execute("SELECT * FROM joined WHERE month=?",[signal]);cols=[d[0] for d in cur.description]
         try:legs=select([dict(zip(cols,r)) for r in cur.fetchall()],history,asof)
         except ValueError as e:
@@ -609,7 +643,7 @@ def main():
     # A gap is not a zero return. Only the contiguous prefix may have full-start statistics.
     out={"version":1,"stage":"preliminary_historical_replay","source":"Sharadar","start":expected[0],"end":expected[-1],
       "expectedMonths":len(expected),"selectedMonths":selection_count,"validMonths":len(accepted),"contiguousMonths":len(prefix),
-      "fullReplayVerified":False,"executionConvention":"first trading session adjusted close to next first session adjusted close",
+      "fullReplayVerified":False,"executionConvention":("signal month-end adjusted close to holding month-end adjusted close (research return convention, not actual fills)" if month_end_study else "first trading session adjusted close to next first session adjusted close"),
       "warnings":["Current metadata; primary share class, historical exchange and financial versions not certified.","Delisting/absence or extreme return blocks affected months; no fabricated or skipped-month compounding.","Sharpe needs contiguous replay and complete official monthly RF. Segment Sharpe is diagnostic only; excludes costs."],
       "riskFreeSharpeInputs":rf_status,"fullPeriodSharpePublished":False,
       "gapReasons":dict(collections.Counter(x["reason"] for x in gaps)),
@@ -620,6 +654,7 @@ def main():
           "method":"Same selected holdings at exact market month ends; no inferred terminal prices or settlement. Action records are leads only. Neither is counted as an execution repair."},
       "missingReturnSensitivity":missing_sensitivity(sensitivity_rows,expected,keys),
       "verifiedCashCases":settled,"cashValidationGates":dict(cash_gates), "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys,rf) if prefix else {}}
+    out["authorComparison"]=author_comparison(accepted,expected,out["missingReturnSensitivity"],keys,rf)
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
     print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps")}),flush=True)
 if __name__=="__main__":

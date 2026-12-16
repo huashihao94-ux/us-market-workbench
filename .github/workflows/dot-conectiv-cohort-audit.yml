@@ -1,0 +1,73 @@
+name: Read-only Conectiv effective date and class audit
+on:
+  push:
+    branches: [dot/us-factor-successor-identity-audit]
+    paths: [.github/workflows/dot-conectiv-cohort-audit.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Check one candidate without exporting records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          fetch() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            test "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion')" = success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          fetch 49364201139 factor-replay-identity-validation private-factor-replay.enc replay.enc
+          for t in stocks funds tickers; do
+            fetch 49108154412 "sharadar-encrypted-$t" "$t.enc" "$t.enc"
+          done
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import json,sys,duckdb
+          from pathlib import Path
+          from sharadar_private_read import attach,restore
+          def run(root):
+              restore(root/'replay.enc',root/'replay.json')
+              replay=json.loads((root/'replay.json').read_bytes())
+              assert replay['validMonths']==272 and replay['expectedMonths']==312
+              allrows=replay['anomalyRecords']
+              assert len(allrows)==41
+              effective='2002-08-01'
+              by_symbol=[r for r in allrows if str(r['ticker']).strip().upper() in {'CIV','CIVA','CIV.A','CIV-A'}]
+              window=[r for r in by_symbol if str(r['entry_date'])<effective<=str(r['exit_date'])]
+              rows=[r for r in window if r['entry_present'] and not r['exit_present']]
+              out=dict(aliasPresent=bool(by_symbol), closingWindowPresent=bool(window), uniqueOriginalExitCandidate=len(rows)==1, cashOnlyProven=False, settlementVerified=False)
+              if len(rows)!=1: return out
+              row=rows[0]
+              exitdate=str(row['exit_date'])
+              sym=str(row['ticker']).strip().upper()
+              d=duckdb.connect()
+              d.execute("SET threads=2")
+              for table in ('stocks','funds','tickers'): attach(d,root,table)
+              ids={str(x.get('permaticker')) for x in row.get('identities',[]) if x.get('permaticker')}
+              legacy=d.execute("select count(distinct permaticker) from tickers where upper(ticker)=? and upper(name) like '%CONECTIV%' and permaticker in (select unnest(?))",[sym,list(ids)]).fetchone()[0] if ids else 0
+              cal=d.execute("select min(date) from funds where ticker='SPY' and substr(date,1,7)=?",[exitdate[:7]]).fetchone()[0]
+              quote=d.execute("select count(*) from stocks where ticker='POM' and date=? and try_cast(closeunadj as double)>0",[exitdate]).fetchone()[0]
+              out.update(legacyPermanentIdentityMatches=legacy==1, originalExitIsFirstSession=exitdate==cal, closingDayIsExit=exitdate==effective, oneGapMonth=sum(str(r['exit_date'])[:7]==exitdate[:7] for r in allrows)==1, archivePotentialSuccessorQuoteUnique=quote==1)
+              return out
+          try:
+              print(json.dumps({'strictConectivExitGate':run(Path(sys.argv[1]))}))
+          except Exception:
+              raise SystemExit("Protected successor identity audit could not verify archive inputs") from None
+          PY

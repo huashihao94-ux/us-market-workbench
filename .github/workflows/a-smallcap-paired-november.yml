@@ -1,4 +1,4 @@
-name: A-share paired November top-five return decomposition
+name: A-share November target cutoff diagnosis
 on:
   push:
     branches: [dot/a-smallcap-paired-november]
@@ -35,10 +35,10 @@ jobs:
           for lane in old new; do
             root="$base/$lane"
             mkdir -p "$root/yearly"
-            if [ "$lane" = old ]; then run_id=49791644731; cutoff=2026-12-16T14:17:28Z
-            else run_id=49841507186; cutoff=2026-12-16T17:52:00Z; fi
+            if [ "$lane" = old ]; then run_id=49791644731
+            else run_id=49841507186; fi
             gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false) | [.name,.id] | @tsv' > "$root/year-index"
-            for year in $(seq 2013 2026); do
+            for year in $(seq 2022 2023); do
               id=$(awk -F '\t' -v name="v2-year-$year" '$1==name' "$root/year-index" | cut -f2)
               test -n "$id"
               gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
@@ -46,107 +46,50 @@ jobs:
               test -s "$root/yearly/year-$year.enc"
               rm "$root/input.zip"
             done
-            gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' | awk -F '\t' -v cutoff="$cutoff" '$2<=cutoff' > "$root/inventory"
-            for kind in market execution; do
-              for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
-                if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
-                name="private-v2-bulk-$kind-$part"
-                id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
-                if [ -z "$id" ]; then echo "Missing archive $name"; exit 1; fi
-                gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
-                unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind-$part.enc"
-                test -s "$root/$kind-$part.enc"
-                rm "$root/input.zip"
-              done
-            done
-            git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
-            git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
           done
           PYTHONPATH=scripts python -u - "$base" <<'PY'
-          import contextlib, json, math, statistics as st, sys
+          import json,sys,math
           from pathlib import Path
-          import smallcap_v2_full_history_research as r
-          orig=r.replay_both
-          results={}
-          marks={}
-          for lane,v,f,d in [('old',.3693631704905429,25.03425940240037,9.35584596758427),('new',.3953118011374389,29.17537584812378,9.957505245185136)]:
-              def cap(sessions,plans):
-                  month,full,dynamic=orig(sessions,plans)
-                  assert len(plans)==155 and full[-1]['date']=='20261130'
-                  for rows,exp in [(full,f),(dynamic,d)]:
-                      assert math.isclose(rows[-1]['nav']/rows[0]['nav']-1,exp,rel_tol=1e-10),f'{lane} terminal mismatch'
-                  jan=next(x for x in month if x['execution'].startswith('202401'))
-                  assert jan['officialTarget']==.4 and math.isclose(jan['annualizedVolatility'],v,abs_tol=1e-10)
-                  sample=[x for x in full if x['date']<=jan['signal']][-60:]
-                  assert len(sample)==60 and (sample[0]['date'], sample[-1]['date'])==('20231009','20231229')
-                  nov=next(p for p in plans if p.execution.startswith('202311'))
-                  results[lane]=(sample,set(nov.stocks),nov.execution)
-                  marks[lane]={s.date:s.marks for s in sessions if s.date.startswith('202311')}
-
-                  return month,full,dynamic
-              r.replay_both=cap
-              root=Path(sys.argv[1])/lane
-              with open('/dev/null','w') as sink,contextlib.redirect_stdout(sink):
-                  r.replay(root,root/'yearly')
-          a,sa,da=results['old'];b,sb,db=results['new']
-          assert da==db and len(sa)==len(sb)==20
-          assert [x['date'] for x in a]==[x['date'] for x in b]
-          va=[x['dailyReturn'] for x in a];vb=[x['dailyReturn'] for x in b]
-          assert math.isclose(st.stdev(va)*math.sqrt(252),.3693631704905429,abs_tol=1e-10)
-          assert math.isclose(st.stdev(vb)*math.sqrt(252),.3953118011374389,abs_tol=1e-10)
-          ix=[i for i,x in enumerate(a) if x['date'].startswith('202311')]
-          assert len(ix)==22
-          delta=[vb[i]-va[i] for i in ix]
-          variance_delta=sum((vb[i]-st.mean(vb))**2-(va[i]-st.mean(va))**2 for i in ix)*252/59
-          print(json.dumps({'pairedNovemberAudit':{'days':22,'sameSessions':True,'bothOriginalTerminalControlsPassed':True,'novemberTargetOverlap':len(sa&sb),'changedDailyReturns':sum(abs(x)>1e-10 for x in delta),'maxAbsoluteDailyReturnDelta':max(map(abs,delta)),'novemberNetOld':math.prod(1+va[i] for i in ix)-1,'novemberNetCorrected':math.prod(1+vb[i] for i in ix)-1,'meanStockWeightOld':st.mean(a[i]['stockWeight'] for i in ix),'meanStockWeightCorrected':st.mean(b[i]['stockWeight'] for i in ix),'novemberVarianceDeltaContribution':variance_delta,'full60dVarianceDelta':(st.variance(vb)-st.variance(va))*252,'formal':False}},allow_nan=False),flush=True)
-          mc_a,mc_b=st.mean(va),st.mean(vb)
-          contrib=[252/59*((vb[i]-mc_b)**2-(va[i]-mc_a)**2) for i in ix]
-          magnitudes=sorted(map(abs,contrib),reverse=True)
-          gross=sum(magnitudes)
-          assert gross>0 and math.isclose(sum(contrib),variance_delta,abs_tol=1e-12)
-          def weights(row):
-              assert row['nav']>0
-              return {k:v/row['nav'] for k,v in row['holdings'].items() if v/row['nav']>1e-9}
-          pairs=[(weights(a[i]),weights(b[i])) for i in ix]
-          overlaps=[len(x.keys()&y.keys()) for x,y in pairs]
-          common_l1=[sum(abs(x[k]-y[k]) for k in x.keys()&y.keys()) for x,y in pairs]
-          nonshared=[sum(x[k] for k in x.keys()-y.keys())+sum(y[k] for k in y.keys()-x.keys()) for x,y in pairs]
-          def has_order(row,key):
-              return any(abs(v)>1e-9 for v in row[key].values())
-          print(json.dumps({'pairedNovemberConcentration':{
-              'days':len(ix),'formal':False,'sameMonthTargetOverlap':len(sa&sb),
-              'dailyReturnGapAtLeastOnePercentagePoint':sum(abs(x)>=.01 for x in delta),
-              'largestAbsoluteVarianceShare':magnitudes[0]/gross,'topThreeAbsoluteVarianceShare':sum(magnitudes[:3])/gross,
-              'topFiveAbsoluteVarianceShare':sum(magnitudes[:5])/gross,
-              'positiveDailyVarianceDeltaCount':sum(x>0 for x in contrib),
-              'holdingOverlapMin':min(overlaps),'holdingOverlapMedian':st.median(overlaps),'holdingOverlapMax':max(overlaps),
-              'sameActualHoldingSetDays':sum(x.keys()==y.keys() for x,y in pairs),
-              'meanL1WeightGapAmongCommonHoldings':st.mean(common_l1),'meanCombinedNonsharedWeight':st.mean(nonshared),
-              'buyPendingDaysOld':sum(has_order(a[i],'buyOrders') for i in ix),
-              'buyPendingDaysNew':sum(has_order(b[i],'buyOrders') for i in ix),
-              'sellPendingDaysOld':sum(has_order(a[i],'sellOrders') for i in ix),
-              'sellPendingDaysNew':sum(has_order(b[i],'sellOrders') for i in ix),
-              'feeDifferenceDays':sum(abs(a[i]['fees']/a[i]['nav']-b[i]['fees']/b[i]['nav'])>1e-10 for i in ix)
-          }},allow_nan=False),flush=True)
-          chosen=sorted(range(len(ix)),key=lambda k:abs(contrib[k]),reverse=True)[:5]
-          rows=[]
-          for k in chosen:
-              i=ix[k]
-              assert i>0 and a[i]['date']==b[i]['date']
-              date=a[i]['date']
-              wa,wb=weights(a[i-1]),weights(b[i-1])
-              m1,m2=marks['old'][date],marks['new'][date]
-              def verified(m,s):
-                  return s in m and math.isfinite(m[s].gross_return) and m[s].gross_return>0
-              if not all(verified(m1,s) for s in wa) or not all(verified(m2,s) for s in wb):
-                  continue
-              common=wa.keys()&wb.keys()
-              common_delta=sum(wb[s]*(m2[s].gross_return-1)-wa[s]*(m1[s].gross_return-1) for s in common)
-              replaced_delta=sum(wb[s]*(m2[s].gross_return-1) for s in wb.keys()-common)-sum(wa[s]*(m1[s].gross_return-1) for s in wa.keys()-common)
-              fee_delta=a[i]['fees']/a[i-1]['nav']-b[i]['fees']/b[i-1]['nav']
-              gap=vb[i]-va[i]
-              residual=gap-common_delta-replaced_delta-fee_delta
-              rows.append((gap,common_delta,replaced_delta,fee_delta,residual,all(math.isclose(m1[s].gross_return,m2[s].gross_return,rel_tol=1e-12) for s in common)))
-          colnames=('netReturnGap','commonHoldingMarkDelta','nonSharedHoldingMarkDelta','explicitFeeDelta','unexplainedExecutionAndOtherResidual')
-          print(json.dumps({'pairedNovemberTopFiveDecomposition':{'formal':False,'topDays':5,'fullyMarkedDays':len(rows),'daysCommonMarksAgree':sum(x[5] for x in rows),'summedSignedDailyContributions':{name:sum(row[j] for row in rows) for j,name in enumerate(colnames)} if rows else None,'summedAbsoluteDailyContributions':{name:sum(abs(row[j]) for row in rows) for j,name in enumerate(colnames)} if rows else None,'residualIsNotCausal':True}},allow_nan=False),flush=True)
+          import numpy as np
+          import pandas as pd
+          import smallcap_v2_full_history_research as a
+          data={}
+          for lane in ('old','new'):
+              records={}
+              for yr in (2022,2023):
+                  z=a.unseal(Path(sys.argv[1])/lane/'yearly'/f'year-{yr}.enc')
+                  assert z['year']==yr
+                  records.update({x['month']:x for x in z['records']})
+              x=records['202311']
+              assert x['signal']=='20231031' and x['days'][0]=='20231101'
+              idx=pd.period_range('2022-11','2023-10',freq='M')
+              frame=pd.DataFrame([records[t.strftime('%Y%m')]['ic'] for t in idx],index=idx,columns=a.FIVE,dtype=float)
+              w,inf=a.dynamic_weights(frame,idx[-1])
+              ranks=pd.DataFrame(x['ranks']).set_index('code',drop=False)
+              assert ranks.index.is_unique
+              data[lane]=(ranks,w,inf,frame)
+          ro,wo,io,fo=data['old']; rn,wn,ine,fn=data['new']
+          so=set(a.select(ro,wo).code); sn=set(a.select(rn,wn).code)
+          assert len(so)==len(sn)==20 and len(so&sn)==19
+          common=ro.index.intersection(rn.index)
+          co=ro.loc[common]; cn=rn.loc[common]
+          newcomer,=sn-so
+          removed,=so-sn
+          score=lambda rr,w: dict(zip(rr.code,rr.S.to_numpy()/6+5/6*(rr[a.FIVE].to_numpy()@w)))
+          slo,sln=score(ro,wo),score(rn,wn)
+          def gap(s): return None if newcomer not in s or removed not in s else float(s[newcomer]-s[removed])
+          fmt=lambda vals: [float(v) for v in vals]
+          print(json.dumps({'novemberTargetCutoffAudit':{
+              'sameSignalAndFirstExecution':True,'targetOverlap':19,'candidateOld':len(ro),'candidateNew':len(rn),
+              'sameCandidateMembership':len(common)==len(ro)==len(rn),'commonCandidates':len(common),
+              'newPickEligibleOld':newcomer in ro.index,'oldPickEligibleNew':removed in rn.index,
+              'rankChangedCountsAmongCommon':{k:int((~np.isclose(co[k],cn[k])).sum()) for k in [*a.FIVE,'S']},
+              'icMonthsWithAnyChange':int((~np.isclose(fo,fn,equal_nan=True)).any(axis=1).sum()),
+              'fallbackOld':io['fallback'],'fallbackNew':ine['fallback'],
+              'oldFinalFactorWeights':io['finalWeights'],'newFinalFactorWeights':ine['finalWeights'],
+              'replacementScoreMargin':{'oldScoresOldWeights':gap(slo),'newScoresOldWeights':gap(score(rn,wo)),
+                  'oldScoresNewWeights':gap(score(ro,wn)),'newScoresNewWeights':gap(sln)},
+              'newPickUnderOldWeightsAndNewRanks':newcomer in set(a.select(rn,wo).code),
+              'newPickUnderNewWeightsAndOldRanks':newcomer in set(a.select(ro,wn).code),
+              'archiveIdentityAssumed':False,'formal':False}},allow_nan=False),flush=True)
           PY

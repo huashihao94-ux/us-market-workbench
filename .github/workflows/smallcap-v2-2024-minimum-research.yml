@@ -1,8 +1,8 @@
-name: A-share V2 valid-return rule audit 2024
+name: A-share V2 accelerated 2024 audit
 on:
   workflow_dispatch:
   push:
-    branches: [audit/a-smallcap-v2-strict-20261216]
+    branches: [audit/a-smallcap-v2-fast-20261216]
     paths: ['.github/workflows/smallcap-v2-2024-minimum-research.yml']
 permissions:
   actions: read

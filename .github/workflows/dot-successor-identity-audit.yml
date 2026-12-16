@@ -1,0 +1,74 @@
+name: Read-only successor identity audit
+on:
+  push:
+    branches: [dot/us-factor-successor-identity-audit]
+    paths: [.github/workflows/dot-successor-identity-audit.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Check one candidate without exporting records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          fetch() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            test "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion')" = success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          fetch 49364201139 factor-replay-identity-validation private-factor-replay.enc replay.enc
+          for t in stocks funds tickers; do
+            fetch 49108154412 "sharadar-encrypted-$t" "$t.enc" "$t.enc"
+          done
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import json,sys,duckdb
+          from pathlib import Path
+          from sharadar_private_read import attach,restore
+          def run(root):
+              restore(root/'replay.enc',root/'replay.json')
+              replay=json.loads((root/'replay.json').read_bytes())
+              assert replay['validMonths']==272 and replay['expectedMonths']==312
+              allrows=replay['anomalyRecords']
+              assert len(allrows)==41
+              first='2013-06-10'
+              rows=[r for r in allrows if str(r['ticker']).upper()=='VMED' and str(r['entry_date'])<'2013-06-07'<=str(r['exit_date']) and r['entry_present'] and not r['exit_present']]
+              assert len(rows)==1
+              row=rows[0]; out=str(row['exit_date']); day=out[:7]+'-01'
+              d=duckdb.connect()
+              d.execute("SET threads=2")
+              d.execute("SET memory_limit='2GB'")
+              for table in ('stocks','funds','tickers'): attach(d,root,table)
+              cal=d.execute("select min(date) from funds where ticker='SPY' and substr(date,1,7)=?",[out[:7]]).fetchone()[0]
+              cols={x[0].lower() for x in d.execute("describe tickers").fetchall()}
+              ids={str(x.get('permaticker')) for x in row.get('identities',[]) if x.get('permaticker')}
+              def is_one(sql,args): return d.execute(sql,args).fetchone()[0]==1
+              vm=is_one("select count(distinct permaticker) from tickers where ticker='VMED' and upper(name) like '%VIRGIN MEDIA%' and permaticker in (select unnest(?))", [list(ids)]) if ids else False
+              exists={}
+              exact={}
+              for t,c in (('LBTYA','G5480U104'),('LBTYK','G5480U120')):
+                  exists[t]=is_one("select count(*) from stocks where ticker=? and date=? and try_cast(closeunadj as double)>0",[t,out])
+                  exact[t]=is_one("select count(distinct permaticker) from tickers where ticker=? and upper(trim(cusip))=?",[t,c]) if 'cusip' in cols else False
+              return dict(exitOnFirstSuccessorSession=out==first,exitAfterFirstSuccessorSession=out>first,exitIsExpectedExecutionSession=out==cal,legacyPermanentIdentityMatches=vm,successorAQuotePresent=exists['LBTYA'],successorCQuotePresent=exists['LBTYK'],successorACusipMatches=exact['LBTYA'],successorCCusipMatches=exact['LBTYK'],commonSettlementVerified=False)
+          try:
+              print(json.dumps({'strictSuccessorIdentityGate':run(Path(sys.argv[1]))}))
+          except Exception:
+              raise SystemExit("Protected successor identity audit could not verify archive inputs") from None
+          PY

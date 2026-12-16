@@ -33,9 +33,11 @@ def candidate_scores(pool):
     f = f[(f[["V1","V2","V3","MC"]]>0).all(axis=1)].copy()
     f["MOM"] = pct(f[["M1","M2","M3"]].apply(pct).mean(axis=1))
     f["D"] = pct(f.D)
-    f["V"] = pct(f[["V1","V2","V3"]].apply(pct).mean(axis=1))
-    f["Q"] = pct(f[["Q1","Q2","Q3"]].apply(pct).mean(axis=1))
-    f["G"] = pct(f[["G1","G2"]].apply(pct).mean(axis=1))
+    # Guide 7.4: V, Q and G are arithmetic means of component ranks.
+    # Only H = P_S0((Q+G)/2) and MOM have an outer rank.
+    f["V"] = f[["V1","V2","V3"]].apply(pct).mean(axis=1)
+    f["Q"] = f[["Q1","Q2","Q3"]].apply(pct).mean(axis=1)
+    f["G"] = f[["G1","G2"]].apply(pct).mean(axis=1)
     f["H"] = pct((f.Q+f.G)/2)
     f["L"] = pct(f.Lraw).fillna(.5)
     f["J"] = pct(f.Jraw).fillna(.5)

@@ -92,6 +92,7 @@ def shard(root,kind):
     db.create_function("market_payload",4,market_payload,deterministic=True)
     db.create_function("payload_count",1,lambda x:len(json.loads(x)),deterministic=True)
     src=[]
+    raw_src=[]
     failed=[]
     for i,sub in enumerate(("2017-2021","2022-2026") if kind!="execution" else ("2022-2026",)):
         name=f"{kind}-{sub}"
@@ -108,6 +109,7 @@ def shard(root,kind):
                 x.codes FROM {a}.source_data x""")
         else:
             src.append(f"SELECT endpoint,query_key,bse_codes(raw) AS raw,rows,codes FROM {a}.source_data")
+        raw_src.append(f"SELECT endpoint,query_key,raw,rows,codes FROM {a}.source_data")
         if db.execute(f"SELECT 1 FROM {a}.sqlite_master WHERE name='failed_partitions'").fetchone():
             failed.append(f"SELECT endpoint,query_key FROM {a}.failed_partitions")
     if kind=="market":
@@ -115,6 +117,7 @@ def shard(root,kind):
         db.execute("CREATE TEMP VIEW source_data AS SELECT endpoint,query_key,raw,payload_count(raw) AS rows,codes FROM paired_source")
     else:
         db.execute("CREATE TEMP VIEW source_data AS "+" UNION ALL ".join(src))
+    db.execute("CREATE TEMP VIEW raw_source_data AS "+" UNION ALL ".join(raw_src))
     # Absence of the retry table never certifies a missing event as zero.
     # The dividend helper also requires every dated partition and only uses explicit events.
     db.execute("CREATE TEMP VIEW failed_partitions AS "+(" UNION ALL ".join(failed) or
@@ -180,9 +183,16 @@ def research_ic_labels(daily, entry, end, codes, delists):
     return labels
 
 
+def canonical_values(values):
+    """Prefer the canonical raw code, then raw-code ascending."""
+    out={}
+    for raw in sorted(values,key=lambda c:(c!=lift(c),c)):
+        out.setdefault(lift(raw),values[raw])
+    return out
+
 def panel(market,meta):
     prices={}; factors={}; cap_snapshots={}; seen={}
-    for ep,d,raw,n in market.execute("""SELECT endpoint,query_key,raw,rows FROM source_data
+    for ep,d,raw,n in market.execute("""SELECT endpoint,query_key,raw,rows FROM raw_source_data
       WHERE endpoint IN ('daily','adj_factor','daily_basic') AND query_key BETWEEN '20190901' AND '20241129'
       ORDER BY query_key,endpoint"""):
         rows=keyed(raw,n,d)
@@ -190,7 +200,7 @@ def panel(market,meta):
             if d in prices: raise ValueError("duplicate daily partition")
             prices[d]={c:x["close"] for c,x in rows.items() if positive(x.get("vol")) and positive(x.get("close"))}
             for c in prices[d]:
-                if c.endswith(".BJ") and d>="20211115": seen.setdefault(c,d)
+                if c.endswith(".BJ") and d>="20211115": seen.setdefault(lift(c),d)
         elif ep=="adj_factor":
             if d in factors: raise ValueError("duplicate adjustment partition")
             factors[d]={c:x["adj_factor"] for c,x in rows.items() if positive(x.get("adj_factor"))}
@@ -205,9 +215,9 @@ def panel(market,meta):
     ends=dict(zip(grouping,ds))
     for d in ds:
         p,f=prices.pop(d),factors.pop(d)
-        adjusted.append({c:v*f[c] for c,v in p.items() if c in f})
-        gaps.append({c:True for c in p.keys()-f.keys()})
-        caps.update({c:(d,v) for c,v in cap_snapshots.pop(d).items()})
+        adjusted.append(canonical_values({c:v*f[c] for c,v in p.items() if c in f}))
+        gaps.append({lift(c):True for c in p.keys()-f.keys()})
+        caps.update({c:(d,v) for c,v in canonical_values(cap_snapshots.pop(d)).items()})
         if d in ends.values(): snapshots[d]=caps.copy()
     shares=pd.DataFrame(adjusted,index=ds,dtype=float)
     daily=valid_daily_returns(shares)

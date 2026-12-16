@@ -312,21 +312,17 @@ def main(root, attribution=False):
     sessions,block=execution_engine.sessions_for_signals(market,ex,months,plans,delists,reviewed=True)
     if block:
         print(json.dumps({"reconstruction2024Blocked":block}),flush=True)
-        return
+        raise SystemExit(1)
     monthly,full=replay_full_stock(sessions,plans)
     if attribution:
         out=market_attribution(sessions,full,"20240430","20240531")
         print(json.dumps({"reconstruction2024MayAttribution":out}),flush=True)
         return
     base={x["execution"]:x["officialTarget"] for x in monthly}
-    anchored=base.copy()
-    # Documented December target and immediately preceding rebalance, not fitted to P&L.
-    for s in plans:
-        if s.execution[:6] in {"202312","202401"}: anchored[s.execution]=.30
-    _,risk=replay_full_stock(sessions,plans,anchored)
+    # Official formula only. Do not impose an observed author's exposure.
     _,natural=replay_full_stock(sessions,plans,base)
     out={}
-    for name,r in (("full",full),("dynamic",risk),("dynamicUnanchored",natural)):
+    for name,r in (("full",full),("dynamic",natural)):
         annual=period_stats(r,BASE,"20241231")
         stress=period_stats(r,BASE,STRESS)
         k="full" if name=="full" else "dynamic"
@@ -335,7 +331,7 @@ def main(root, attribution=False):
                    "stressGapPp":100*(stress["return"]-AUTHOR_STRESS[k])}
     print(json.dumps({"reconstruction2024Result":{
        "comparison":out,"author2024DrawdownPublished":False,"formal":False,
-       "seedBalanceBeforeOctober":"cash","fixedAuthorTargets":["202312","202401"],
+       "seedBalanceBeforeOctober":"cash","fixedAuthorTargets":[],
        "priorHoldingsAndIndustryVintagesNotAuthorVerified":True,"stockNamesNotPublished":True}}),flush=True)
 
 if __name__=="__main__":

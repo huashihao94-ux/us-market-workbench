@@ -1,4 +1,4 @@
-name: Read-only Metavante original exit audit
+name: Read-only Metavante cohort exclusion audit
 on:
   push:
     branches: [dot/us-factor-successor-identity-audit]
@@ -50,8 +50,10 @@ jobs:
               assert len(allrows)==41
               effective='2009-10-01'
               rows=[r for r in allrows if str(r['ticker']).upper() in {'MV','METAVANTE'} and str(r['entry_date'])<effective<=str(r['exit_date']) and r['entry_present'] and not r['exit_present']]
+              by_symbol=[r for r in allrows if str(r['ticker']).strip().upper() in {'MV','METAVANTE'}]
+              window=[r for r in by_symbol if str(r['entry_date'])<effective<=str(r['exit_date'])]
               if len(rows)!=1:
-                  return dict(uniqueOriginalExitCandidate=False, commonSettlementVerified=False)
+                  return dict(uniqueOriginalExitCandidate=False, moreThanOneQualifyingExit=len(rows)>1, aliasPresent=bool(by_symbol), effectiveDateWindowPresent=bool(window), effectiveDateWindowEntryMissing=any(not r['entry_present'] for r in window), effectiveDateWindowExitPresent=any(r['exit_present'] for r in window), commonSettlementVerified=False)
               row=rows[0]
               entry=str(row['entry_date'])
               out=str(row['exit_date'])

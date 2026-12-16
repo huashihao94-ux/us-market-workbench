@@ -1,10 +1,10 @@
-name: Sharadar factor SEC evidence leads
+name: US author-month terminal gap evidence
 on:
   push:
-    branches: [dot/us-factor-execution-identity]
+    branches: [audit/us-factor-author-20261216]
     paths:
       - '.github/workflows/sharadar-factor-sec-leads.yml'
-      - 'scripts/sharadar_factor_sec_leads.py'
+      - 'scripts/sharadar_author_gap_triage.py'
       - 'scripts/test_sharadar_factor_sec_leads.py'
   workflow_dispatch:
 permissions:
@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   review:
-    if: github.ref == 'refs/heads/dot/us-factor-execution-identity'
+    if: github.ref == 'refs/heads/audit/us-factor-author-20261216'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -39,10 +39,10 @@ jobs:
             test -s "$root/$dest"
             rm "$root/input.zip"
           }
-          restore_input 49364201139 factor-replay-identity-validation private-factor-replay.enc replay.enc
+          restore_input 49724332163 factor-replay-identity-validation private-factor-replay.enc replay.enc
           restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
-          restore_input 49108154412 sharadar-encrypted-actions actions.enc actions.enc
-          restore_input 49108154412 sharadar-encrypted-stocks stocks.enc stocks.enc
+
+
       - name: Find public filing links without revealing archive rows
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
@@ -50,6 +50,6 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python -u scripts/sharadar_factor_sec_leads.py "$RUNNER_TEMP/factor-sec"
+          python -u scripts/sharadar_author_gap_triage.py "$RUNNER_TEMP/factor-sec"
       - if: always()
         run: rm -rf "$RUNNER_TEMP/factor-sec"

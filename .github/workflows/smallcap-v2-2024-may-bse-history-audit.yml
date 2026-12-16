@@ -1,0 +1,77 @@
+name: A-share May 2024 BSE residual history audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-smallcap-offline]
+    paths: ['.github/workflows/smallcap-v2-2024-may-bse-history-audit.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit-bse-residual-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install cryptography tushare six pandas numpy scipy
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - run: python -m py_compile scripts/smallcap_v2_2024_minimal_research.py
+      - name: Audit BSE adjusted observations without portfolio replay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          for kind in market; do
+            for part in 2017-2021 2022-2026; do
+              name="private-v2-bulk-$kind-$part"
+              id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3 || true)
+              if [ -z "$id" ]; then echo "Required encrypted archive not present: $kind $part"; exit 1; fi
+              gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+              unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind-$part.enc"
+              test -s "$root/$kind-$part.enc"
+              rm "$root/input.zip"
+            done
+          done
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import json, sys
+          from pathlib import Path
+          import numpy as np
+          import pandas as pd
+          from smallcap_v2_2024_minimal_research import metadata, panel, shard
+          root = Path(sys.argv[1])
+          market = shard(root, "market")
+          members, explain, _ = panel(market, metadata(root))
+          end = pd.Period("2024-04", freq="M")
+          months = pd.period_range(end-35, end, freq="M")
+          assert all(m in explain for m in months), "April reference window missing"
+          pool = members("20240430")
+          codes = pool.loc[pool.code.str.endswith(".BJ") & pool.size_group.eq("small"), "code"]
+          assert len(codes), "No BSE members in April small group"
+          opening_month = pd.Period("2021-11", freq="M")
+          actual, crossing, loses_minimum = [], [], 0
+          for code in codes:
+              h = pd.DataFrame([(explain[m][3].get(code, np.nan), *explain[m][:2]) for m in months],
+                               index=months, columns=["R", "MKT", "SMB"]).dropna()
+              n = int((h.index < opening_month).sum())
+              actual.append(n)
+              crossing.append(int(opening_month in h.index))
+              loses_minimum += int(len(h) >= 24 and len(h)-n < 24)
+          print(json.dumps({"reconstruction2024MayBseHistoryAudit": {
+              "signal": "20240430", "aprilBseSmallUniverse":len(codes),
+              "namesWithWholeMonthPreOpeningOwnReturn":sum(n>0 for n in actual),
+              "wholeMonthPreOpeningOwnReturns":sum(actual),
+              "namesWithNovemberOpeningMonthOwnReturn":sum(crossing),
+              "namesCrossing24ObservationThresholdWithoutWholePreOpeningMonths":loses_minimum,
+              "interpretation":"Audit of two-factor input availability, not selected portfolio or method change"
+          }}), flush=True)
+          PY

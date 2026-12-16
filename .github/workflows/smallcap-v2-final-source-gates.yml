@@ -1,0 +1,162 @@
+name: A-share V2 final historical source gates and dividend evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-final-source-gates.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-final-source-gates
+  cancel-in-progress: false
+jobs:
+  archive-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - {kind: market, part: '2007-2013'}
+          - {kind: market, part: '2014-2016'}
+          - {kind: market, part: '2017-2021'}
+          - {kind: market, part: '2022-2026'}
+          - {kind: finance, part: '2007-2011'}
+          - {kind: finance, part: '2012-2016'}
+          - {kind: finance, part: '2017-2021'}
+          - {kind: finance, part: '2022-2026'}
+          - {kind: dividend, part: '2007-2011'}
+          - {kind: dividend, part: '2012-2016'}
+          - {kind: dividend, part: '2017-2021'}
+          - {kind: dividend, part: '2022-2026'}
+          - {kind: execution, part: '2014-2016'}
+          - {kind: execution, part: '2017-2021'}
+          - {kind: execution, part: '2022-2026'}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m py_compile scripts/smallcap_v2_final_source_audit.py
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Audit actual raw archive rows and historical gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          KIND: ${{ matrix.kind }}
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          restore_named "$KIND" "$PART"
+          python -u scripts/smallcap_v2_final_source_audit.py archive "$root" "$KIND" "$PART" audit.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-source-issues-${{ matrix.kind }}-${{ matrix.part }}
+          path: audit.enc
+          if-no-files-found: error
+  metadata-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m py_compile scripts/smallcap_v2_final_source_audit.py
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Check listing and both dated industry taxonomies directly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          python -u scripts/smallcap_v2_final_source_audit.py metadata "$root" metadata metadata metadata-audit.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-source-metadata-evidence
+          path: metadata-audit.enc
+          if-no-files-found: error
+  dividend-issuer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        index: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m py_compile scripts/smallcap_v2_final_source_audit.py
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Reconcile all issuer dividend histories against dated archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          INDEX: ${{ matrix.index }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          for part in 2007-2011 2012-2016 2017-2021 2022-2026; do
+            restore_named dividend "$part"
+          done
+          python -u scripts/smallcap_v2_final_source_audit.py issuer "$root" "$INDEX" 8 issuer.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-source-dividend-issuer-${{ matrix.index }}
+          path: issuer.enc
+          if-no-files-found: error

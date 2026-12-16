@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from smallcap_v2_bulk_collect import restore
-from smallcap_v2_account import Signal, replay_full_stock
+from smallcap_v2_account import FEE, Signal, replay_full_stock
 import smallcap_v2_halt_fixed_roster as execution_engine
 from smallcap_v2_factors import (FIVE, candidate_scores, dynamic_weights,
     explanation, monthly_ic, monthly_returns, residual_momentum, select, split_market)
@@ -202,7 +202,54 @@ def period_stats(rows,last,end):
     return {"return":sample[-1]["nav"]/base-1,"maxDrawdown":dd,
             "sessions":len(sample),"end":end}
 
-def main(root):
+def market_attribution(sessions,rows,start,end):
+    """Reconcile benchmark portfolio P&L by exchange, including actual trade fees."""
+    def bucket(code): return "BSE" if code.endswith(".BJ") else "SHSZ"
+    marks={s.date:s for s in sessions}
+    base=next(r["nav"] for r in rows if r["date"]==start)
+    parts={b:{"markPnl":0.,"fees":0.,"netContribution":0.} for b in ("BSE","SHSZ")}
+    for before,after in zip(rows,rows[1:]):
+        d=after["date"]
+        if not start<d<=end: continue
+        session=marks[d]
+        bt,at=before["holdings"],after["holdings"]
+        mark_gain=fee=0.
+        for c in bt.keys()|at.keys():
+            h=bt.get(c,0.)
+            opening_mark=0. if c in session.delistings else h*session.marks[c].gross_return
+            pnl=opening_mark-h
+            charge=FEE*abs(at.get(c,0.)-opening_mark)
+            b=parts[bucket(c)]
+            b["markPnl"]+=pnl/base
+            b["fees"]+=charge/base
+            b["netContribution"]+=(pnl-charge)/base
+            mark_gain+=pnl
+            fee+=charge
+        if not np.isclose(fee,after["fees"],atol=1e-10,rtol=1e-9):
+            raise ValueError("asset-group fees do not reconcile to replay ledger")
+        if not np.isclose(mark_gain-fee,after["nav"]-before["nav"],atol=1e-10,rtol=1e-9):
+            raise ValueError("asset-group P&L does not reconcile to daily NAV")
+    result=period_stats(rows,start,end)
+    if not np.isclose(sum(x["netContribution"] for x in parts.values()),result["return"],atol=1e-10):
+        raise ValueError("asset-group May contributions do not sum to return")
+    return {"period":result,"byMarket":parts}
+
+def factor_probe(ranks,w):
+    """One-factor ranking counterfactual; not a second backtest or causal P&L."""
+    def bse(x): return int(x.code.str.endswith(".BJ").sum())
+    chosen=select(ranks,w)
+    baseline=set(chosen.code)
+    terms=pd.DataFrame(ranks[FIVE].to_numpy()*(5*w/6),index=ranks.index,columns=FIVE)
+    terms["industrySize"]=ranks.S/6
+    points=terms.sum(axis=1)
+    def classify(col):
+        a=ranks.assign(diagnosticScore=points-terms[col]).sort_values(
+            ["diagnosticScore","code"],ascending=[False,True]).head(20)
+        return {"bseCount":bse(a),"replacements":len(set(a.code)-baseline)}
+    return {"bseSelected":bse(chosen),"dropOneFactor":{k:classify(k) for k in terms},
+            "signalFinalWeights":dict(zip(FIVE,5*w/6)),"industrySizeWeight":1/6}
+
+def main(root, attribution=False):
     market=shard(root,"market"); ex=shard(root,"execution")
     fin=shard(root,"finance"); div=shard(root,"dividend")
     groups=calendar(market)
@@ -213,7 +260,8 @@ def main(root):
     ic=pd.DataFrame(columns=FIVE,dtype=float)
     plans=[]
     months=[]
-    for m in pd.period_range("2022-10","2024-12",freq="M"):
+    end_month=pd.Period("2024-05" if attribution else "2024-12",freq="M")
+    for m in pd.period_range("2022-10",end_month,freq="M"):
         days=groups[m.strftime("%Y%m")]; d=groups[(m-1).strftime("%Y%m")][-1]
         ranks,_,audit=scores(market,fin,div,members,explain,d)
         datum={"holdingMonth":m.strftime("%Y%m"),"signal":d,"candidates":len(ranks),
@@ -224,7 +272,9 @@ def main(root):
             months.append(days)
             datum.update({"bseSelected":sum(x.endswith(".BJ") for x in plans[-1].stocks),
                           "allTwelveICRows":int(ic.reindex(pd.period_range(m-12,m-1,freq="M")).dropna().shape[0])})
-        if m<pd.Period("2024-12",freq="M"):
+        if attribution and m==end_month:
+            print(json.dumps({"reconstruction2024MaySelection":factor_probe(ranks,w)}),flush=True)
+        if m<end_month:
             g,_=archive_windows(market,set(ranks.code),days[0],days[-1],
                                 (pd.Timestamp(d)-pd.DateOffset(months=3)).strftime("%Y%m%d"),days)
             g.update({c:-1. for c in ranks.code if any(days[0]<dd<=days[-1] for dd in delists[c])})
@@ -238,6 +288,10 @@ def main(root):
         print(json.dumps({"reconstruction2024Blocked":block}),flush=True)
         return
     monthly,full=replay_full_stock(sessions,plans)
+    if attribution:
+        out=market_attribution(sessions,full,"20240430","20240531")
+        print(json.dumps({"reconstruction2024MayAttribution":out}),flush=True)
+        return
     base={x["execution"]:x["officialTarget"] for x in monthly}
     anchored=base.copy()
     # Documented December target and immediately preceding rebalance, not fitted to P&L.
@@ -260,7 +314,7 @@ def main(root):
 
 if __name__=="__main__":
     try:
-        main(Path(sys.argv[1]).resolve())
+        main(Path(sys.argv[1]).resolve(), attribution="--may-attribution" in sys.argv[2:])
     except ValueError as e:
         # Aggregate diagnostics only; never put licensed issuer records in logs.
         import re

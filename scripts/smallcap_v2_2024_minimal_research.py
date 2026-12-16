@@ -86,7 +86,7 @@ def market_payload(ep, raw, stamp, opposite):
         return json.dumps(pair[0 if ep=="daily" else 1],separators=(",",":"))
     return normalized(raw)
 
-def shard(root,kind):
+def shard(root,kind,parts=None):
     db=sqlite3.connect(":memory:", uri=True)
     db.create_function("bse_codes",1,normalized,deterministic=True)
     db.create_function("market_payload",4,market_payload,deterministic=True)
@@ -94,7 +94,7 @@ def shard(root,kind):
     src=[]
     raw_src=[]
     failed=[]
-    for i,sub in enumerate(("2017-2021","2022-2026") if kind!="execution" else ("2022-2026",)):
+    for i,sub in enumerate(parts if parts is not None else (("2017-2021","2022-2026") if kind!="execution" else ("2022-2026",))):
         name=f"{kind}-{sub}"
         dst=root/(name+".sqlite")
         restore(root/(name+".enc"),dst)
@@ -190,11 +190,11 @@ def canonical_values(values):
         out.setdefault(lift(raw),values[raw])
     return out
 
-def panel(market,meta):
+def panel(market,meta,low='20190901',high='20241129'):
     prices={}; factors={}; cap_snapshots={}; seen={}
     for ep,d,raw,n in market.execute("""SELECT endpoint,query_key,raw,rows FROM raw_source_data
-      WHERE endpoint IN ('daily','adj_factor','daily_basic') AND query_key BETWEEN '20190901' AND '20241129'
-      ORDER BY query_key,endpoint"""):
+      WHERE endpoint IN ('daily','adj_factor','daily_basic') AND query_key BETWEEN ? AND ?
+      ORDER BY query_key,endpoint""",(low,high)):
         rows=keyed(raw,n,d)
         if ep=="daily":
             if d in prices: raise ValueError("duplicate daily partition")
@@ -208,7 +208,7 @@ def panel(market,meta):
             if d in cap_snapshots: raise ValueError("duplicate capitalization partition")
             cap_snapshots[d]={c:float(x["total_mv"])*10000 for c,x in rows.items() if positive(x.get("total_mv"))}
     ds=sorted(prices)
-    if not ds or ds[0]>"20190930" or any(set(ds)!=set(z) for z in (factors,cap_snapshots)):
+    if not ds or ds[0][:6]!=low[:6] or any(set(ds)!=set(z) for z in (factors,cap_snapshots)):
         raise ValueError("minimum Sep 2019-2024 factor input archive is incomplete")
     caps={}; snapshots={}; adjusted=[]; gaps=[]
     grouping=pd.PeriodIndex(pd.to_datetime(ds,format="%Y%m%d"),freq="M")

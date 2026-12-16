@@ -203,6 +203,26 @@ def period_stats(rows,last,end):
     return {"return":sample[-1]["nav"]/base-1,"maxDrawdown":dd,
             "sessions":len(sample),"end":end}
 
+def monthly_nav_stats(rows,last,end):
+    """Calendar-month net returns, chained from the prior month-end close."""
+    annual=period_stats(rows,last,end)
+    sample=[r["date"] for r in rows if last<r["date"]<=end]
+    if sample!=sorted(set(sample)):
+        raise ValueError("monthly NAV dates must be strictly increasing")
+    ends={date[:6]:date for date in sample}
+    result={}
+    factor=1.
+    for month,close in ends.items():
+        stats=period_stats(rows,last,close)
+        result[month]={"base":last,**stats}
+        factor*=1.+stats["return"]
+        last=close
+    from math import isclose
+    if not isclose(factor,1.+annual["return"],rel_tol=1e-10,abs_tol=1e-12):
+        raise ValueError("monthly returns do not reconcile to annual NAV")
+    return result
+
+
 def market_attribution(sessions,rows,start,end):
     """Reconcile benchmark portfolio P&L by exchange, including actual trade fees."""
     def bucket(code): return "BSE" if code.endswith(".BJ") else "SHSZ"
@@ -355,6 +375,8 @@ def main(root, attribution=False):
         out[name]={"annual":annual,"stress":stress,
                    "annualGapPp":100*(annual["return"]-AUTHOR[k]),
                    "stressGapPp":100*(stress["return"]-AUTHOR_STRESS[k])}
+    print(json.dumps({"reconstruction2024Monthly":{name:monthly_nav_stats(r,BASE,"20241231")
+        for name,r in (("full",full),("dynamic",natural))}}),flush=True)
     print(json.dumps({"reconstruction2024Result":{
        "comparison":out,"author2024DrawdownPublished":False,"formal":False,
        "seedBalanceBeforeOctober":"cash","fixedAuthorTargets":["202312","202401"],

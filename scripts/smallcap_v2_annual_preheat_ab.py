@@ -14,8 +14,37 @@ from smallcap_v2_offline_audit import (archived_dividend_smoke, archived_univers
 from smallcap_v2_preheat_dividend import evidence
 from smallcap_v2_warmup import open_shards, listing_payload, archive_windows, positive
 
-def main(root):
+def research_months(market, execution, months):
+    # Official SSE 2015 calendar plus September victory holiday.
+    # https://big5.sse.com.cn/site/cht/www.sse.com.cn/disclosure/dealinstruc/closed/list/c/c_20160104_3979217.shtml
+    # https://big5.sse.com.cn/site/cht/www.sse.com.cn/disclosure/dealinstruc/closed/list/c/c_20160104_3979337.shtml
+    closed=(("20150101","20150103"),("20150218","20150224"),("20150405","20150406"),
+            ("20150501","20150503"),("20150620","20150622"),("20150903","20150905"),("20151001","20151007"))
+    official=[d for d in pd.bdate_range("2015-01-01","2015-12-31").strftime("%Y%m%d")
+              if not any(lo<=d<=hi for lo,hi in closed)]
+    calendars={}
+    for db, eps in ((market,("daily","daily_basic","adj_factor")),(execution,("stk_limit","suspend_d"))):
+        for ep in eps:
+            values=[d for d, in db.execute("SELECT query_key FROM source_data WHERE endpoint=? AND query_key BETWEEN '20150101' AND '20151231' ORDER BY query_key",(ep,))]
+            calendars[ep]=set(values) if len(values)==len(set(values)) else set()
+    groups=defaultdict(list)
+    for day in official:
+        groups[day[:6]].append(day)
+    blocked=None
+    for key, days in groups.items():
+        absent={ep:sum(d not in cal for d in days) for ep,cal in calendars.items() if any(d not in cal for d in days)}
+        if absent:
+            blocked={"month":key,"missingPartitions":absent}
+            break
+        months.append(days)
+    print(json.dumps({"smallcapResearchCalendarGate":{"expected2015Sessions":len(official),
+          "admitted2015Months":len(months)-12,"firstCalendarBlocker":blocked}}),flush=True)
+    return months
+
+def main(root, extend=False):
     variants=dict(zip(("legacyPreheat","correctedPreheat"),matrix(root)))
+    if extend:
+        variants={"correctedPreheat":variants["correctedPreheat"]}
     market=open_shards(root,"market","market_2014")
     finance=open_shards(root,"finance_old","finance_new")
     dividend=open_shards(root,"dividend_old","dividend_new")
@@ -27,6 +56,8 @@ def main(root):
         if row.get("ts_code") and row.get("delist_date"):
             delist[row["ts_code"]].add(row["delist_date"])
     months=month_groups(market)
+    if extend:
+        months=research_months(market,execution,months)
     plans={k:[] for k in variants}
     stamps=[]
     stamp=SIGNAL
@@ -47,8 +78,11 @@ def main(root):
             w,info=dynamic_weights(ic,t.to_period("M"))
             weights[name]=info["finalWeights"]
             plans[name].append(Signal(stamp,days[0],tuple(select(ranked,w).code)))
-        base,new=[set(plans[k][-1].stocks) for k in variants]
-        row={"execution":days[0],"lastClose":days[-1],"replacements":len(new-base),"weights":weights}
+        replacements=None
+        if not extend:
+            base,new=[set(plans[k][-1].stocks) for k in variants]
+            replacements=len(new-base)
+        row={"execution":days[0],"lastClose":days[-1],"replacements":replacements,"weights":weights}
         stamps.append(row)
         print(json.dumps({"annualPreheatSignal":row}),flush=True)
         if days is months[-1]:
@@ -67,6 +101,24 @@ def main(root):
     for name,plan in plans.items():
         sessions,raw=sessions_for_signals(market,execution,months,plan,delist,reviewed=True)
         out,block=verified_replay(sessions,plan)
+        if extend:
+            n14=sum(map(len,months[:12]))
+            verified=len(out[2])-1 if out else 0
+            if verified>=n14:
+                dd14=stats(out[2][:n14+1])
+                full14=stats(out[1][:n14+1])
+                if max(abs(dd14["netReturn"]-.5501355664754919),abs(full14["netReturn"]-.6289918406567061))>1e-9:
+                    raise ValueError("continuous 2014 baseline failed to reproduce")
+            outcome={"verifiedSessions":verified,"requestedSessions":n,"blocker":raw or block,
+                     "admittedMonths":len(months),"omittedIncompleteFinancialRows":True,
+                     "formal":False,"startingNewYearWithFreshCash":False}
+            if out:
+                outcome["full"]=stats(out[1])
+                outcome["dynamic"]=stats(out[2])
+                if verified>n14:
+                    outcome["2015Prefix"]={k:out[i][-1]["nav"]/out[i][n14]["nav"]-1 for k,i in (("full",1),("dynamic",2))}
+            print(json.dumps({"smallcapResearch2014Through2015":outcome}),flush=True)
+            return
         if raw or block or not out or len(out[2])-1!=n:
             print(json.dumps({"annual2014PreheatIncomplete":{"variant":name,"blocker":raw or block,
                          "verifiedSessions":len(out[2])-1 if out else 0}}),flush=True)
@@ -106,4 +158,4 @@ def main(root):
                   "annual":report,"months":stamps}}),flush=True)
 
 if __name__=="__main__":
-    main(Path(sys.argv[1]).resolve())
+    main(Path(sys.argv[1]).resolve(),extend=True)

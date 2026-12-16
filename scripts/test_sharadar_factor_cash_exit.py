@@ -38,6 +38,20 @@ class CashExitTest(unittest.TestCase):
         self.db.execute("INSERT INTO actions VALUES ('EX',?,'acquisitionstock',0.5)",[self.last])
         self.assertIsNone(self.resolve(self.terms))
 
+    def test_paired_ticker_metadata_cannot_hide_two_stock_legs_of_mixed_exit(self):
+        self.db.executemany("INSERT INTO actions VALUES ('EX',?,?,?)",[
+            (self.last, "tickerchangefrom", None),
+            (self.last, "tickerchangeto", None),
+            (self.last, "acquisitionstock", 0.2582),
+            (self.last, "acquisitionstock", 0.1928),
+        ])
+        self.assertIsNone(self.resolve(self.terms))
+        reviewed=replace(self.terms,confirmed_exchange_dates=(self.effective,),
+                         use_raw_entry_only=True)
+        self.assertEqual(reviewed_cash_raw_result(self.db,self.a,self.b,"EX",reviewed),
+                         (None,"raw_other_window_action_unresolved"))
+        self.assertIsNone(self.resolve(reviewed))
+
     def test_unexplained_missing_entry_not_inferred(self):
         self.db.execute("DELETE FROM stocks WHERE date=?",[self.a])
         self.assertIsNone(self.resolve(self.terms))

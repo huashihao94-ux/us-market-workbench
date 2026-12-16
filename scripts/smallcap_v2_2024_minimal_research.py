@@ -13,7 +13,7 @@ from smallcap_v2_factors import (FIVE, candidate_scores, dynamic_weights,
     explanation, monthly_ic, monthly_returns, residual_momentum, select, split_market)
 from smallcap_v2_offline_audit import (archived_dividend_smoke,
     archived_volatility_smoke, real_financial_feature_smoke)
-from smallcap_v2_warmup import archive_windows, positive
+from smallcap_v2_warmup import positive
 
 START="20230928"
 BASE="20231229"
@@ -99,6 +99,25 @@ def calendar(db):
         raise ValueError("interrupted 2022-24 warmup window")
     return groups
 
+def valid_daily_returns(adjusted):
+    """PDF sections 2.3 and 9.1: adjacent valid positive adjusted quotes.
+    Missing quotes are not zero returns. A first quote has no return.
+    Later valid quotes remain usable even if the first quote was in that month.
+    """
+    clean=adjusted.where(np.isfinite(adjusted)&(adjusted>0))
+    return (clean.div(clean.ffill().shift(1))-1).replace([np.inf,-np.inf],np.nan)
+
+
+def research_ic_labels(daily, entry, end, codes, delists):
+    """Section 9.1: at least one valid return strictly after execution close."""
+    window=daily.loc[(daily.index>entry)&(daily.index<=end)].reindex(columns=list(codes))
+    labels=(1+window).prod(min_count=1)-1
+    for c in labels.index:
+        if any(entry<d<=end for d in delists.get(c,())):
+            labels.loc[c]=-1.
+    return labels
+
+
 def panel(market,meta):
     prices={}; factors={}; cap_snapshots={}; seen={}
     for ep,d,raw,n in market.execute("""SELECT endpoint,query_key,raw,rows FROM source_data
@@ -129,11 +148,18 @@ def panel(market,meta):
         caps.update({c:(d,v) for c,v in cap_snapshots.pop(d).items()})
         if d in ends.values(): snapshots[d]=caps.copy()
     shares=pd.DataFrame(adjusted,index=ds,dtype=float)
-    prev=shares.ffill().shift(1)
+    daily=valid_daily_returns(shares)
+    returns=monthly_returns(daily)
     valid_gap=pd.DataFrame(gaps,index=ds).eq(True).groupby(grouping).any().reindex(columns=shares.columns,fill_value=False)
-    had_base=prev.groupby(grouping).nth(0).notna()
+    had_base=shares.ffill().shift(1).groupby(grouping).nth(0).notna()
     had_base.index=pd.PeriodIndex(pd.to_datetime(had_base.index,format="%Y%m%d"),freq="M")
-    returns=monthly_returns(shares.div(prev)-1).where(had_base & ~valid_gap)
+    # Do not discard valid observations merely because another date has no
+    # adjusted quote. Still report those input gaps as unresolved data quality.
+    print(json.dumps({"strictV2MonthlyReturnAudit":{
+        "validMonthlyObservations":int(returns.notna().sum().sum()),
+        "previouslyExcludedValidMonths":int((returns.notna()&(~had_base|valid_gap)).sum().sum()),
+        "monthsWithUnmatchedAdjustments":int(valid_gap.sum().sum())
+    }}),flush=True)
     listing=defaultdict(set)
     for x in meta["listing"]:
         c=lift(x.get("ts_code"))
@@ -168,7 +194,7 @@ def panel(market,meta):
         own=returns.loc[m].where(returns.loc[m]>-1)
         a,b,i=explanation(members(prev_d),own)
         if np.isfinite(a) and np.isfinite(b): explain[m]=(a,b,i,own)
-    return members,explain,{c:{b for _,b in a if b} for c,a in listing.items()}
+    return members,explain,{c:{b for _,b in a if b} for c,a in listing.items()},daily
 
 def scores(market,fin,div,members,explain,d):
     t=pd.Timestamp(d)
@@ -254,7 +280,7 @@ def main(root, attribution=False):
     fin=shard(root,"finance"); div=shard(root,"dividend")
     groups=calendar(market)
     print(json.dumps({"reconstruction2024Phase":"calendar_validated"}),flush=True)
-    members,explain,delists=panel(market,metadata(root))
+    members,explain,delists,daily=panel(market,metadata(root))
     print(json.dumps({"reconstruction2024Phase":"residual_reference_precomputed",
                       "factorMonths":len(explain)}),flush=True)
     ic=pd.DataFrame(columns=FIVE,dtype=float)
@@ -275,11 +301,11 @@ def main(root, attribution=False):
         if attribution and m==end_month:
             print(json.dumps({"reconstruction2024MaySelection":factor_probe(ranks,w)}),flush=True)
         if m<end_month:
-            g,_=archive_windows(market,set(ranks.code),days[0],days[-1],
-                                (pd.Timestamp(d)-pd.DateOffset(months=3)).strftime("%Y%m%d"),days)
-            g.update({c:-1. for c in ranks.code if any(days[0]<dd<=days[-1] for dd in delists[c])})
-            ic.loc[m]=monthly_ic(ranks,pd.Series(g,dtype=float))
-            datum["icNames"]=len(g)
+            if not set(days).issubset(daily.index):
+                raise ValueError("IC window not covered by daily adjusted-price panel")
+            g=research_ic_labels(daily,days[0],days[-1],ranks.code,delists)
+            ic.loc[m]=monthly_ic(ranks,g)
+            datum["icNames"]=int(g.notna().sum())
         print(json.dumps({"reconstruction2024Signal":datum}),flush=True)
     # The existing loader uses its initial signal to form the first last-close basis.
     execution_engine.SIGNAL=START

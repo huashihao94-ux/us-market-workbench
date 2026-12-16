@@ -1,0 +1,59 @@
+name: A-share first session data evidence
+on:
+  push:
+    branches: [dot/a-first-session-evidence]
+    paths: ['.github/workflows/a-first-session-evidence.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - name: Verify archived first-session inputs without replay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          for kind in market execution; do
+            for part in 2007-2013 2014-2016; do
+              if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+              name="private-v2-bulk-$kind-$part"
+              id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+              if [ -z "$id" ]; then echo "Missing archive $name"; exit 1; fi
+              gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+              unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind-$part.enc"
+              test -s "$root/$kind-$part.enc"
+              rm "$root/input.zip"
+            done
+          done
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import json,sys
+          from pathlib import Path
+          from smallcap_v2_2024_minimal_research import shard
+          from smallcap_v2_halt_fixed_roster import partition,positive
+          root=Path(sys.argv[1]); code="002519.SZ"
+          market=shard(root,"market",("2007-2013","2014-2016"))
+          execution=shard(root,"execution",("2014-2016",))
+          out={}
+          for day in ("20131101","20131231","20140102","20140220"):
+              q=partition(market,"daily",day).get(code,{})
+              a=partition(market,"adj_factor",day).get(code,{})
+              o={"close":positive(q.get("close")),"volume":positive(q.get("vol")),"preClose":positive(q.get("pre_close")),"factor":positive(a.get("adj_factor"))}
+              if day>="20140102":
+                  l=partition(execution,"stk_limit",day).get(code,{})
+                  o.update(halt=code in partition(execution,"suspend_d",day),limitPair=positive(l.get("up_limit")) and positive(l.get("down_limit")))
+              out[day]=o
+          print(json.dumps({"initialSessionChecks":out}))
+          PY

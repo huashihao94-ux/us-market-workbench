@@ -1,8 +1,8 @@
-name: A-share author 2024 minimum-window research replay
+name: A-share V2 valid-return rule audit 2024
 on:
   workflow_dispatch:
   push:
-    branches: [dot/a-smallcap-offline]
+    branches: [audit/a-smallcap-v2-strict-20261216]
     paths: ['.github/workflows/smallcap-v2-2024-minimum-research.yml']
 permissions:
   actions: read

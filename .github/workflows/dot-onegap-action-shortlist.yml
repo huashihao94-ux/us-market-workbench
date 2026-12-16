@@ -1,0 +1,72 @@
+name: Read-only one-gap corporate action date shortlist
+on:
+  push:
+    branches: [dot/us-factor-successor-identity-audit]
+    paths: [.github/workflows/dot-onegap-action-shortlist.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install cryptography
+      - name: Check one candidate without exporting records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          fetch() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            test "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion')" = success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          fetch 49223089087 factor-replay-identity-validation private-factor-replay.enc original.enc
+          fetch 49364201139 factor-replay-identity-validation private-factor-replay.enc strict.enc
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import json,sys
+          from pathlib import Path
+          from collections import Counter
+          from datetime import date
+          from sharadar_private_read import restore
+          def run(root):
+              def read(name, months, n):
+                  restore(root/(name+'.enc'),root/(name+'.json'))
+                  d=json.loads((root/(name+'.json')).read_bytes())
+                  assert d['validMonths']==months and d['expectedMonths']==312
+                  assert len(d['anomalyRecords'])==n
+                  return d['anomalyRecords']
+              strict=read('strict',272,41)
+              original=read('original',258,64)
+              def key(r):
+                  ids=sorted(str(x['permaticker']) for x in r.get('identities',[]) if x.get('permaticker'))
+                  return (tuple(ids),str(r['entry_date']),str(r['exit_date']))
+              orig=Counter(key(r) for r in original)
+              months=Counter(str(r['exit_date'])[:7] for r in strict)
+              scope=[r for r in strict if months[str(r['exit_date'])[:7]]==1]
+              assert len(scope)==39
+              ap=[('cameron',{'CAM'},'2016-04-01'),('legacyCoherent',{'COHR'},'2022-07-01'),('legacyMci',{'MCIP','MCIP.1'},'2006-01-06')]
+              results={}
+              for label,aliases,effective in ap:
+                  a=[r for r in scope if str(r['ticker']).upper().strip() in aliases]
+                  p=[r for r in a if str(r['entry_date'])<=effective<=str(r['exit_date']) and key(r)[0] and orig[key(r)]==1]
+                  results[label]=dict(anyExactOriginalOneGapAlias=any(key(r)[0] and orig[key(r)]==1 for r in a), alignedOriginalOneGapCount=len(p), validEntryMissingExitCount=sum(bool(r['entry_present']) and not r['exit_present'] and str(r['entry_date'])<effective for r in p), effectiveOnEntryCount=sum(str(r['entry_date'])==effective for r in p), settlementVerified=False)
+              return dict(strictOneGapMonths=len(scope),candidates=results)
+          try:
+              print(json.dumps({'strictOneGapActionShortlist':run(Path(sys.argv[1]))}))
+          except Exception:
+              raise SystemExit("Protected shortlist could not verify inputs") from None
+          PY

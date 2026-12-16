@@ -1,4 +1,4 @@
-name: A-share V2 continuous drawdown audit
+name: A-share V2 January 2024 volatility inputs audit
 on:
   push:
     branches: [dot/a-smallcap-continuous-mdd-audit]
@@ -83,6 +83,25 @@ jobs:
           def capture(sessions, plans):
               monthly, full, dynamic = original(sessions, plans)
               jan = next(r for r in monthly if r["execution"].startswith("202401"))
+              import statistics
+              def vol(rows):
+                  return statistics.stdev(r["dailyReturn"] for r in rows)*math.sqrt(252)
+              eligible=[r for r in full if r["date"]<=jan["signal"]]
+              sample=eligible[-60:]
+              assert len(sample)==jan["windowDays"]==60
+              assert abs(vol(sample)-jan["annualizedVolatility"])<1e-12
+              print(json.dumps({"jan2024VolatilityInputs":{
+                  "formal":False,"signal":jan["signal"],"execution":jan["execution"],
+                  "sampleStart":sample[0]["date"],"sampleEnd":sample[-1]["date"],
+                  "sampleCount":len(sample),"annualizedVol":vol(sample),
+                  "alternatePreviousSessionVol":vol(eligible[-61:-1]),
+                  "meanStockWeight":statistics.mean(r["stockWeight"] for r in sample),
+                  "minStockWeight":min(r["stockWeight"] for r in sample),
+                  "pendingBuyDays":sum(r["pendingBuy"]>1e-10 for r in sample),
+                  "months":{m:{"days":len(group),"vol":vol(group) if len(group)>1 else None}
+                            for m in sorted({r["date"][:6] for r in sample})
+                            for group in [[r for r in sample if r["date"].startswith(m)]]}
+              }},allow_nan=False),flush=True)
               print(json.dumps({"continuousAccountRiskAudit":{
                   "formal":False, "months":len(plans),
                   "jan2024":{"target":jan["officialTarget"],"annualizedVolatility":jan["annualizedVolatility"]},

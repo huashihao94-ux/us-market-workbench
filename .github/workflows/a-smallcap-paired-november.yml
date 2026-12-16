@@ -1,4 +1,4 @@
-name: A-share paired November contribution concentration
+name: A-share paired November top-five return decomposition
 on:
   push:
     branches: [dot/a-smallcap-paired-november]
@@ -68,6 +68,7 @@ jobs:
           import smallcap_v2_full_history_research as r
           orig=r.replay_both
           results={}
+          marks={}
           for lane,v,f,d in [('old',.3693631704905429,25.03425940240037,9.35584596758427),('new',.3953118011374389,29.17537584812378,9.957505245185136)]:
               def cap(sessions,plans):
                   month,full,dynamic=orig(sessions,plans)
@@ -80,6 +81,8 @@ jobs:
                   assert len(sample)==60 and (sample[0]['date'], sample[-1]['date'])==('20231009','20231229')
                   nov=next(p for p in plans if p.execution.startswith('202311'))
                   results[lane]=(sample,set(nov.stocks),nov.execution)
+                  marks[lane]={s.date:s.marks for s in sessions if s.date.startswith('202311')}
+
                   return month,full,dynamic
               r.replay_both=cap
               root=Path(sys.argv[1])/lane
@@ -125,4 +128,25 @@ jobs:
               'sellPendingDaysNew':sum(has_order(b[i],'sellOrders') for i in ix),
               'feeDifferenceDays':sum(abs(a[i]['fees']/a[i]['nav']-b[i]['fees']/b[i]['nav'])>1e-10 for i in ix)
           }},allow_nan=False),flush=True)
+          chosen=sorted(range(len(ix)),key=lambda k:abs(contrib[k]),reverse=True)[:5]
+          rows=[]
+          for k in chosen:
+              i=ix[k]
+              assert i>0 and a[i]['date']==b[i]['date']
+              date=a[i]['date']
+              wa,wb=weights(a[i-1]),weights(b[i-1])
+              m1,m2=marks['old'][date],marks['new'][date]
+              def verified(m,s):
+                  return s in m and math.isfinite(m[s].gross_return) and m[s].gross_return>0
+              if not all(verified(m1,s) for s in wa) or not all(verified(m2,s) for s in wb):
+                  continue
+              common=wa.keys()&wb.keys()
+              common_delta=sum(wb[s]*(m2[s].gross_return-1)-wa[s]*(m1[s].gross_return-1) for s in common)
+              replaced_delta=sum(wb[s]*(m2[s].gross_return-1) for s in wb.keys()-common)-sum(wa[s]*(m1[s].gross_return-1) for s in wa.keys()-common)
+              fee_delta=a[i]['fees']/a[i-1]['nav']-b[i]['fees']/b[i-1]['nav']
+              gap=vb[i]-va[i]
+              residual=gap-common_delta-replaced_delta-fee_delta
+              rows.append((gap,common_delta,replaced_delta,fee_delta,residual,all(math.isclose(m1[s].gross_return,m2[s].gross_return,rel_tol=1e-12) for s in common)))
+          colnames=('netReturnGap','commonHoldingMarkDelta','nonSharedHoldingMarkDelta','explicitFeeDelta','unexplainedExecutionAndOtherResidual')
+          print(json.dumps({'pairedNovemberTopFiveDecomposition':{'formal':False,'topDays':5,'fullyMarkedDays':len(rows),'daysCommonMarksAgree':sum(x[5] for x in rows),'summedSignedDailyContributions':{name:sum(row[j] for row in rows) for j,name in enumerate(colnames)} if rows else None,'summedAbsoluteDailyContributions':{name:sum(abs(row[j]) for row in rows) for j,name in enumerate(colnames)} if rows else None,'residualIsNotCausal':True}},allow_nan=False),flush=True)
           PY

@@ -1,0 +1,98 @@
+name: A-share V2 single-strategy continuous history research
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-continuous-history.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-continuous-history
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        year: [2013,2014,2015,2016,2017,2018,2019,2020,2021,2022,2023,2024,2025,2026]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Restore authenticated archive and prepare independent yearly monthly ranks and IC
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          YEAR: ${{ matrix.year }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          python scripts/smallcap_v2_full_history_research.py inputs "$YEAR" > "$root/inputs"
+          while read -r kind part; do
+            name="private-v2-bulk-$kind-$part"
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            if [ -z "$id" ]; then echo "Missing archive $name"; exit 1; fi
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind-$part.enc"
+            test -s "$root/$kind-$part.enc"
+            rm "$root/input.zip"
+          done < "$root/inputs"
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          python -u scripts/smallcap_v2_full_history_research.py prepare "$root" "$YEAR" "year-$YEAR.enc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-year-${{ matrix.year }}
+          path: year-${{ matrix.year }}.enc
+          if-no-files-found: error
+  continuous:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: yearly
+          merge-multiple: true
+      - name: Replay both accounts continuously from the original initial signal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          for kind in market execution; do
+            for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+              if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+              name="private-v2-bulk-$kind-$part"
+              id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+              if [ -z "$id" ]; then echo "Missing archive $name"; exit 1; fi
+              gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+              unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind-$part.enc"
+              test -s "$root/$kind-$part.enc"
+              rm "$root/input.zip"
+            done
+          done
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          python -u scripts/smallcap_v2_full_history_research.py replay "$root" yearly

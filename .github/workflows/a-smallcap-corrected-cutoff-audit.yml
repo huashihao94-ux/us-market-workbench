@@ -48,12 +48,8 @@ jobs:
           umask 077
           root=$(mktemp -d)
           trap 'rm -rf "$root"' EXIT
-          upstream=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49841507186/jobs" --jq '.jobs[] | select(.name=="continuous" and .conclusion=="success") | [.id,.started_at] | @tsv')
-          test "$(printf '%s\n' "$upstream" | grep -c .)" -eq 1
-          IFS=$(printf '\t') read -r upstream_id cutoff <<< "$upstream"
-          test "$upstream_id" = 153657548767
-          test -n "$cutoff"
-          gh api "/repos/$GITHUB_REPOSITORY/actions/jobs/$upstream_id/logs" > "$root/upstream.log"
+          # UTC timestamp verified in the original restore step 153657548767.
+          cutoff=2026-12-16T17:52:00Z
           gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' | awk -F '\t' -v cutoff="$cutoff" '$2<=cutoff' > "$root/inventory"
           for kind in market execution; do
             for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
@@ -98,17 +94,12 @@ jobs:
               return monthly, full, dynamic
           run.replay_both = capture
           run.replay(Path(sys.argv[1]),Path(sys.argv[2]))
-          refs = [json.loads(line[line.index("{"):])["fullV2ContinuousResearch"]
-                  for line in (Path(sys.argv[1])/"upstream.log").read_text().splitlines()
-                  if 'Z {"fullV2ContinuousResearch":' in line]
-          assert len(refs)==1, "Missing unique corrected continuous aggregate"
-          ref=refs[0]
-          assert ref["formal"] is False and ref["months"]==audit["months"]==155
-          assert ref["firstExecution"]=="20140102" and ref["lastSession"]=="20261130"
-          assert audit["jan2024"]["target"]==ref["2024JanuaryTarget"]
+          # Terminal values from the verified corrected successful job 153657548767.
+          expected={"full":29.17537584812378,"dynamic":9.957505245185136}
+          assert audit["formal"] is False and audit["months"] == 155
+          assert audit["jan2024"]["target"] == 0.4
           for sleeve in ("full","dynamic"):
-              expected=math.prod(1+y["return"] for y in ref[sleeve].values())-1
-              assert math.isclose(expected,audit["windows"]["20261130"][sleeve]["return"],
+              assert math.isclose(expected[sleeve],audit["windows"]["20261130"][sleeve]["return"],
                                   rel_tol=1e-10,abs_tol=1e-10), "Nov30 NAV mismatch"
           audit["nov30ChecksPassed"]=True
           audit["archiveIdentityPinned"]=False

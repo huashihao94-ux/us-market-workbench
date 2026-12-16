@@ -63,8 +63,11 @@ jobs:
               with sqlite3.connect(db_file.as_uri()+"?mode=ro",uri=True) as db:
                   totals={e:{"partitions":n,"rows":m} for e,n,m in db.execute(
                         "SELECT endpoint,COUNT(*),COALESCE(SUM(rows),0) FROM source_data GROUP BY endpoint")}
-                  failed={e:n for e,n in db.execute("SELECT endpoint,COUNT(*) FROM failed_partitions GROUP BY endpoint")}
-                  panels[kind]={"endpoints":totals,"failedPartitions":failed}
+                  has_retry_table=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='failed_partitions'").fetchone() is not None
+                  failed=({e:n for e,n in db.execute("SELECT endpoint,COUNT(*) FROM failed_partitions GROUP BY endpoint")}
+                          if has_retry_table else None)
+                  panels[kind]={"endpoints":totals,"failedPartitions":failed,"hasRetryLedger":has_retry_table}
+                  # Old exports may lack the retry ledger. Its absence is not evidence of zero gaps.
                   for e,key in db.execute("SELECT endpoint,query_key FROM source_data WHERE query_key>=? AND query_key<=?",(lo,hi)):
                       if re.fullmatch(r"\d{8}",str(key)):
                           dated.setdefault((kind,e),collections.Counter())[str(key)]+=1

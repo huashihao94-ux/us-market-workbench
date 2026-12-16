@@ -5,6 +5,7 @@ import base64, hashlib, json, os, sqlite3, sys
 from pathlib import Path
 import numpy as np
 import pandas as pd
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from smallcap_v2_bulk_collect import restore
 from smallcap_v2_account import FEE, Signal, replay_full_stock
@@ -249,7 +250,40 @@ def factor_probe(ranks,w):
     return {"bseSelected":bse(chosen),"dropOneFactor":{k:classify(k) for k in terms},
             "signalFinalWeights":dict(zip(FIVE,5*w/6)),"industrySizeWeight":1/6}
 
+def replay_checkpoint(root):
+    path=os.getenv("SMALLCAP_PRIVATE_CHECKPOINT")
+    if not path:
+        return None, {}
+    h=hashlib.sha256()
+    for p in sorted([*root.glob("*.enc"), root/"metadata.enc.json",
+                     *Path("scripts").glob("smallcap_v2*")]):
+        if p.is_file():
+            with p.open("rb") as f:
+                h.update(p.name.encode()+b"\0"+hashlib.file_digest(f,"sha256").digest())
+    h.update(repr((sys.version,np.__version__,pd.__version__)).encode())
+    cipher=AESGCM(hashlib.sha256(b"smallcap-resume\0"+os.environ["WORKBENCH_DATA_KEY"].encode()).digest())
+    identity=h.digest()
+    path=Path(path)
+    try:
+        raw=path.read_bytes()
+        data=json.loads(cipher.decrypt(raw[:12],raw[12:],identity))
+    except (OSError, ValueError, InvalidTag):
+        data={}
+    def save(data):
+        from tempfile import NamedTemporaryFile
+        nonce=os.urandom(12)
+        blob=nonce+cipher.encrypt(nonce,json.dumps(data,allow_nan=False).encode(),identity)
+        with NamedTemporaryFile(dir=path.parent,delete=False) as f:
+            tmp=Path(f.name)
+            try:
+                f.write(blob); f.flush(); os.fsync(f.fileno())
+                os.replace(tmp,path)
+            finally:
+                tmp.unlink(missing_ok=True)
+    return save,data
+
 def main(root, attribution=False):
+    save,cached=(None,{}) if attribution else replay_checkpoint(root)
     market=shard(root,"market"); ex=shard(root,"execution")
     fin=shard(root,"finance"); div=shard(root,"dividend")
     groups=calendar(market)
@@ -263,6 +297,16 @@ def main(root, attribution=False):
     end_month=pd.Period("2024-05" if attribution else "2024-12",freq="M")
     for m in pd.period_range("2022-10",end_month,freq="M"):
         days=groups[m.strftime("%Y%m")]; d=groups[(m-1).strftime("%Y%m")][-1]
+        month_key=m.strftime("%Y%m")
+        if month_key in cached:
+            record=cached[month_key]
+            if days[0]>START:
+                plans.append(Signal(d,days[0],tuple(record["stocks"])))
+                months.append(days)
+            if m<end_month:
+                ic.loc[m]=[float("nan") if v is None else v for v in record["ic"]]
+            print(json.dumps({"reconstruction2024Signal":record["datum"],"checkpointUsed":True}),flush=True)
+            continue
         ranks,_,audit=scores(market,fin,div,members,explain,d)
         datum={"holdingMonth":m.strftime("%Y%m"),"signal":d,"candidates":len(ranks),
                "bseCandidates":int(ranks.code.str.endswith(".BJ").sum())}
@@ -280,6 +324,10 @@ def main(root, attribution=False):
             g.update({c:-1. for c in ranks.code if any(days[0]<dd<=days[-1] for dd in delists[c])})
             ic.loc[m]=monthly_ic(ranks,pd.Series(g,dtype=float))
             datum["icNames"]=len(g)
+        if save:
+            cached[month_key]={"datum":datum,"stocks":list(plans[-1].stocks) if days[0]>START else [],
+                               "ic":[float(x) if pd.notna(x) else None for x in ic.loc[m]] if m<end_month else []}
+            save(cached)
         print(json.dumps({"reconstruction2024Signal":datum}),flush=True)
     # The existing loader uses its initial signal to form the first last-close basis.
     execution_engine.SIGNAL=START

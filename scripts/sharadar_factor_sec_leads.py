@@ -533,6 +533,10 @@ def main(root):
         "separateDividendPaid":"2005-10-27","separateDividendNotPartOfMergerCash":True,"formalRepair":False,
         "sources":["https://www.sec.gov/Archives/edgar/data/732712/000119312506002317/dex99.htm",
                    "https://www.sec.gov/Archives/edgar/data/723527/000119312506001860/d10qa.htm"]}
+    report["conectivMergerPublicTerms"]={"closingDate":"2002-08-01","electionDeadline":"2002-07-30T17:00:00-04:00",
+        "classAndProrationMustBeVerified":True,"formalRepair":False,
+        "sources":["https://www.sec.gov/Archives/edgar/data/1029590/000007973202000044/aug01-8k.pdf#page=2",
+                   "https://www.sec.gov/Archives/edgar/data/79732/000007973202000023/jul25-pr.pdf#page=1"]}
     report["terminalActionGroups"]=dict(merger_groups)
     report["stockTransferPublicDirectory"]=[f"https://data.sec.gov/submissions/CIK{cik}.json"
                        for cik in list(dict.fromkeys(cik for _,_,cik in sorted(transfer_leads, reverse=True)))[:5]]
@@ -540,6 +544,7 @@ def main(root):
     stock_cases = {
         # Issuer/target, successor, successor CIK, exchange, ratio. Dates and
         # pricing rows are checked against the original replay, never replacements.
+        "CONECTIV": ("0001029590","POM","0001135971","2002-08-01",1.28205),
         "MCI": ("0000723527","VZ","0000732712","2006-01-06",.5743),
         "METAVANTE": ("0001399768","FIS","0001136893","2009-10-01",1.35),
         "IPALCO": ("0000728391","AES","0000874761","2001-03-27",.463),
@@ -586,7 +591,7 @@ def main(root):
                 continue
             chronology=(row["entry_date"]<close_date and (close_date<row["exit_date"] or
                     (name=="METAVANTE" and close_date==row["exit_date"])))
-            if name not in {"METAVANTE","MCI"} and not chronology:
+            if name not in {"METAVANTE","MCI","CONECTIV"} and not chronology:
                 continue
             ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
             if len(ids)!=1:
@@ -597,7 +602,16 @@ def main(root):
                  [row["ticker"],next(iter(ids))]).fetchall()
             if {cik_from_sec_url(url) for url,_ in matches}!={old_cik}:
                 continue
+            if name=="CONECTIV":
+                gates["originalPermanentIssuerMatchBeforeTimeGate"]+=1
+                gates["originalBuyBeforeMerger"]+=row["entry_date"]<close_date
+                gates["originalBuyOnMergerDate"]+=row["entry_date"]==close_date
+                gates["originalBuyAfterElectionCalendarDate"]+=row["entry_date"]>"2002-07-30"
+                gates["originalExitAfterMerger"]+=row["exit_date"]>close_date
+                if not chronology:
+                    continue
             if name=="MCI":
+                gates["originalExitBeforeSeparateDividendPayment"]+=row["exit_date"]<"2005-10-27"
                 gates["originalPermanentIssuerMatchBeforeTimeGate"]+=1
                 gates["originalEntryAfterSeparateOctoberDividendPayment"]+=row["entry_date"]>"2005-10-27"
                 gates["originalBuyBeforeLegalClosingDate"]+=row["entry_date"]<close_date

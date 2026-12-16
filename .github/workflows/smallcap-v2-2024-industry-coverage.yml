@@ -1,0 +1,42 @@
+name: A-share 2024 dated industry coverage audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-smallcap-offline]
+    paths: ['.github/workflows/smallcap-v2-2024-industry-coverage.yml']
+permissions:
+  contents: read
+jobs:
+  exchange-industry:
+    if: github.ref == 'refs/heads/dot/a-smallcap-offline'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pandas numpy scipy tushare six cryptography
+      - name: Audit archived industry intervals on three 2024 signal dates
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          PYTHONPATH=scripts python - "$root/metadata.enc.json" <<'PY'
+          import json,sys
+          from datetime import date
+          from pathlib import Path
+          from smallcap_v2_warmup import listing_payload
+          import smallcap_v2_bse_listing_audit as audit
+          p=Path(sys.argv[1])
+          audit.SIGNALS=tuple(date.fromisoformat(x) for x in ('2024-01-31','2024-03-29','2024-04-30','2024-05-31'))
+          out=audit.dated_industry_coverage(p,listing_payload(p))
+          assert set(out['scope'])=={d.isoformat() for d in audit.SIGNALS}
+          assert out['scope']['2024-01-31']['uniqueIndustry']==242
+          print(json.dumps({'bse2024IndustryDates':out}),flush=True)
+          PY

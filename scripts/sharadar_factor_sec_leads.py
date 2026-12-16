@@ -529,6 +529,10 @@ def main(root):
             for cik in list(dict.fromkeys(cik for _,cik in sorted(independent_close_leads,reverse=True)))[:5]],
         "noAssumedTerminalConsideration":True,
     }
+    report["mciMergerPrimaryTerms"]={"cashPerShare":2.738,"successorSharesPerShare":0.5743,
+        "separateDividendPaid":"2005-10-27","separateDividendNotPartOfMergerCash":True,"formalRepair":False,
+        "sources":["https://www.sec.gov/Archives/edgar/data/732712/000119312506002317/dex99.htm",
+                   "https://www.sec.gov/Archives/edgar/data/723527/000119312506001860/d10qa.htm"]}
     report["terminalActionGroups"]=dict(merger_groups)
     report["stockTransferPublicDirectory"]=[f"https://data.sec.gov/submissions/CIK{cik}.json"
                        for cik in list(dict.fromkeys(cik for _,_,cik in sorted(transfer_leads, reverse=True)))[:5]]
@@ -536,6 +540,7 @@ def main(root):
     stock_cases = {
         # Issuer/target, successor, successor CIK, exchange, ratio. Dates and
         # pricing rows are checked against the original replay, never replacements.
+        "MCI": ("0000723527","VZ","0000732712","2006-01-06",.5743),
         "METAVANTE": ("0001399768","FIS","0001136893","2009-10-01",1.35),
         "IPALCO": ("0000728391","AES","0000874761","2001-03-27",.463),
         "ATH": ("0001527469","APO","0001858681","2022-01-01",1.149),
@@ -581,7 +586,7 @@ def main(root):
                 continue
             chronology=(row["entry_date"]<close_date and (close_date<row["exit_date"] or
                     (name=="METAVANTE" and close_date==row["exit_date"])))
-            if name!="METAVANTE" and not chronology:
+            if name not in {"METAVANTE","MCI"} and not chronology:
                 continue
             ids={str(x.get("permaticker") or "").strip() for x in row["identities"]}-{""}
             if len(ids)!=1:
@@ -592,6 +597,13 @@ def main(root):
                  [row["ticker"],next(iter(ids))]).fetchall()
             if {cik_from_sec_url(url) for url,_ in matches}!={old_cik}:
                 continue
+            if name=="MCI":
+                gates["originalPermanentIssuerMatchBeforeTimeGate"]+=1
+                gates["originalEntryAfterSeparateOctoberDividendPayment"]+=row["entry_date"]>"2005-10-27"
+                gates["originalBuyBeforeLegalClosingDate"]+=row["entry_date"]<close_date
+                gates["originalExitAfterLegalClosingDate"]+=row["exit_date"]>close_date
+                if not chronology:
+                    continue
             if name=="METAVANTE":
                 gates["originalPermanentIssuerMatchBeforeTimeGate"]+=1
                 gates["entrySameDayAsEffective"]+=row["entry_date"]==close_date

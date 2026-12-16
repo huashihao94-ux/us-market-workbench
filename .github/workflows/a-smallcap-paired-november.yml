@@ -1,4 +1,4 @@
-name: A-share paired November 2023 variance
+name: A-share paired November contribution concentration
 on:
   push:
     branches: [dot/a-smallcap-paired-november]
@@ -96,4 +96,33 @@ jobs:
           delta=[vb[i]-va[i] for i in ix]
           variance_delta=sum((vb[i]-st.mean(vb))**2-(va[i]-st.mean(va))**2 for i in ix)*252/59
           print(json.dumps({'pairedNovemberAudit':{'days':22,'sameSessions':True,'bothOriginalTerminalControlsPassed':True,'novemberTargetOverlap':len(sa&sb),'changedDailyReturns':sum(abs(x)>1e-10 for x in delta),'maxAbsoluteDailyReturnDelta':max(map(abs,delta)),'novemberNetOld':math.prod(1+va[i] for i in ix)-1,'novemberNetCorrected':math.prod(1+vb[i] for i in ix)-1,'meanStockWeightOld':st.mean(a[i]['stockWeight'] for i in ix),'meanStockWeightCorrected':st.mean(b[i]['stockWeight'] for i in ix),'novemberVarianceDeltaContribution':variance_delta,'full60dVarianceDelta':(st.variance(vb)-st.variance(va))*252,'formal':False}},allow_nan=False),flush=True)
+          mc_a,mc_b=st.mean(va),st.mean(vb)
+          contrib=[252/59*((vb[i]-mc_b)**2-(va[i]-mc_a)**2) for i in ix]
+          magnitudes=sorted(map(abs,contrib),reverse=True)
+          gross=sum(magnitudes)
+          assert gross>0 and math.isclose(sum(contrib),variance_delta,abs_tol=1e-12)
+          def weights(row):
+              assert row['nav']>0
+              return {k:v/row['nav'] for k,v in row['holdings'].items() if v/row['nav']>1e-9}
+          pairs=[(weights(a[i]),weights(b[i])) for i in ix]
+          overlaps=[len(x.keys()&y.keys()) for x,y in pairs]
+          common_l1=[sum(abs(x[k]-y[k]) for k in x.keys()&y.keys()) for x,y in pairs]
+          nonshared=[sum(x[k] for k in x.keys()-y.keys())+sum(y[k] for k in y.keys()-x.keys()) for x,y in pairs]
+          def has_order(row,key):
+              return any(abs(v)>1e-9 for v in row[key].values())
+          print(json.dumps({'pairedNovemberConcentration':{
+              'days':len(ix),'formal':False,'sameMonthTargetOverlap':len(sa&sb),
+              'dailyReturnGapAtLeastOnePercentagePoint':sum(abs(x)>=.01 for x in delta),
+              'largestAbsoluteVarianceShare':magnitudes[0]/gross,'topThreeAbsoluteVarianceShare':sum(magnitudes[:3])/gross,
+              'topFiveAbsoluteVarianceShare':sum(magnitudes[:5])/gross,
+              'positiveDailyVarianceDeltaCount':sum(x>0 for x in contrib),
+              'holdingOverlapMin':min(overlaps),'holdingOverlapMedian':st.median(overlaps),'holdingOverlapMax':max(overlaps),
+              'sameActualHoldingSetDays':sum(x.keys()==y.keys() for x,y in pairs),
+              'meanL1WeightGapAmongCommonHoldings':st.mean(common_l1),'meanCombinedNonsharedWeight':st.mean(nonshared),
+              'buyPendingDaysOld':sum(has_order(a[i],'buyOrders') for i in ix),
+              'buyPendingDaysNew':sum(has_order(b[i],'buyOrders') for i in ix),
+              'sellPendingDaysOld':sum(has_order(a[i],'sellOrders') for i in ix),
+              'sellPendingDaysNew':sum(has_order(b[i],'sellOrders') for i in ix),
+              'feeDifferenceDays':sum(abs(a[i]['fees']/a[i]['nav']-b[i]['fees']/b[i]['nav'])>1e-10 for i in ix)
+          }},allow_nan=False),flush=True)
           PY

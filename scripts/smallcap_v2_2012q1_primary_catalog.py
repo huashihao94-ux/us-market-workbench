@@ -40,6 +40,9 @@ def main(root,dest):
         if len(listings[code])!=1: continue
         d=next(iter(listings[code]))
         column="szse" if code.endswith(".SZ") else "sse"
+        if d<=date(2013,4,30):
+            for lo,hi in [(date(2013,4,1),date(2013,4,15)),(date(2013,4,16),date(2013,4,24)),(date(2013,4,25),date(2013,4,30))]:
+                work[lo,hi,"第一季度报告",column].add(code.split(".")[0])
         if d<=date(2012,4,30):
             for lo,hi in [(date(2012,4,1),date(2012,4,15)),(date(2012,4,16),date(2012,4,24)),(date(2012,4,25),date(2012,4,30))]:
                 work[lo,hi,"第一季度报告",column].add(code.split(".")[0])
@@ -53,6 +56,9 @@ def main(root,dest):
             prospectus_lo=max(date(2012,4,1),d-timedelta(days=35))
             if prospectus_lo<=hi:
                 work[prospectus_lo,hi,"招股说明书",column].add(code.split(".")[0])
+    # Distinct route: look for 2012 Q1 in 2013 Q1 prior-year comparison columns.
+    # A later filing is evidence only, never assume it is unrestated.
+    work={k:v for k,v in work.items() if k[0].year==2013 and k[2]=="第一季度报告"}
     found={}
     counts=Counter()
     attempted=0
@@ -72,11 +78,12 @@ def main(root,dest):
                     if code not in codes or not re.fullmatch(r"finalpage/\d{4}-\d{2}-\d{2}/[0-9]+\.pdf",p,re.I): continue
                     stamp=date.fromisoformat(p.split("/")[1])
                     if not lo<=stamp<=hi or stamp>cutoff: continue
-                    if query=="第一季度报告" and not all(x in title for x in ("2012","第一季度","报告")): continue
+                    if query=="第一季度报告" and not all(x in title for x in ("2013","第一季度","报告")): continue
                     if query=="上市公告书" and not all(x in title for x in ("上市","公告书")): continue
                     if query=="招股说明书" and ("招股说明书" not in title or any(
                         x in title for x in ("摘要","提示性公告","申报稿","更正","英文"))): continue
-                    found[(code,p)]={"code":code,"kind":query,"disclosed":str(stamp),"officialDocument":"https://static.cninfo.com.cn/"+p}
+                    if any(x in title for x in ("摘要","更正","英文")): continue
+                    found[(code,p)]={"code":code,"kind":"2013Q1_comparative_candidate","disclosed":str(stamp),"officialDocument":"https://static.cninfo.com.cn/"+p}
                 if not res.get("hasMore"): break
             else:
                 counts["paginationCappedWindows"]+=1

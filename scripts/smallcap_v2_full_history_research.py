@@ -94,10 +94,18 @@ def replay(root,signal_dir):
             print(json.dumps({"fullV2MonthlyPlan":{"month":x["month"],"fallback":info["fallback"],"weights":info["finalWeights"]}}),flush=True)
         ic.loc[m]=pd.Series(x["ic"],dtype=float)
     execution_engine.SIGNAL=plans[0].date
-    sessions,block=execution_engine.sessions_for_signals(market,execution,months,plans,delists,reviewed=True)
+    sessions,block=execution_engine.sessions_for_signals(market,execution,months,plans,delists,reviewed=True,strict_initial_basis=True)
     if block:
         print(json.dumps({"fullV2ReplayBlocked":block}),flush=True);raise SystemExit(1)
-    monthly,full,risk=replay_both(sessions,plans)
+    try:
+        monthly,full,risk=replay_both(sessions,plans)
+    except ValueError as exc:
+        import re
+        m=re.fullmatch(r"Unverified valuation or trading state: (\d{8}) \S+",str(exc))
+        if m:
+            print(json.dumps({"fullV2ReplayBlocked":{"date":m.group(1),"reason":"unverified_execution_or_mark"}}),flush=True)
+            raise SystemExit(1)
+        raise
     def yearly(rows):
         result={};base=rows[0]["date"]
         for y in range(2014,2027):

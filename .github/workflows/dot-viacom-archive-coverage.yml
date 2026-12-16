@@ -1,0 +1,87 @@
+name: Read-only Viacom successor archive coverage
+on:
+  push:
+    branches: [dot/us-factor-successor-identity-audit]
+    paths: [.github/workflows/dot-viacom-archive-coverage.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Check one candidate without exporting records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          fetch() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            test "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion')" = success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          fetch 49364201139 factor-replay-identity-validation private-factor-replay.enc replay.enc
+          for t in stocks funds tickers; do
+            fetch 49108154412 "sharadar-encrypted-$t" "$t.enc" "$t.enc"
+          done
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import json,sys,duckdb
+          from pathlib import Path
+          from sharadar_private_read import attach,restore
+          def run(root):
+              restore(root/'replay.enc',root/'replay.json')
+              replay=json.loads((root/'replay.json').read_bytes())
+              assert replay['validMonths']==272 and replay['expectedMonths']==312
+              allrows=replay['anomalyRecords']
+              assert len(allrows)==41
+              first='2019-12-05'; event='2019-12-04'
+              rows=[r for r in allrows if str(r['ticker']).upper() in {'VIA','VIAB'} and str(r['entry_date'])<event<=str(r['exit_date']) and r['entry_present'] and not r['exit_present']]
+              result=dict(uniqueOriginalExitCandidate=len(rows)==1,commonSettlementVerified=False)
+              if len(rows)!=1: return result
+              row=rows[0]; out=str(row['exit_date']); legacy=str(row['ticker']).upper()
+              symbol,aliases=('VIACA',['VIACA','PARAA']) if legacy=='VIA' else ('VIAC',['VIAC','PARA'])
+              d=duckdb.connect()
+              d.execute("SET threads=2"); d.execute("SET memory_limit='2GB'")
+              for table in ('stocks','funds','tickers'): attach(d,root,table)
+              cal=d.execute("select min(date) from funds where ticker='SPY' and substr(date,1,7)=?",[out[:7]]).fetchone()[0]
+              ids=sorted({str(x.get('permaticker')) for x in row.get('identities',[]) if x.get('permaticker')})
+              v=d.execute("select count(distinct permaticker) from tickers where ticker=? and upper(name) like '%VIACOM%' and cast(permaticker as varchar) in (select unnest(?))",[legacy,ids]).fetchone()[0] if ids else 0
+              cols={x[0].lower() for x in d.execute("describe tickers").fetchall()}
+              bounds={'firstpricedate','lastpricedate'}<=cols
+              predicate="ticker in (select unnest(?)) and try_cast(firstpricedate as date)<=cast(? as date) and try_cast(lastpricedate as date)>=cast(? as date)"
+              dated=d.execute("select distinct permaticker from tickers where "+predicate,[aliases,first,out]).fetchall() if bounds else []
+              ciks=d.execute("select distinct regexp_extract(cast(secfilings as varchar), '/data/0*([0-9]+)/', 1) from tickers where "+predicate,[aliases,first,out]).fetchall() if bounds and 'secfilings' in cols else []
+              ciks={x[0] for x in ciks if x[0]}
+              def quote(s,day):
+                  return d.execute("select count(*) from stocks where ticker=? and date=? and try_cast(closeunadj as double)>0",[s,day]).fetchone()[0]==1
+              result.update(exitIsExpectedExecutionSession=out==cal,exitOnOrAfterFirstSuccessorSession=out>=first,legacyPermanentIdentityMatches=v==1,successorDateIdsUnique=len(dated)==1 and dated[0][0] is not None,issuerCikMatches=ciks=={'813828'},issuerCikConflict=bool(ciks-{'813828'}),successorTradingSymbolExitQuote=quote(symbol,out),successorLaterSymbolExitQuote=quote(aliases[1],out),successorTradingSymbolOpeningSessionQuote=quote(symbol,first),fractionAvailableByExitVerified=False)
+              category = "Class A" if legacy=="VIA" else "Class B"
+              related=set(aliases+["PSKY","PARAP","PARA","PARAA","VIAC","VIACA","CBS","CBS.A"])
+              if bounds:
+                  for ticker, in d.execute("select distinct ticker from tickers where (upper(name) like '%VIACOMCBS%' or upper(name) like '%PARAMOUNT GLOBAL%' or upper(name) like '%CBS CORP%') and try_cast(firstpricedate as date)<=cast(? as date) and try_cast(lastpricedate as date)>=cast(? as date)",[out,out]).fetchall():
+                      if ticker: related.add(ticker)
+              q=lambda symbols,day:d.execute("select count(*) from stocks where ticker in (select unnest(?)) and date=? and try_cast(closeunadj as double)>0",[sorted(symbols),day]).fetchone()[0]
+              present=set()
+              if 'secfilings' in cols:
+                  present={t for t, in d.execute("select distinct ticker from tickers where regexp_extract(cast(secfilings as varchar), '/data/0*([0-9]+)/',1)='813828'").fetchall() if t}
+              result.update(archiveMarketSessionPresent=q({"AAPL","MSFT"},out)>0,knownAdditionalAliasExitQuote=q(related-set(aliases),out)>0,issuerIdentifierAdditionalAliasQuote=q(present-set(aliases),out)>0,correctClassQuotedViaLaterAcquirerUnsupported=True,pskyExitQuoteExists=quote("PSKY",out),legacyCbsExitQuoteExists=q({"CBS","CBS.A"},out)>0,datedRelatedAliasQuoteWithoutIdentityProof=q(related,out)>0)
+              return result
+          try:
+              print(json.dumps({'strictViacomArchiveCoverage':run(Path(sys.argv[1]))}))
+          except Exception:
+              raise SystemExit("Protected successor identity audit could not verify archive inputs") from None
+          PY

@@ -38,9 +38,59 @@ def normalized(raw):
             row["ts_code"]=lift(row["ts_code"])
     return json.dumps(rows,separators=(",",":"))
 
+def canonical_rows(rows, stamp):
+    """Canonical code wins, then raw code ascending, after raw key validation."""
+    out={}
+    for row in rows:
+        raw=row["ts_code"]
+        if row.get("trade_date")!=stamp:
+            raise ValueError("wrong raw market date")
+        code=lift(raw)
+        priority=(raw!=code,raw)
+        if code not in out or priority<out[code][0]:
+            out[code]=(priority,dict(row,ts_code=code))
+        elif priority==out[code][0] and dict(row,ts_code=code)!=out[code][1]:
+            raise ValueError("conflicting duplicate raw quote")
+    return [out[k][1] for k in sorted(out)]
+
+@lru_cache(maxsize=4)
+def paired_market_rows(prices_raw, factors_raw, stamp):
+    """Join by original code/date BEFORE canonical identity deduplication."""
+    def parse(payload):
+        result={}
+        for row in json.loads(payload):
+            raw=row["ts_code"]
+            if row.get("trade_date")!=stamp or raw in result:
+                raise ValueError("duplicate or wrong-date raw market observation")
+            result[raw]=row
+        return result
+    prices,factors=parse(prices_raw),parse(factors_raw)
+    choices={}
+    for raw,p in prices.items():
+        code=lift(raw)
+        a=factors.get(raw)
+        # Prefer rows with an actual same-code match, then canonical code.
+        rank=(a is None,raw!=code,raw)
+        if code not in choices or rank<choices[code][0]:
+            choices[code]=(rank,dict(p,ts_code=code),dict(a,ts_code=code) if a is not None else None)
+    return ([v[1] for _,v in sorted(choices.items())],
+            [v[2] for _,v in sorted(choices.items()) if v[2] is not None])
+
+def market_payload(ep, raw, stamp, opposite):
+    if ep=="daily_basic":
+        return json.dumps(canonical_rows(json.loads(raw),stamp),separators=(",",":"))
+    if ep in ("daily","adj_factor"):
+        if opposite is None:
+            raise ValueError("missing corresponding raw market partition")
+        pair=paired_market_rows(raw,opposite,stamp) if ep=="daily" else paired_market_rows(opposite,raw,stamp)
+        return json.dumps(pair[0 if ep=="daily" else 1],separators=(",",":"))
+    return normalized(raw)
+
 def shard(root,kind):
     db=sqlite3.connect(":memory:", uri=True)
     db.create_function("bse_codes",1,normalized,deterministic=True)
+    db.create_function("market_payload",4,market_payload,deterministic=True)
+    db.create_function("payload_count",1,lambda x:len(json.loads(x)),deterministic=True)
     src=[]
     failed=[]
     for i,sub in enumerate(("2017-2021","2022-2026") if kind!="execution" else ("2022-2026",)):
@@ -49,10 +99,22 @@ def shard(root,kind):
         restore(root/(name+".enc"),dst)
         a=f"p{i}"
         db.execute(f"ATTACH DATABASE ? AS {a}",(dst.as_uri()+"?mode=ro",))
-        src.append(f"SELECT endpoint,query_key,bse_codes(raw) AS raw,rows,codes FROM {a}.source_data")
+        if kind=="market":
+            # Use the raw paired partition inside the same dated shard.
+            src.append(f"""SELECT x.endpoint,x.query_key,
+                market_payload(x.endpoint,x.raw,x.query_key,
+                    (SELECT y.raw FROM {a}.source_data y WHERE y.query_key=x.query_key
+                       AND y.endpoint=CASE x.endpoint WHEN 'daily' THEN 'adj_factor' WHEN 'adj_factor' THEN 'daily' ELSE '' END)) AS raw,
+                x.codes FROM {a}.source_data x""")
+        else:
+            src.append(f"SELECT endpoint,query_key,bse_codes(raw) AS raw,rows,codes FROM {a}.source_data")
         if db.execute(f"SELECT 1 FROM {a}.sqlite_master WHERE name='failed_partitions'").fetchone():
             failed.append(f"SELECT endpoint,query_key FROM {a}.failed_partitions")
-    db.execute("CREATE TEMP VIEW source_data AS "+" UNION ALL ".join(src))
+    if kind=="market":
+        db.execute("CREATE TEMP VIEW paired_source AS "+" UNION ALL ".join(src))
+        db.execute("CREATE TEMP VIEW source_data AS SELECT endpoint,query_key,raw,payload_count(raw) AS rows,codes FROM paired_source")
+    else:
+        db.execute("CREATE TEMP VIEW source_data AS "+" UNION ALL ".join(src))
     # Absence of the retry table never certifies a missing event as zero.
     # The dividend helper also requires every dated partition and only uses explicit events.
     db.execute("CREATE TEMP VIEW failed_partitions AS "+(" UNION ALL ".join(failed) or

@@ -60,6 +60,7 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # Recompute only after a confirmed scoring-formula change; previous encrypted artifacts remain available.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -71,6 +72,7 @@ jobs:
           pattern: v2-year-*
           path: yearly
           merge-multiple: true
+      # Uses corrected initial quote basis and verified pending-halt order handling.
       - name: Replay both accounts continuously from the original initial signal
         env:
           GH_TOKEN: ${{ github.token }}

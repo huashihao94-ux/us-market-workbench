@@ -1,0 +1,43 @@
+name: A-share 2024 adjustment coverage audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-smallcap-adjustment-audit-draft]
+    paths: ['.github/workflows/smallcap-v2-adjustment-coverage-audit.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit-adjustment-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install cryptography tushare six pandas numpy scipy
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - run: python -m py_compile scripts/smallcap_v2_2024_minimal_research.py
+      - name: Count adjustment coverage gaps without portfolio replay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          for kind in market; do
+            for part in 2017-2021 2022-2026; do
+              name="private-v2-bulk-$kind-$part"
+              id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3 || true)
+              if [ -z "$id" ]; then echo "Required encrypted archive not present: $kind $part"; exit 1; fi
+              gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+              unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind-$part.enc"
+              test -s "$root/$kind-$part.enc"
+              rm "$root/input.zip"
+            done
+          done
+          PYTHONPATH=scripts python scripts/smallcap_v2_adjustment_coverage_audit.py "$root"

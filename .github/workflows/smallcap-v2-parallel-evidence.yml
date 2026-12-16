@@ -1,0 +1,116 @@
+name: A-share V2 accelerate parallel industry cap financial and factor remediation
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-parallel-evidence.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-parallel-evidence
+  cancel-in-progress: false
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        mode: [industry, cap, factor-scope, finance]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m py_compile scripts/smallcap_v2_parallel_evidence.py
+      - name: Reuse issue ledgers and target the actual gaps in parallel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49930947800/artifacts?per_page=100" --jq '.artifacts[]|select(.expired==false) | [.name,.id]|@tsv' > "$root/audit"
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[]|select(.expired==false and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id]|@tsv' > "$root/bulk"
+          download() {
+            local id="$1" member="$2" dest="$3"
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/transfer.zip"
+            unzip -p "$root/transfer.zip" "$member" > "$dest"
+            test -s "$dest"
+            rm "$root/transfer.zip"
+          }
+          issue() {
+            local kind="$1" part="$2" id
+            id=$(awk -F '\t' -v name="final-source-issues-$kind-$part" '$1==name' "$root/audit"|cut -f2)
+            download "$id" audit.enc "$root/issue-$kind-$part.enc"
+          }
+          bulk() {
+            local kind="$1" part="$2" id
+            id=$(awk -F '\t' -v name="private-v2-bulk-$kind-$part" '$1==name' "$root/bulk"|sort -k2,2r|head -1|cut -f3)
+            download "$id" v2-bulk.enc "$root/$kind-$part.enc"
+          }
+          if [ "$MODE" = finance ]; then
+            for part in 2007-2011 2012-2016 2017-2021 2022-2026; do issue finance "$part"; done
+          else
+            git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+            git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+            for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+              issue market "$part"
+              if [ "$MODE" != industry ]; then bulk market "$part"; fi
+            done
+            if [ "$MODE" = cap ]; then bulk market 2002-2006; fi
+            if [ "$MODE" = industry ]; then
+              id=$(awk -F '\t' '$1=="final-source-metadata-evidence"' "$root/audit"|cut -f2)
+              download "$id" metadata-audit.enc "$root/source-metadata.enc"
+            fi
+          fi
+          python -u scripts/smallcap_v2_parallel_evidence.py "$MODE" "$root" evidence.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: targeted-evidence-${{ matrix.mode }}
+          path: evidence.enc
+          if-no-files-found: error
+  alternative-factor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m py_compile scripts/smallcap_v2_parallel_evidence.py
+      - run: pip install baostock
+      - name: Use alternate factor provider without consuming Tushare quota
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          for attempt in $(seq 1 80); do
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[]|select(.expired==false and .name=="targeted-evidence-factor-scope")|.id')
+            if [ -n "$id" ]; then break; fi
+            sleep 30
+          done
+          test -n "$id"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/transfer.zip"
+          unzip -p "$root/transfer.zip" evidence.enc > "$root/scope.enc"
+          test -s "$root/scope.enc"
+          timeout 900s python -u scripts/smallcap_v2_parallel_evidence.py alternative-factor "$root" alternate.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: targeted-evidence-alternative-factor
+          path: alternate.enc
+          if-no-files-found: error

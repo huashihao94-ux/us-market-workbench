@@ -1,11 +1,11 @@
 {
   "group": "finance-2002-2006",
   "mode": "finance",
-  "generatedAt": "2026-12-16T16:48:44.968434+00:00",
+  "generatedAt": "2026-12-16T17:42:20.832936+00:00",
   "requestedStart": "2002-01-01",
   "requestedEnd": "2006-12-31",
   "attemptedThisRun": 2,
-  "collectionSeconds": 1.4,
+  "collectionSeconds": 1.9,
   "budgetHit": false,
   "expectedPartitions": 80,
   "collectedPartitions": 78,

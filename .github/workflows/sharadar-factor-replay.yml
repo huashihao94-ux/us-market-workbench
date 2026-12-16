@@ -1,8 +1,8 @@
-name: Sharadar historical factor replay
+name: US three-factor author monthly return audit
 on:
   workflow_dispatch:
   push:
-    branches: [main, dot/us-factor-execution-identity]
+    branches: [audit/us-factor-author-20261216]
     paths:
       - '.github/workflows/sharadar-factor-replay.yml'
       - 'scripts/sharadar_factor_replay.py'
@@ -13,7 +13,7 @@ permissions:
   actions: read
   contents: write
 concurrency:
-  group: sharadar-factor-replay
+  group: sharadar-factor-author-audit
   cancel-in-progress: false
 jobs:
   replay:
@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           umask 077
           python -m py_compile scripts/sharadar_factor_replay.py
-          python -u scripts/sharadar_factor_replay.py "$RUNNER_TEMP/factor-replay" private-factor-replay.enc | tee factor-replay-status.json
+          python -u scripts/sharadar_factor_replay.py "$RUNNER_TEMP/factor-replay" private-factor-replay.enc --month-end-study | tee factor-replay-status.json
           python -c 'import json; d=json.load(open("factor-replay-status.json")); assert d["stage"]=="preliminary_historical_replay" and d["expectedMonths"]==312 and 0<=d["contiguousMonths"]<=d["validMonths"]<=312'
       - name: Save branch diagnostics without changing main
         if: github.ref != 'refs/heads/main'

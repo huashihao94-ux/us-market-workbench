@@ -1,4 +1,4 @@
-name: Read-only successor archive schema and date audit
+name: Read-only Metavante original exit audit
 on:
   push:
     branches: [dot/us-factor-successor-identity-audit]
@@ -48,39 +48,28 @@ jobs:
               assert replay['validMonths']==272 and replay['expectedMonths']==312
               allrows=replay['anomalyRecords']
               assert len(allrows)==41
-              first='2013-06-10'
-              rows=[r for r in allrows if str(r['ticker']).upper()=='VMED' and str(r['entry_date'])<'2013-06-07'<=str(r['exit_date']) and r['entry_present'] and not r['exit_present']]
-              assert len(rows)==1
-              row=rows[0]; out=str(row['exit_date']); day=out[:7]+'-01'
+              effective='2009-10-01'
+              rows=[r for r in allrows if str(r['ticker']).upper() in {'MV','METAVANTE'} and str(r['entry_date'])<effective<=str(r['exit_date']) and r['entry_present'] and not r['exit_present']]
+              if len(rows)!=1:
+                  return dict(uniqueOriginalExitCandidate=False, commonSettlementVerified=False)
+              row=rows[0]
+              entry=str(row['entry_date'])
+              out=str(row['exit_date'])
               d=duckdb.connect()
               d.execute("SET threads=2")
               d.execute("SET memory_limit='2GB'")
               for table in ('stocks','funds','tickers'): attach(d,root,table)
               cal=d.execute("select min(date) from funds where ticker='SPY' and substr(date,1,7)=?",[out[:7]]).fetchone()[0]
-              cols={x[0].lower() for x in d.execute("describe tickers").fetchall()}
               ids={str(x.get('permaticker')) for x in row.get('identities',[]) if x.get('permaticker')}
-              def is_one(sql,args): return d.execute(sql,args).fetchone()[0]==1
-              vm=is_one("select count(distinct permaticker) from tickers where ticker='VMED' and upper(name) like '%VIRGIN MEDIA%' and permaticker in (select unnest(?))", [list(ids)]) if ids else False
-              exists={}
-              exact={}
-              detail={}
-              for t,c in (('LBTYA','G5480U104'),('LBTYK','G5480U120')):
-                  exists[t]=is_one("select count(*) from stocks where ticker=? and date=? and try_cast(closeunadj as double)>0",[t,out])
-                  has_cusip='cusip' in cols
-                  has_sec='secfilings' in cols
-                  has_bounds={'firstpricedate','lastpricedate'}<=cols
-                  predicate="ticker=? and try_cast(firstpricedate as date)<=cast(? as date) and try_cast(lastpricedate as date)>=cast(? as date)"
-                  args=[t,first,out]
-                  date_ids=d.execute("select distinct permaticker from tickers where "+predicate,args).fetchall() if has_bounds else []
-                  cusip_values=d.execute("select distinct nullif(upper(trim(cast(cusip as varchar))),'') from tickers where "+predicate,args).fetchall() if has_cusip and has_bounds else []
-                  cusips={x[0] for x in cusip_values if x[0]}
-                  cik_values=d.execute("select distinct regexp_extract(cast(secfilings as varchar), '/data/0*([0-9]+)/', 1) from tickers where "+predicate,args).fetchall() if has_sec and has_bounds else []
-                  ciks={x[0] for x in cik_values if x[0]}
-                  detail[t]=dict(archiveCusipColumn=has_cusip,archiveSecFilingsColumn=has_sec,archivePriceBoundsAvailable=has_bounds,uniqueDatedPermanentId=len(date_ids)==1 and date_ids[0][0] is not None,datedCusipPopulated=bool(cusips),datedCusipOnlyExpected=cusips=={c},datedCusipConflicts=bool(cusips-{c}),datedCikPopulated=bool(ciks),datedCikOnlyExpected=ciks=={'1570585'},datedCikConflicts=bool(ciks-{'1570585'}),firstSuccessorSessionQuote=is_one("select count(*) from stocks where ticker=? and date=? and try_cast(closeunadj as double)>0",[t,first]))
-                  exact[t]=is_one("select count(distinct permaticker) from tickers where ticker=? and upper(trim(cusip))=?",[t,c]) if 'cusip' in cols else False
-              return dict(exitOnFirstSuccessorSession=out==first,exitAfterFirstSuccessorSession=out>first,exitIsExpectedExecutionSession=out==cal,legacyPermanentIdentityMatches=vm,successorAQuotePresent=exists['LBTYA'],successorCQuotePresent=exists['LBTYK'],successorACusipMatches=exact['LBTYA'],successorCCusipMatches=exact['LBTYK'],sameSymbolArchiveChecks=detail,commonSettlementVerified=False)
+              legacy=d.execute("select count(distinct permaticker) from tickers where ticker=? and upper(name) like '%METAVANTE%TECHNOLOG%' and permaticker in (select unnest(?))", [str(row['ticker']).upper(),list(ids)]).fetchone()[0] if ids else 0
+              fids=d.execute("select count(distinct permaticker) from tickers where ticker='FIS' and upper(name) like '%FIDELITY%NATIONAL%INFORMATION%' and try_cast(firstpricedate as date)<=cast(? as date) and try_cast(lastpricedate as date)>=cast(? as date)",[effective,out]).fetchone()[0]
+              def quote(day):
+                  return d.execute("select try_cast(closeunadj as double) from stocks where ticker='FIS' and date=? and try_cast(closeunadj as double)>0",[day]).fetchall()
+              exact=quote(out)
+              effective_close=quote(effective)
+              return dict(uniqueOriginalExitCandidate=True,entryBeforeEffectiveDate=entry<effective,exitOnEffectiveDate=out==effective,exitAfterEffectiveDate=out>effective,exitIsExpectedExecutionSession=out==cal,legacyPermanentIdentityMatches=legacy==1,successorDatedIssuerUnique=fids==1,rawSuccessorCloseAtExactExitUnique=len(exact)==1,effectiveDayRawCloseAgreesWithPublicQuote=len(effective_close)==1 and abs(effective_close[0][0]-24.85)<0.005,commonSettlementVerified=False)
           try:
-              print(json.dumps({'strictSuccessorIdentityGate':run(Path(sys.argv[1]))}))
+              print(json.dumps({'strictMetavanteExitGate':run(Path(sys.argv[1]))}))
           except Exception:
               raise SystemExit("Protected successor identity audit could not verify archive inputs") from None
           PY

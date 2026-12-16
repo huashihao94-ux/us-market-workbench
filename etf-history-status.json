@@ -41,7 +41,7 @@
       "calendarSessions": 2032,
       "verifiedBatchSessions": 2029,
       "remainingBatchSessions": 3,
-      "newlyVerifiedSessions": 1,
+      "newlyVerifiedSessions": 0,
       "partiallySavedSessionsThisRun": 0,
       "repairedFactorRowsThisRun": 0,
       "pendingFactorRows": 0,
@@ -90,9 +90,9 @@
       ]
     }
   },
-  "checkedAt": "2026-12-16T13:23:15.360568+00:00",
+  "checkedAt": "2026-12-16T17:02:01.773192+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "17003273857"
+  "archiveId": "17024892726"
 }

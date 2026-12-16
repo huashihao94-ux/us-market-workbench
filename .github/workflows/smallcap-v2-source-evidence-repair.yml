@@ -1,0 +1,144 @@
+name: A-share V2 correct dividend gate and repair exact adjustment keys
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-source-evidence-repair.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-source-evidence-repair
+  cancel-in-progress: false
+jobs:
+  date-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m py_compile scripts/smallcap_v2_dividend_axis_reconcile.py scripts/smallcap_v2_targeted_factor_repair.py
+      - name: Separate true date gaps from excluded instruments and legacy metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-dividend-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          for part in 2007-2011 2012-2016 2017-2021 2022-2026; do
+            id=$(awk -F '\t' -v name="private-v2-bulk-dividend-$part" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/dividend-$part.enc"
+            test -s "$root/dividend-$part.enc"
+            rm "$root/input.zip"
+          done
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          python -u scripts/smallcap_v2_dividend_axis_reconcile.py index "$root" date-index.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: corrected-dividend-date-index
+          path: date-index.enc
+          if-no-files-found: error
+  reconcile:
+    needs: date-coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m py_compile scripts/smallcap_v2_dividend_axis_reconcile.py scripts/smallcap_v2_targeted_factor_repair.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: corrected-dividend-date-index
+          path: evidence
+      - name: Reuse completed issuer data immediately and as the rest arrive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          prior=49930947800
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          mv evidence/date-index.enc "$root/date-index.enc"
+          count=0
+          for attempt in $(seq 1 220); do
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$prior/artifacts?per_page=100" --jq '.artifacts[]|select(.expired==false and (.name|startswith("final-source-dividend-issuer-"))) | [.name,.id]|@tsv' > "$root/available"
+            number=0
+            while IFS=$'\t' read -r name id; do
+              test -n "$name" || continue
+              i=${name##*-}
+              if [ ! -s "$root/issuer-$i.enc" ]; then
+                gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+                unzip -p "$root/input.zip" issuer.enc > "$root/issuer-$i.enc"
+                test -s "$root/issuer-$i.enc"
+                rm "$root/input.zip"
+              fi
+              number=$((number+1))
+            done < "$root/available"
+            if [ "$number" -gt "$count" ]; then
+              python -u scripts/smallcap_v2_dividend_axis_reconcile.py reconcile "$root" reconciled.enc
+              rm -f "$root/reconciled.sqlite"
+              count="$number"
+            fi
+            if [ "$number" -eq 8 ]; then break; fi
+            state=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$prior" --jq .status)
+            if [ "$state" = completed ]; then break; fi
+            sleep 30
+          done
+          test -s reconciled.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: corrected-dividend-issuer-evidence
+          path: reconciled.enc
+          if-no-files-found: error
+  adjustment-repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m py_compile scripts/smallcap_v2_dividend_axis_reconcile.py scripts/smallcap_v2_targeted_factor_repair.py
+      - name: Request only missing factor raw-code/date keys, not full market download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          prior=49930947800
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$prior/artifacts?per_page=100" --jq '.artifacts[]|select(.expired==false and (.name|startswith("final-source-issues-market-"))) | [.name,.id]|@tsv' > "$root/available"
+          for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+            id=$(awk -F '\t' -v name="final-source-issues-market-$part" '$1==name' "$root/available"|cut -f2)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" audit.enc > "$root/market-$part.enc"
+            test -s "$root/market-$part.enc"
+            rm "$root/input.zip"
+          done
+          python -u scripts/smallcap_v2_targeted_factor_repair.py "$root" factor-overlay.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-key-adjustment-overlay
+          path: factor-overlay.enc
+          if-no-files-found: error

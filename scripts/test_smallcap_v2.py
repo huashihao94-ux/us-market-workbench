@@ -44,6 +44,28 @@ class V2Tests(unittest.TestCase):
         f["R"]=.02+.3*f.MKT+.2*f.SMB
         f["IND"]=np.nan
         self.assertAlmostEqual(residual_momentum(f,"2025-12"),0,places=10)
+    def test_v2_valid_monthly_returns_and_ic(self):
+        from smallcap_v2_2024_minimal_research import valid_daily_returns, research_ic_labels
+        prices=pd.DataFrame({"ipo":[np.nan,10.,11.,np.nan,12.1],
+                             "old":[10.,20.,22.,np.nan,24.2],
+                             "empty":[np.nan]*5},
+                            index=["20240102","20240103","20240104","20240105","20240108"])
+        daily=valid_daily_returns(prices)
+        self.assertTrue(np.isnan(daily.loc["20240103","ipo"]))
+        self.assertTrue(np.isnan(daily.loc["20240105","old"]))
+        self.assertAlmostEqual(daily.loc["20240108","old"],.1)
+        monthly=monthly_returns(daily)
+        self.assertAlmostEqual(monthly.iloc[0]["ipo"],.21)
+        self.assertAlmostEqual(monthly.iloc[0]["old"],1.42)
+        self.assertTrue(np.isnan(monthly.iloc[0]["empty"]))
+        labels=research_ic_labels(daily,"20240103","20240108",["ipo","old","empty","delisted"],
+                                  {"delisted":{"20240108"}})
+        self.assertAlmostEqual(labels["ipo"],.21)
+        self.assertAlmostEqual(labels["old"],.21)
+        self.assertTrue(np.isnan(labels["empty"]))
+        self.assertEqual(labels["delisted"],-1.)
+        labels=research_ic_labels(daily,"20240103","20240108",["empty"],{"empty":{"20240103"}})
+        self.assertTrue(np.isnan(labels["empty"]))
     def test_versions(self):
         x=pd.DataFrame(dict(period=["20250930"]*4,ann_date=["20251020","20251020","20251101","20251201"],f_ann_date=["20251020","20251020","20251101","20251201"],NI=[1,2,3,4]))
         p=pd.Period("2025Q3")

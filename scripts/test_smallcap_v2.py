@@ -25,6 +25,31 @@ class V2Tests(unittest.TestCase):
         self.assertEqual(c.loc[6,"L"],.5)
         self.assertEqual(c.loc[6,"S"],1)
         self.assertEqual(len(select(c,FALLBACK)),20)
+    def test_v2_component_rank_means_without_extra_outer_rank(self):
+        # The guide section 7.4 explicitly averages component ranks for V/Q/G.
+        # Use discordant inputs so a second outer rank is detectably different.
+        f=pd.DataFrame({k:[1.,2.,3.,4.,5.] for k in REQUIRED})
+        f["code"]=list("ABCDE")
+        f["MC"]=[10.,20.,30.,40.,50.]
+        f["industry"]="A"
+        f["BADsync"]=False
+        f["Lraw"]=np.nan
+        f["Jraw"]=np.nan
+        f["V2"]=[5.,1.,4.,2.,3.]
+        f["V3"]=[2.,5.,1.,4.,3.]
+        f["Q2"]=[3.,5.,1.,4.,2.]
+        f["Q3"]=[2.,4.,5.,1.,3.]
+        f["G2"]=[5.,1.,3.,2.,4.]
+        _,ranked,_=candidate_scores(f)
+        v=f[["V1","V2","V3"]].rank(pct=True).mean(axis=1)
+        q=f[["Q1","Q2","Q3"]].rank(pct=True).mean(axis=1)
+        g=f[["G1","G2"]].rank(pct=True).mean(axis=1)
+        self.assertFalse(np.allclose(v,v.rank(pct=True)))
+        np.testing.assert_allclose(ranked.V,v)
+        np.testing.assert_allclose(ranked.Q,q)
+        np.testing.assert_allclose(ranked.G,g)
+        np.testing.assert_allclose(ranked.H,((q+g)/2).rank(pct=True))
+
     def test_lowvol(self):
         f=pd.DataFrame({"a":np.arange(252)/10000,"b":np.nan})
         self.assertAlmostEqual(low_vol(f)["a"],-f.a.std()*np.sqrt(252))

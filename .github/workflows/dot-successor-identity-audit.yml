@@ -1,4 +1,4 @@
-name: Read-only successor identity audit
+name: Read-only successor archive schema and date audit
 on:
   push:
     branches: [dot/us-factor-successor-identity-audit]
@@ -63,10 +63,22 @@ jobs:
               vm=is_one("select count(distinct permaticker) from tickers where ticker='VMED' and upper(name) like '%VIRGIN MEDIA%' and permaticker in (select unnest(?))", [list(ids)]) if ids else False
               exists={}
               exact={}
+              detail={}
               for t,c in (('LBTYA','G5480U104'),('LBTYK','G5480U120')):
                   exists[t]=is_one("select count(*) from stocks where ticker=? and date=? and try_cast(closeunadj as double)>0",[t,out])
+                  has_cusip='cusip' in cols
+                  has_sec='secfilings' in cols
+                  has_bounds={'firstpricedate','lastpricedate'}<=cols
+                  predicate="ticker=? and try_cast(firstpricedate as date)<=cast(? as date) and try_cast(lastpricedate as date)>=cast(? as date)"
+                  args=[t,first,out]
+                  date_ids=d.execute("select distinct permaticker from tickers where "+predicate,args).fetchall() if has_bounds else []
+                  cusip_values=d.execute("select distinct nullif(upper(trim(cast(cusip as varchar))),'') from tickers where "+predicate,args).fetchall() if has_cusip and has_bounds else []
+                  cusips={x[0] for x in cusip_values if x[0]}
+                  cik_values=d.execute("select distinct regexp_extract(cast(secfilings as varchar), '/data/0*([0-9]+)/', 1) from tickers where "+predicate,args).fetchall() if has_sec and has_bounds else []
+                  ciks={x[0] for x in cik_values if x[0]}
+                  detail[t]=dict(archiveCusipColumn=has_cusip,archiveSecFilingsColumn=has_sec,archivePriceBoundsAvailable=has_bounds,uniqueDatedPermanentId=len(date_ids)==1 and date_ids[0][0] is not None,datedCusipPopulated=bool(cusips),datedCusipOnlyExpected=cusips=={c},datedCusipConflicts=bool(cusips-{c}),datedCikPopulated=bool(ciks),datedCikOnlyExpected=ciks=={'1570585'},datedCikConflicts=bool(ciks-{'1570585'}),firstSuccessorSessionQuote=is_one("select count(*) from stocks where ticker=? and date=? and try_cast(closeunadj as double)>0",[t,first]))
                   exact[t]=is_one("select count(distinct permaticker) from tickers where ticker=? and upper(trim(cusip))=?",[t,c]) if 'cusip' in cols else False
-              return dict(exitOnFirstSuccessorSession=out==first,exitAfterFirstSuccessorSession=out>first,exitIsExpectedExecutionSession=out==cal,legacyPermanentIdentityMatches=vm,successorAQuotePresent=exists['LBTYA'],successorCQuotePresent=exists['LBTYK'],successorACusipMatches=exact['LBTYA'],successorCCusipMatches=exact['LBTYK'],commonSettlementVerified=False)
+              return dict(exitOnFirstSuccessorSession=out==first,exitAfterFirstSuccessorSession=out>first,exitIsExpectedExecutionSession=out==cal,legacyPermanentIdentityMatches=vm,successorAQuotePresent=exists['LBTYA'],successorCQuotePresent=exists['LBTYK'],successorACusipMatches=exact['LBTYA'],successorCCusipMatches=exact['LBTYK'],sameSymbolArchiveChecks=detail,commonSettlementVerified=False)
           try:
               print(json.dumps({'strictSuccessorIdentityGate':run(Path(sys.argv[1]))}))
           except Exception:

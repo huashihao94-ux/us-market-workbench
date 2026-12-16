@@ -1,0 +1,13 @@
+name: A-share factor comparison guard tests
+on:
+  push:
+    branches: [dot/a-smallcap-score-compare]
+    paths: [.github/workflows/a-smallcap-score-compare-test.yml]
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/a-smallcap-score-compare.mjs --test

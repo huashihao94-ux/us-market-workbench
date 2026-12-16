@@ -1,0 +1,103 @@
+name: A-share author 2024 replay input gate
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-smallcap-offline]
+    paths: ['.github/workflows/smallcap-v2-2024-author-window.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  author-window:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install cryptography tushare six pandas numpy scipy
+      - name: Verify two-market 2024 inputs and raw 2023 carry support, no vendor requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          for kind in market execution finance dividend; do
+            name="private-v2-bulk-$kind-2022-2026"
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3 || true)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind.enc"
+            test -s "$root/$kind.enc"
+            rm "$root/input.zip"
+          done
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          from collections import Counter,defaultdict
+          from datetime import date,timedelta
+          from pathlib import Path
+          import json,re,sys
+          from smallcap_v2_warmup import open_shards
+          root=Path(sys.argv[1]).resolve()
+          # https://www.bse.cn/Rest_arrangement/200020259.html
+          closures=(("20240101","20240101"),("20240209","20240217"),
+             ("20240404","20240406"),("20240501","20240505"),("20240610","20240610"),
+             ("20240915","20240917"),("20241001","20241007"))
+          start=date(2024,1,1)
+          expected=[s for i in range(366) if (d:=start+timedelta(days=i)).weekday()<5
+             and not any(a<=(s:=d.strftime("%Y%m%d"))<=b for a,b in closures)]
+          assert expected[0]=="20240102" and expected[-1]=="20241231" and "20240209" not in expected
+          mapping=json.loads(Path("scripts/smallcap_v2_bse_official_codes.json").read_text())["pairs"]
+          alias={old+".BJ":new+".BJ" for old,new in mapping}
+          assert len(alias)==len(set(alias.values()))==len(mapping)
+          with open_shards(root,"market","execution") as db:
+              epnames=("daily","daily_basic","adj_factor","stk_limit","suspend_d")
+              raw2023={ep:set(d for d, in db.execute("SELECT query_key FROM source_data WHERE endpoint=? AND query_key BETWEEN '20230101' AND '20231231'",(ep,))) for ep in epnames}
+              counts=Counter()
+              missing=defaultdict(list)
+              for day in expected+["20231229"]:
+                  found={}
+                  for ep in epnames:
+                      parts=db.execute("SELECT raw,rows FROM source_data WHERE endpoint=? AND query_key=?",(ep,day)).fetchall()
+                      if len(parts)!=1:
+                          missing[ep].append(day)
+                          continue
+                      raw,n=parts[0]
+                      rows=json.loads(raw)
+                      if len(rows)!=n or any(str(v.get("trade_date"))!=day for v in rows):
+                          raise ValueError("invalid date partition")
+                      codes=defaultdict(set)
+                      for row in rows:
+                          code=row.get("ts_code","")
+                          if re.fullmatch(r"\d{6}\.BJ",code):
+                              codes[alias.get(code,code)].add(code)
+                      found[ep]=codes
+                  if "daily" in found:
+                      counts["bseObservedQuoteDays"]+=bool(found["daily"])
+                  if len(found)!=len(epnames):
+                      continue
+                  if day!="20231229":
+                      counts["all2024EndpointPartitions"]+=1
+                  for code,keys in found["daily"].items():
+                      same=len(keys)==1 and all(found[e].get(code)==keys for e in epnames[1:4])
+                      counts["sameRawCodeQuoteValuationAdjLimit"]+=same
+                      counts["missingAmbiguousOrCrossAliasMarketJoin"]+=not same
+                      if code in found["suspend_d"] and not keys&found["suspend_d"][code]:
+                          counts["crossAliasSuspendNotExecutableProof"]+=1
+          raw_inputs={}
+          for kind in ("finance","dividend"):
+              with open_shards(root,kind) as db:
+                  raw_inputs[kind]={ep:{"partitions":n,"rows":m} for ep,n,m in db.execute(
+                    "SELECT endpoint,COUNT(*),COALESCE(SUM(rows),0) FROM source_data GROUP BY endpoint")}
+          print(json.dumps({"a2024AuthorWindowInputGate":{
+               "required2024Sessions":len(expected),"marketEvidence":dict(counts),"unavailableOrDuplicateDates":dict(missing),
+               "completeRaw2023Months":len({x[:6] for x in set.intersection(*raw2023.values())}),
+               "rawMatched2023Sessions":len(set.intersection(*raw2023.values())),
+               "financialAndDistributionArchives":raw_inputs,
+               "rawArchiveIsNotARealized60SessionAccountOr12MonthIC":True,
+               "formalPnLVerified":False}}),flush=True)
+          PY

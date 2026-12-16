@@ -34,13 +34,40 @@ jobs:
           trap 'rm -rf "$root"' EXIT
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16948501180/zip" > "$root/cat.zip"
           unzip -p "$root/cat.zip" q1-catalog.enc > "$root/q1-catalog.enc"
-          PYTHONPATH=scripts python - "$root/q1-catalog.enc" "$RUNNER_TEMP/q1-pdf-evidence.enc" <<'PY'
-          import re, sys
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          PYTHONPATH=scripts python - "$root/q1-catalog.enc" "$RUNNER_TEMP/q1-pdf-evidence.enc" "$root/metadata.enc.json" <<'PY'
+          import base64, hashlib, json, os, re, sys
+          from collections import defaultdict
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
           from pathlib import Path
           import smallcap_v2_2012q1_primary_pdf as review
           initial_scan=review.scan
+          envelope=json.loads(Path(sys.argv[3]).read_text())
+          if (envelope.get("version"),envelope.get("iterations"))!=(1,600000):
+              raise ValueError("unexpected metadata envelope")
+          b64=lambda k:base64.b64decode(envelope[k],validate=True)
+          key=hashlib.pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),b64("salt"),600000,32)
+          listing=json.loads(AESGCM(key).decrypt(b64("iv"),b64("ciphertext"),None))["listing"]
+          names=defaultdict(set)
+          def normalize(s):
+              return re.sub(r"[\s\u3000]+","",s)
+          for row in listing:
+              code=row.get("ts_code","").split(".")[0]
+              for field in ("fullname","name"):
+                  name=normalize(row.get(field) or "")
+                  if len(name)>=4:
+                      names[code].add(name)
+          owners=defaultdict(set)
+          for code,items in names.items():
+              for name in items:
+                  owners[name].add(code)
           def comparative_scan(content, issuer):
               identity=bool(re.search(r"(?<!\d)"+re.escape(issuer)+r"(?!\d)",content))
+              # Company names must be unique in the archived listing and
+              # appear on an opening/title page, not just cited in the report.
+              title=normalize(content[:2200])
+              identity=identity or any(len(owners[name])==1 and name in title for name in names.get(issuer,()))
               matches=[]
               for page,physical in enumerate(content.split("\f"),1):
                   tight=re.sub(r"\s","",physical)
@@ -62,7 +89,20 @@ jobs:
           review.scan=gate
           # Prior column and any restated/unrestated labels require separate human-quality evidence.
           # None of these rows is a trading-data patch.
-          review.paired_pages=lambda rows:[]
+          def paired(rows):
+              pages=defaultdict(list)
+              for row in rows:
+                  pages[row["page"]].append(row)
+              result=[]
+              for page,group in pages.items():
+                  hdr=normalize("".join(h for r in group for h in r["periodHeaders"]))
+                  labels=[normalize(r["row"]) for r in group]
+                  if (re.search(r"上年同期|去年同期|2012年",hdr) and re.search(r"单位[：:]?(?:人?民币)?(?:万|千)?元",hdr)
+                       and any("净利润" in s and "归属" in s and "扣除" not in s for s in labels)
+                       and any("净利润" in s and "扣除非经常" in s for s in labels)):
+                      result.append(page)
+              return result
+          review.paired_pages=paired
           review.check=lambda:None
           review.main(Path(sys.argv[1]),Path(sys.argv[2]),fixture=False)
           PY

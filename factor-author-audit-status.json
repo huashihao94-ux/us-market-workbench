@@ -1,0 +1,183 @@
+{
+  "version": 1,
+  "stage": "preliminary_author_month_end_research",
+  "source": "Sharadar",
+  "runId": 49726255002,
+  "asOf": "2026-12-16",
+  "start": "2000-07",
+  "end": "2026-06",
+  "expectedMonths": 312,
+  "selectedMonths": 312,
+  "validMonths": 279,
+  "fullReplayVerified": false,
+  "missingExecutionDetail": {
+    "exit_only": 34
+  },
+  "riskFreeMatchedMonths": 312,
+  "authorComparison": {
+    "source": "03 Momentum handbook table 6-2, 2000-07 to 2026-06, gross monthly returns",
+    "fullPeriodObserved": false,
+    "observedMonths": 279,
+    "legs": {
+      "value": {
+        "author": {
+          "cagr": 0.156,
+          "annualVol": 0.251,
+          "maxDrawdown": -0.63,
+          "sharpe": 0.64
+        },
+        "measured": null,
+        "measuredDifference": null,
+        "zeroMissingReturnScenario": {
+          "cagr": 0.15791082375328958,
+          "maxDrawdown": -0.6405925173966828
+        },
+        "scenarioDifference": {
+          "cagr": 0.0019108237532895755,
+          "maxDrawdown": -0.010592517396682766
+        }
+      },
+      "momentum": {
+        "author": {
+          "cagr": 0.137,
+          "annualVol": 0.3,
+          "maxDrawdown": -0.7,
+          "sharpe": 0.52
+        },
+        "measured": null,
+        "measuredDifference": null,
+        "zeroMissingReturnScenario": {
+          "cagr": 0.12430778225397487,
+          "maxDrawdown": -0.7012149288648435
+        },
+        "scenarioDifference": {
+          "cagr": -0.012692217746025136,
+          "maxDrawdown": -0.0012149288648435341
+        }
+      },
+      "lowvol": {
+        "author": {
+          "cagr": 0.107,
+          "annualVol": 0.105,
+          "maxDrawdown": -0.26,
+          "sharpe": 0.84
+        },
+        "measured": null,
+        "measuredDifference": null,
+        "zeroMissingReturnScenario": {
+          "cagr": 0.10507104592674166,
+          "maxDrawdown": -0.26032026287645216
+        },
+        "scenarioDifference": {
+          "cagr": -0.0019289540732583405,
+          "maxDrawdown": -0.0003202628764521487
+        }
+      },
+      "dual": {
+        "author": {
+          "cagr": 0.139,
+          "annualVol": 0.157,
+          "maxDrawdown": -0.45,
+          "sharpe": 0.79
+        },
+        "measured": null,
+        "measuredDifference": null,
+        "zeroMissingReturnScenario": {
+          "cagr": 0.13857515685068678,
+          "maxDrawdown": -0.45834397173092833
+        },
+        "scenarioDifference": {
+          "cagr": -0.0004248431493132365,
+          "maxDrawdown": -0.008343971730928323
+        }
+      },
+      "triple": {
+        "author": {
+          "cagr": 0.147,
+          "annualVol": 0.175,
+          "maxDrawdown": -0.51,
+          "sharpe": 0.77
+        },
+        "measured": null,
+        "measuredDifference": null,
+        "zeroMissingReturnScenario": {
+          "cagr": 0.14328050986212992,
+          "maxDrawdown": -0.5206130967878748
+        },
+        "scenarioDifference": {
+          "cagr": -0.0037194901378700684,
+          "maxDrawdown": -0.01061309678787481
+        }
+      },
+      "SPY": {
+        "author": {
+          "cagr": 0.084,
+          "annualVol": 0.152,
+          "maxDrawdown": -0.51,
+          "sharpe": 0.49
+        },
+        "measured": null,
+        "measuredDifference": null,
+        "zeroMissingReturnScenario": {
+          "cagr": 0.08413742387916479,
+          "maxDrawdown": -0.5079785042707656
+        },
+        "scenarioDifference": {
+          "cagr": 0.00013742387916478027,
+          "maxDrawdown": 0.0020214957292343794
+        }
+      }
+    }
+  },
+  "longestSegmentDiagnostic": {
+    "start": "2022-08",
+    "end": "2026-06",
+    "months": 47,
+    "metrics": {
+      "value": {
+        "months": 47,
+        "cagr": 0.17105357534558907,
+        "maxDrawdown": -0.17355052867561394,
+        "annualVol": 0.20976204663749293,
+        "sharpe": 0.6519448431519261
+      },
+      "momentum": {
+        "months": 47,
+        "cagr": 0.6078535553584781,
+        "maxDrawdown": -0.24024591120871286,
+        "annualVol": 0.3849368351876451,
+        "sharpe": 1.320241298102582
+      },
+      "lowvol": {
+        "months": 47,
+        "cagr": 0.06147623628194654,
+        "maxDrawdown": -0.11424207013172616,
+        "annualVol": 0.12275230681800664,
+        "sharpe": 0.1913576674006691
+      },
+      "dual": {
+        "months": 47,
+        "cagr": 0.1189879170180379,
+        "maxDrawdown": -0.14380803696398325,
+        "annualVol": 0.14809838380985832,
+        "sharpe": 0.5413267303454921
+      },
+      "triple": {
+        "months": 47,
+        "cagr": 0.2780586614208105,
+        "maxDrawdown": -0.13732921720593105,
+        "annualVol": 0.19560593048229633,
+        "sharpe": 1.139553194784103
+      },
+      "SPY": {
+        "months": 47,
+        "cagr": 0.18004350689971838,
+        "maxDrawdown": -0.129447013245084,
+        "annualVol": 0.14697219292430191,
+        "sharpe": 0.9110016883698674
+      }
+    },
+    "warning": "Longest available contiguous segment, selected by coverage, not the 26-year result."
+  },
+  "executionConvention": "月末复权收盘至次月末复权收盘（研究口径，非实际成交）"
+}

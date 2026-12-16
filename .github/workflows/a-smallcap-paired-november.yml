@@ -1,0 +1,99 @@
+name: A-share paired November 2023 variance
+on:
+  push:
+    branches: [dot/a-smallcap-paired-november]
+    paths: ['.github/workflows/a-smallcap-paired-november.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-corrected-volatility-attribution
+  cancel-in-progress: false
+jobs:
+  continuous:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7260d8beb084403af3648f40c431388a6f8649e1
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Compare paired returns without exporting constituent records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          base=$(mktemp -d)
+          trap 'rm -rf "$base"' EXIT
+          for lane in old new; do
+            root="$base/$lane"
+            mkdir -p "$root/yearly"
+            if [ "$lane" = old ]; then run_id=49791644731; cutoff=2026-12-16T14:17:28Z
+            else run_id=49841507186; cutoff=2026-12-16T17:52:00Z; fi
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false) | [.name,.id] | @tsv' > "$root/year-index"
+            for year in $(seq 2013 2026); do
+              id=$(awk -F '\t' -v name="v2-year-$year" '$1==name' "$root/year-index" | cut -f2)
+              test -n "$id"
+              gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+              unzip -p "$root/input.zip" "year-$year.enc" > "$root/yearly/year-$year.enc"
+              test -s "$root/yearly/year-$year.enc"
+              rm "$root/input.zip"
+            done
+            gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and .size_in_bytes>0 and (.name|startswith("private-v2-bulk-"))) | [.name,.created_at,.id] | @tsv' | awk -F '\t' -v cutoff="$cutoff" '$2<=cutoff' > "$root/inventory"
+            for kind in market execution; do
+              for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+                if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+                name="private-v2-bulk-$kind-$part"
+                id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+                if [ -z "$id" ]; then echo "Missing archive $name"; exit 1; fi
+                gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+                unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind-$part.enc"
+                test -s "$root/$kind-$part.enc"
+                rm "$root/input.zip"
+              done
+            done
+            git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+            git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          done
+          PYTHONPATH=scripts python -u - "$base" <<'PY'
+          import contextlib, json, math, statistics as st, sys
+          from pathlib import Path
+          import smallcap_v2_full_history_research as r
+          orig=r.replay_both
+          results={}
+          for lane,v,f,d in [('old',.3693631704905429,25.03425940240037,9.35584596758427),('new',.3953118011374389,29.17537584812378,9.957505245185136)]:
+              def cap(sessions,plans):
+                  month,full,dynamic=orig(sessions,plans)
+                  assert len(plans)==155 and full[-1]['date']=='20261130'
+                  for rows,exp in [(full,f),(dynamic,d)]:
+                      assert math.isclose(rows[-1]['nav']/rows[0]['nav']-1,exp,rel_tol=1e-10),f'{lane} terminal mismatch'
+                  jan=next(x for x in month if x['execution'].startswith('202401'))
+                  assert jan['officialTarget']==.4 and math.isclose(jan['annualizedVolatility'],v,abs_tol=1e-10)
+                  sample=[x for x in full if x['date']<=jan['signal']][-60:]
+                  assert len(sample)==60 and (sample[0]['date'], sample[-1]['date'])==('20231009','20231229')
+                  nov=next(p for p in plans if p.execution.startswith('202311'))
+                  results[lane]=(sample,set(nov.stocks),nov.execution)
+                  return month,full,dynamic
+              r.replay_both=cap
+              root=Path(sys.argv[1])/lane
+              with open('/dev/null','w') as sink,contextlib.redirect_stdout(sink):
+                  r.replay(root,root/'yearly')
+          a,sa,da=results['old'];b,sb,db=results['new']
+          assert da==db and len(sa)==len(sb)==20
+          assert [x['date'] for x in a]==[x['date'] for x in b]
+          va=[x['dailyReturn'] for x in a];vb=[x['dailyReturn'] for x in b]
+          assert math.isclose(st.stdev(va)*math.sqrt(252),.3693631704905429,abs_tol=1e-10)
+          assert math.isclose(st.stdev(vb)*math.sqrt(252),.3953118011374389,abs_tol=1e-10)
+          ix=[i for i,x in enumerate(a) if x['date'].startswith('202311')]
+          assert len(ix)==22
+          delta=[vb[i]-va[i] for i in ix]
+          variance_delta=sum((vb[i]-st.mean(vb))**2-(va[i]-st.mean(va))**2 for i in ix)*252/59
+          print(json.dumps({'pairedNovemberAudit':{'days':22,'sameSessions':True,'bothOriginalTerminalControlsPassed':True,'novemberTargetOverlap':len(sa&sb),'changedDailyReturns':sum(abs(x)>1e-10 for x in delta),'maxAbsoluteDailyReturnDelta':max(map(abs,delta)),'novemberNetOld':math.prod(1+va[i] for i in ix)-1,'novemberNetCorrected':math.prod(1+vb[i] for i in ix)-1,'meanStockWeightOld':st.mean(a[i]['stockWeight'] for i in ix),'meanStockWeightCorrected':st.mean(b[i]['stockWeight'] for i in ix),'novemberVarianceDeltaContribution':variance_delta,'full60dVarianceDelta':(st.variance(vb)-st.variance(va))*252,'formal':False}},allow_nan=False),flush=True)
+          PY

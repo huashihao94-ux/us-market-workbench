@@ -88,10 +88,10 @@ def _check_entry_gate():
     assert missing_entry_gate("ATH-PA", "2022-01-03", "2021-12-31", ENTRY_TERMINATION["0001527469"])=="class_or_historical_symbol_requires_review"
     assert missing_entry_gate("CIN", "2006-04-03", "2006-03-31", ENTRY_TERMINATION["0000899652"])=="terminal_before_scheduled_buy"
 
-def fraction_cash_sensitivity(entry,exit,price):
+def fraction_cash_sensitivity(entry,exit,price,exchange_units=463):
     """Bound the old-share normalized variation; not assumed original trade sizes."""
     def calc(n):
-        fraction=((n*463)%1000)/1000
+        fraction=((n*exchange_units)%1000)/1000
         bp=fraction*abs(price-exit)/(n*entry)*10000
         return math.ceil(bp)
     return {"boundBpsIfAtLeast100PredecessorShares":math.ceil(.999*abs(price-exit)/(100*entry)*10000),
@@ -391,6 +391,8 @@ def main(root):
     # Cameron: issuer filing confirms mixed consideration absent from the
     # archive search. Verify the replay boundary without promoting the return.
     cameron=Counter()
+    cameron_sensitivity={}
+    assert fraction_cash_sensitivity(100,100,120,716)["ceilAbsDifferenceBpsForIllustrativeLots"]=={"10":32,"100":12,"1000":0}
     for row in anomalies:
         if month_counts[row["month"]]!=1 or not row["entry_present"] or row["exit_present"]:
             continue
@@ -413,13 +415,17 @@ def main(root):
         cameron["entryAfterLegalCloseDate"]+=row["entry_date"]>"2016-04-01"
         cameron["scheduledExitAtOrAfterClose"]+=row["exit_date"]>="2016-04-01"
         cameron["scheduledExitOnCloseDate"]+=row["exit_date"]=="2016-04-01"
+        supported_quotes={}
         for label,sym,d in (("rawOriginalEntry",row["ticker"],row["entry_date"]),
                             ("rawSuccessorAtScheduledExit","SLB",row["exit_date"]),
                             ("rawContractFractionReference","SLB","2016-03-31")):
             quotes=db.execute("""SELECT try_cast(closeunadj AS DOUBLE) FROM stocks
                 WHERE trim(ticker)=? AND try_cast(date AS DATE)=try_cast(? AS DATE)""",
                 [sym,d]).fetchall()
-            cameron[label]+=len(quotes)==1 and quotes[0][0] is not None and math.isfinite(quotes[0][0]) and quotes[0][0]>0
+            valid=len(quotes)==1 and quotes[0][0] is not None and math.isfinite(quotes[0][0]) and quotes[0][0]>0
+            cameron[label]+=valid
+            if valid:
+                supported_quotes[label]=quotes[0][0]
         succ=db.execute("""SELECT DISTINCT trim(permaticker),secfilings FROM tickers
             WHERE lower("table") IN ('stocks','sep','sharadar/sep') AND trim(ticker)='SLB'
             AND try_cast(firstpricedate AS DATE)<=try_cast(? AS DATE)
@@ -427,12 +433,20 @@ def main(root):
             [row["exit_date"],row["exit_date"]]).fetchall()
         cameron["datedSuccessorPermanentIdentityVerified"]+=(
             len({i for i,u in succ if i})==1 and {cik_from_sec_url(u) for i,u in succ}=={"0000087347"})
+        if row["entry_date"]=="2016-04-01" and row["exit_date"]>"2016-04-01" and len(supported_quotes)==3 and cameron["datedSuccessorPermanentIdentityVerified"]==1:
+            cameron_sensitivity=fraction_cash_sensitivity(
+                supported_quotes["rawOriginalEntry"],supported_quotes["rawSuccessorAtScheduledExit"],
+                supported_quotes["rawContractFractionReference"],716)
     report["cameronMixedMergerAudit"]={"archiveGates":dict(cameron),
+        "publishedMergerTimeEastern":"18:00",
+        "legalEventAfterOriginalEntrySessionClose":bool(cameron["entryOnLegalCloseDate"]),
+        "researchFractionSensitivityOnly":cameron_sensitivity,
         "legalClose":"2016-04-01","cashPerShare":14.44,"successorSharesPerShare":0.716,
         "fractionUsesPriorNYSEBusinessDayClose":True,
         "originalLotAndDeliveryAtScheduledExitVerified":False,"formalRepair":False,
         "sources":["https://www.sec.gov/Archives/edgar/data/87347/000119312516528742/d172441d8k.htm",
-                   "https://www.sec.gov/Archives/edgar/data/941548/000119312515379364/d27342ddefm14a.htm"]}
+                   "https://www.sec.gov/Archives/edgar/data/941548/000119312515379364/d27342ddefm14a.htm",
+                   "https://investorcenter.slb.com/static-files/d87927c1-7073-4590-8c36-3f7655bc9d58#page=1"]}
     report["terminalDistributionAudit"]=payments
     # Prioritize traceable stock exchanges over repeatedly retrying cash
     # distributions without primary payment evidence. No successor is assumed.

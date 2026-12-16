@@ -99,6 +99,41 @@ class V2Tests(unittest.TestCase):
         self.assertEqual(direction(11,10,11,9,None,True,False,True,"20260102"),(False,True))
         self.assertEqual(direction(9,10,11,9,None,True,False,True,"20260102"),(True,False))
         self.assertEqual(direction(10,10,11,9,None,True,False,True,"20160104"),(False,False))
+    def test_initial_halt_preserves_order_and_uses_last_valid_basis(self):
+        import sqlite3,json
+        import smallcap_v2_halt_fixed_roster as engine
+        market,execution=sqlite3.connect(":memory:"),sqlite3.connect(":memory:")
+        for db in (market,execution):
+            db.execute("CREATE TABLE source_data(endpoint TEXT,query_key TEXT,raw TEXT,rows INTEGER)")
+        def put(db,ep,d,rows):
+            rows=[dict(ts_code="A",trade_date=d,**r) for r in rows]
+            db.execute("INSERT INTO source_data VALUES(?,?,?,?)",(ep,d,json.dumps(rows),len(rows)))
+        dates=["20131230","20131231","20140102","20140103"]
+        for day in dates:
+            quote= [{"close":10.,"pre_close":10.,"vol":1.}] if day==dates[0] else ([{"close":10.5,"pre_close":10.,"vol":1.}] if day==dates[-1] else [])
+            put(market,"daily",day,quote)
+            put(market,"adj_factor",day,[{"adj_factor":2.}])
+            if day>=dates[2]:
+                put(execution,"stk_limit",day,[{"up_limit":11.,"down_limit":9.}])
+                put(execution,"suspend_d",day,[{"suspend_type":"S","suspend_timing":""}] if day==dates[2] else [])
+        self.assertEqual(engine.seed_initial_basis(market,dates[1],{"A"}),{"A":20.})
+        prior=engine.SIGNAL
+        try:
+            engine.SIGNAL=dates[1]
+            sessions,block=engine.sessions_for_signals(market,execution,[dates[2:]], [Signal(dates[1],dates[2],("A",))],{},reviewed=True,strict_initial_basis=True)
+        finally:
+            engine.SIGNAL=prior
+        self.assertIsNone(block)
+        self.assertEqual(sessions[1].marks["A"],Mark(1.,False,False))
+        self.assertAlmostEqual(sessions[2].marks["A"].gross_return,1.05)
+        self.assertTrue(sessions[2].marks["A"].can_buy)
+        codes=tuple(str(i) for i in range(19))+("A",)
+        marks={k:Mark(1.,True,True) for k in codes if k!="A"}
+        m,f,r=replay_both([Session(dates[1],{}),Session(dates[2],dict(marks,A=sessions[1].marks["A"])),Session(dates[3],dict(marks,A=sessions[2].marks["A"]))],[Signal(dates[1],dates[2],codes)])
+        self.assertNotIn("A",f[1]["holdings"])
+        self.assertGreater(f[1]["buyOrders"]["A"],0)
+        self.assertGreater(f[2]["holdings"]["A"],0)
+
     def test_dual(self):
         codes=tuple(str(i) for i in range(20))
         days=["20251231","20260102","20260105"]

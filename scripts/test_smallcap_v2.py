@@ -66,6 +66,22 @@ class V2Tests(unittest.TestCase):
         self.assertEqual(labels["delisted"],-1.)
         labels=research_ic_labels(daily,"20240103","20240108",["empty"],{"empty":{"20240103"}})
         self.assertTrue(np.isnan(labels["empty"]))
+    def test_fast_dividend_prefilter_equivalence(self):
+        from smallcap_v2_2024_minimal_research import complete_dividend_pool
+        f=pd.DataFrame({k:np.arange(1.,41.) for k in REQUIRED})
+        f["code"]=[str(i).zfill(3) for i in range(40)]
+        f["MC"]=np.arange(1.,41.)
+        f["industry"]="A"
+        f["BADsync"]=False
+        f["Lraw"]=np.nan
+        f["Jraw"]=np.nan
+        yields={code: (0. if i==1 else float(i)) for i,code in enumerate(f.code) if i%7!=0}
+        f["D"]=f.code.map(yields)
+        legacy,_,audit=candidate_scores(f)
+        fast,_,fast_audit=candidate_scores(complete_dividend_pool(f,yields))
+        self.assertEqual(audit,fast_audit)
+        pd.testing.assert_frame_equal(legacy,fast)
+        pd.testing.assert_frame_equal(select(legacy,FALLBACK),select(fast,FALLBACK))
     def test_versions(self):
         x=pd.DataFrame(dict(period=["20250930"]*4,ann_date=["20251020","20251020","20251101","20251201"],f_ann_date=["20251020","20251020","20251101","20251201"],NI=[1,2,3,4]))
         p=pd.Period("2025Q3")

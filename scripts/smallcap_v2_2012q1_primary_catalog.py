@@ -41,8 +41,9 @@ def main(root,dest):
         d=next(iter(listings[code]))
         column="szse" if code.endswith(".SZ") else "sse"
         if d<=date(2013,4,30):
-            for lo,hi in [(date(2013,4,1),date(2013,4,15)),(date(2013,4,16),date(2013,4,24)),(date(2013,4,25),date(2013,4,30))]:
-                work[lo,hi,"第一季度报告",column].add(code.split(".")[0])
+            for day in range(1,31):
+                stamp=date(2013,4,day)
+                work[stamp,stamp,"第一季度报告",column].add(code.split(".")[0])
         if d<=date(2012,4,30):
             for lo,hi in [(date(2012,4,1),date(2012,4,15)),(date(2012,4,16),date(2012,4,24)),(date(2012,4,25),date(2012,4,30))]:
                 work[lo,hi,"第一季度报告",column].add(code.split(".")[0])
@@ -64,10 +65,10 @@ def main(root,dest):
     attempted=0
     for (lo,hi,query,column),codes in sorted(work.items()):
         try:
-            for page in range(1,5):
+            for page in range(1,9):
                 attempted+=1
                 res=pull(lo,hi,query,column,page)
-                time.sleep(.22)
+                time.sleep(.25)
                 if "announcements" not in res:
                     raise ValueError("unrecognized public catalog response")
                 counts["successfulPages"]+=1

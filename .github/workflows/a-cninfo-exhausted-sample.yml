@@ -53,19 +53,42 @@ jobs:
                       except ValueError: pass
               return dates
           AMT=r"(\d+(?:\.\d+)?)"
-          CASH=r"每(10|1)?股(?:派发|派送|派|分配|发放)(?:人民币)?(?:现金红利|现金股利|现金|红利)?(?:人民币)?(?:(\(含税\))[:：]?)?"+AMT+r"元(?:人民币)?(?:现金红利|现金股利|现金)?(\((?:含税|税前|税后|不含税|扣税后)\))?"
+          TAG=r"\((?:含税|税前|税后|不含税|扣税后)\)"
+          HEAD=r"每(10|1)?股(?:派发|派送|派|分配|发放)"
+          PREFIX=r"(?:(?:人民币)?(?:现金红利|现金股利|现金|红利)(?:人民币)?|人民币)?"
+          SUFFIX=r"(?:人民币)?(?:现金红利|现金股利|现金)?"
+          CASH=HEAD+PREFIX+r"("+TAG+r")?[:：]?"+AMT+r"元("+TAG+r")?"+SUFFIX+r"("+TAG+r")?"
+          NOCASH=r"不进行现金(?:分红|分配)|不派发现金(?:红利|股利)|不实施现金分红|不分配现金(?:红利|股利)|不派(?:发)?现金"
+          BONUS=r"每(?:10|1)?股(?:送红股|送股|送|转增股本|转增)(?:人民币)?(?:[1-9]\d*(?:\.\d+)?|0\.\d*[1-9]\d*)股"
           def cash_terms(t):
               gross=set(); net=set(); ambiguous=set()
               for m in re.finditer(CASH,t):
-                  unit,before,number,after=m.groups()
+                  unit,before,number,after,endtag=m.groups()
                   value=Decimal(number)/Decimal(unit or "1")
-                  if after in {"(税后)","(扣税后)","(不含税)"}:
-                      if not before: net.add(value)
-                      else: ambiguous.add(value)
-                  elif before or after in {"(含税)","(税前)"}: gross.add(value)
+                  tags={x for x in (before,after,endtag) if x}
+                  if tags and tags<={"(含税)","(税前)"}: gross.add(value)
+                  elif tags and tags<={"(税后)","(扣税后)","(不含税)"}: net.add(value)
                   else: ambiguous.add(value)
               return gross,net,ambiguous
           
+          def plan_window(t):
+              # Stop before dates/general tax notes; prioritize explicit current plan sections.
+              tail=re.split(r"股权登记日(?:和|与)?(?:除权除息日|除权\(息\)日)|三[、.]?(?:股权登记|股权登记日|除权除息日)",t,maxsplit=1)[0]
+              headings=list(re.finditer(r"(?:二[、.]|2[、.])?(?:本次)?权益分派方案|(?:二[、.]|2[、.])?(?:本次)?利润分配方案",tail))
+              if headings:
+                  # In standard notices, the numbered second section is the implemented plan.
+                  numbered=[h for h in headings if h.group().startswith(("二","2"))]
+                  if numbered: return tail[numbered[-1].end():]
+              return tail
+          
+          def title_period_conflicts(title, originals):
+              terms=re.findall(r"((?:19|20)\d{2})年(?:(?:第?([一二三四1234])季度)|(年度|半年度|中期))", title)
+              known={str(v.get("end_date","")) for v in originals if re.fullmatch(r"\d{8}",str(v.get("end_date","")))}
+              expected=set()
+              for y,q,annual in terms:
+                  suffix={"一":"0331","二":"0630","三":"0930","四":"1231","1":"0331","2":"0630","3":"0930","4":"1231"}.get(q)
+                  expected.add(y+(suffix or ("1231" if annual=="年度" else "0630")))
+              return bool(known and expected and not (known&expected))
           fixture_day=dt.date(2018,7,10)
           assert ex_dates(norm("股权登记日2018年7月9日，除权(息)日：2018-07-10，派息日2018.7.11"))=={fixture_day}
           assert ex_dates(norm("除息日：股权登记日2018年7月10日"))==set()
@@ -73,7 +96,15 @@ jobs:
           assert cash_terms(norm("每10股派发现金红利（含税）2元；每10股派现金2元"))==({Decimal(".2")},set(),{Decimal(".2")})
           assert cash_terms(norm("每10股送2股转增3股"))==(set(),set(),set())
           assert len(cash_terms(norm("每股派1元(含税)，每10股派2元(含税)"))[0])==2
-          print(json.dumps({"syntheticParserChecksPassed":6}),flush=True)
+          assert cash_terms(norm("每10股派2.00元人民币现金（含税；扣税后另计）"))[0]==set()
+          assert cash_terms(norm("每10股派2.00元人民币现金（含税）"))[0]=={Decimal(".2")}
+          assert cash_terms(norm("每1股派0.3元（含税）人民币现金"))[0]=={Decimal(".3")}
+          assert re.search(NOCASH,"不派发现金红利") and re.search(BONUS,"每10股转增3股")
+          assert not re.search(NOCASH,"现金条款未知") and not re.search(BONUS,"每10股转增0股")
+          assert title_period_conflicts("2017年度权益分派实施公告",[{"end_date":"20161231"}])
+          assert not title_period_conflicts("2017年半年度权益分派实施公告",[{"end_date":"20170630"}])
+          assert plan_window("一、旧方案二、权益分派方案现方案三、股权登记日和除权除息日")=="现方案"
+          print(json.dumps({"syntheticParserChecksPassed":14}),flush=True)
           
           root=Path(os.environ["RUNNER_TEMP"])/"queue"
           restore(root/"checkpoint.enc",root/"private.sqlite")
@@ -121,7 +152,11 @@ jobs:
                   notices=[x for x in issuer if re.search("权益分派实施|利润分配实施|派息实施|分红实施",x.get("announcementTitle") or "")]
                   if not notices: counts["noImplementationNoticeKeys"]+=1
                   qualifying=0
-                  for x in notices[:2]:
+                  if len(notices)>1:
+                      counts["multipleImplementationNoticesNeedsVersionReviewKeys"]+=1
+                      continue
+                  for x in notices[:1]:
+                      if counts["implementationNoticesExamined"]>=5: break
                       counts["implementationNoticesExamined"]+=1
                       url=urljoin("https://static.cninfo.com.cn/",x.get("adjunctUrl") or "")
                       if urlsplit(url).hostname!="static.cninfo.com.cn" or not urlsplit(url).path.lower().endswith(".pdf"):
@@ -143,7 +178,17 @@ jobs:
                           continue
                       counts["officialPDFTextRead"]+=1
                       dates=ex_dates(t)
-                      gross,net,unknown=cash_terms(t)
+                      plan=plan_window(t)
+                      gross,net,unknown=cash_terms(plan)
+                      no_cash=bool(re.search(NOCASH,plan))
+                      bonus=bool(re.search(BONUS,plan))
+                      if re.search("每10股|每1股|每股",plan): counts["planUsesPerShareUnitText"]+=1
+                      if re.search("含税|税前",plan): counts["planExplicitPretaxMarker"]+=1
+                      if re.search("元人民币现金",plan): counts["planAmountBeforeCashWords"]+=1
+                      if re.search("现金红利|人民币现金",plan): counts["planCashWords"]+=1
+                      if no_cash: counts["explicitNoCashPlanText"]+=1
+                      if bonus: counts["explicitPositiveBonusSharesPlanText"]+=1
+                      if no_cash and gross: counts["contradictoryNoCashAndGrossPlan"]+=1
                       counts["exactNormalizedExDate" if dates=={day} else "conflictingOrWrongExDate" if dates else "exDateNotParsed"]+=1
                       counts["uniqueExplicitPretaxPerShare" if len(gross)==1 else "conflictingPretaxAmounts" if gross else "noExplicitPretaxUnitAmount"]+=1
                       if net: counts["separateNetTermsParsed"]+=1
@@ -151,18 +196,23 @@ jobs:
                       if re.search("更正|修订|取消|调整|补充",x.get("announcementTitle") or ""):
                           counts["amendmentNeedsVersionReview"]+=1
                           continue
+                      if title_period_conflicts(x.get("announcementTitle") or "",originals):
+                          counts["noticePeriodConflictsWithArchive"]+=1
+                          continue
                       known=set()
                       for v in originals:
                           try:
                               z=Decimal(str(v.get("cash_div_tax")))
                               if z.is_finite(): known.add(z)
                           except Exception: pass
-                      if dates=={day} and len(gross)==1:
+                      if dates=={day} and no_cash and not gross and not unknown and (not known or known=={Decimal(0)}):
+                          counts["exactDateExplicitStockOnlyKeys" if bonus else "exactDateExplicitNoCashKeys"]+=1
+                      if dates=={day} and len(gross)==1 and not no_cash:
                           if known and known!=gross:
                               counts["originalKnownPretaxAmountConflict"]+=1
                           else:
                               qualifying+=1
                   if qualifying==1: counts["uniqueDateAndCashCandidateKeys"]+=1
                   if qualifying>1: counts["duplicateQualifyingNeedsVersionReviewKeys"]+=1
-          print(json.dumps({"cninfoExactSixDiagnostic":dict(counts),"publishedRepairs":0,"researchOnly":True}),flush=True)
+          print(json.dumps({"cninfoFivePDFTemplateDiagnostic":dict(counts),"publishedRepairs":0,"researchOnly":True}),flush=True)
           PY

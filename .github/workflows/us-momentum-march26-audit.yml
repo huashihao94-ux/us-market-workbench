@@ -1,0 +1,75 @@
+name: US momentum March 2026 author example audit
+on:
+  push:
+    branches: [dot/us-momentum-march26-audit]
+    paths: ['.github/workflows/us-momentum-march26-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  one-month:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Restore authenticated joined and price archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/factor-replay"
+          mkdir -p "$root"
+          restore_input() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion' | grep -Fx success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          restore_input 49163735396 sharadar-factor-joined-encrypted joined.enc joined.enc
+
+          restore_input 49970196711 us-author-last-trade-replay private-factor-replay.enc replay.enc
+      - name: Compare public example and single-month aggregate
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          PYTHONPATH=scripts python - <<'PY'
+          import duckdb, os, pathlib, json
+          from sharadar_private_read import restore
+          from sharadar_factor_replay import select, monthindex, num
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"factor-replay"
+          try:
+              restore(root/"joined.enc",root/"joined.parquet")
+              restore(root/"replay.enc",root/"replay.json")
+              db=duckdb.connect()
+              db.from_parquet(str(root/"joined.parquet")).create_view("joined")
+              history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined WHERE month BETWEEN '2025-03' AND '2026-02'").fetchall()}
+              cur=db.execute("SELECT * FROM joined WHERE month='2026-03'")
+              rows=[dict(zip([d[0] for d in cur.description],r)) for r in cur.fetchall()]
+              dates={r['date'] for r in rows}
+              assert len(dates)==1
+              asof=dates.pop()
+              if not isinstance(asof,str): asof=asof.isoformat()
+              assert asof=="2026-03-31"
+              selected={h['ticker'] for h in select(rows,history,asof)['momentum']}
+              public={'WDC','STX','MU','LITE','CIEN','COHR','CDE','HL'}
+              d=json.loads((root/"replay.json").read_text())
+              assert d["validMonths"]==d["contiguousMonths"]==312
+              assert "author research" in d["executionConvention"]
+              nav={x["month"]:x["nav"] for x in d["metrics"]["momentum"]["curve"]}
+              print(json.dumps({"signal":asof,"holdingMonth":"2026-04","publicMentioned":len(public),"selected":len(selected),"publicExamplesMatched":len(selected&public),"archivedAprilReturn":nav["2026-04"]/nav["2026-03"]-1,"authorAprilApproximateReturn":0.38}))
+          except Exception as e:
+              print(json.dumps({"failed":type(e).__name__}))
+              raise SystemExit(1)
+          PY
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/factor-replay"

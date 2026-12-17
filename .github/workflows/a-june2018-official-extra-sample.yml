@@ -1,0 +1,170 @@
+name: Official reports for three June 2018 EX gaps
+on:
+  push:
+    branches: [dot/a-bse-202311-finance-inputs]
+    paths: ['.github/workflows/a-june2018-official-extra-sample.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  trace:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - uses: actions/download-artifact@v4
+        with:
+          name: targeted-financial-queue-2018
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/queue
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/inputs
+      - run: command -v pdftotext || (sudo apt-get update -qq && sudo apt-get install -y poppler-utils)
+      - name: Check no more than three actual 2016 issuer PDF reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          umask 077
+          ROOT=$(mktemp -d)
+          export ROOT
+          trap 'rm -rf "$ROOT"' EXIT
+          for part in 2012-2016 2017-2021; do
+            id=$(awk -F '\t' -v part="$part" '$1=="private-v2-bulk-finance-"part' "$RUNNER_TEMP/inputs/source-inventory.tsv" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$ROOT/finance.zip"
+            unzip -p "$ROOT/finance.zip" v2-bulk.enc > "$ROOT/finance-$part.enc"
+            rm "$ROOT/finance.zip"
+          done
+          python - <<'PY'
+          import collections,datetime as dt,json,os,re,subprocess,tempfile,unicodedata
+          from pathlib import Path
+          from urllib.parse import urljoin,urlsplit
+          from zoneinfo import ZoneInfo
+          import requests
+          from smallcap_v2_full_history_research import unseal
+          from smallcap_v2_2024_minimal_research import shard
+          from smallcap_v2_offline_audit import candidate
+          from decimal import Decimal
+          HEAD=r"非经常性损益项目(?:和|及|与)?(?:金额|明细)"
+          TOTAL=r"^\s*(?:合\s*计|总\s*计)\s+(?:人民币)?([-−]?\d[\d,]*(?:\.\d+)?)\s*(?:(?:[-—－]+)\s*)?$"
+          def statement_kind(title,p):
+              if str(p.year) not in title or "报告" not in title or re.search("摘要|更正|修订|修正|说明|补充|提示|更新",title):return False
+              pats={3:"第一季度|一季度",6:"半年度|中期",9:"第三季度|三季度",12:r"(?<!半)年度报告|年报"}
+              return any(re.search(pats[p.month],title) for _ in (0,)) and (p.month!=12 or not re.search("半年度|中期",title))
+          def parse_pdf(text,month):
+              lines=unicodedata.normalize("NFKC",text).splitlines()
+              n=lambda t:re.sub(r"\s+","",t)
+              sections=[i for i,l in enumerate(lines) if re.search(HEAD,n(l)) and len(n(l))<=42]
+              flags=collections.Counter()
+              totals=[]
+              for i in sections:
+                  flags["sectionHeads"]+=1
+                  near=n("".join(lines[max(0,i-4):i+14]))
+                  if not re.search(r"单位[:：](?:人民币)?元(?!万|千)",near) or re.search("万元|千元|币种[:：](?!人民币)",near):
+                      flags["missingNearbyCNYUnit"]+=1;continue
+                  if month==9 and not re.search("年初至(?:报告期末|今)|本年累计|1[-－至]9月",near):
+                      flags["missingCumulativeHeader"]+=1;continue
+                  for l in lines[i+1:i+75]:
+                      if re.search(r"报告期末股东|股东总数|股本结构|主要会计数据|非经常性损益项目(?:和|及|与)?(?:金额|明细)",n(l)):break
+                      m=re.match(TOTAL,l)
+                      if m:
+                          totals.append(Decimal(m.group(1).replace(",","").replace("−","-")))
+                          break
+              return flags,totals
+          assert statement_kind("2016年第一季度报告正文",dt.date(2016,3,31))
+          assert not statement_kind("2016年第三季度报告(更正)",dt.date(2016,9,30))
+          assert not statement_kind("2016年半年度报告",dt.date(2016,12,31))
+          assert parse_pdf("非经常性损益项目和金额\n单位：元\n项目 年初至报告期末金额 说明\n合计 -2,437.00 --",9)[1]==[Decimal("-2437.00")]
+          assert parse_pdf("非经常性损益项目和金额\n单位：万元\n合计 1.1 --",3)[1]==[]
+          assert parse_pdf("主要会计数据\n合计 2.0 --",3)[1]==[]
+          print(json.dumps({"originalEXParserFixturesPassed":6}),flush=True)
+          signal=dt.date(2018,5,31)
+          queue=unseal(Path(os.environ["RUNNER_TEMP"])/"queue"/"finance-queue-2018.enc")
+          req=sorted({(e["code"],g["period"]) for e in queue["entries"] for g in e["source_requests"]
+                      if e["signal"]=="20180531" and g["table"]=="extra" and g["field"]=="EX" and g["state"]=="field_missing_or_conflicting"})
+          assert len(req)==124
+          db=shard(Path(os.environ["ROOT"]),"finance",("2012-2016","2017-2021"))
+          by={}
+          samples=[]
+          for c,p in req:
+              if not c.endswith((".SH",".SZ")):continue
+              if p not in by:
+                  by[p]=[r for (j,) in db.execute("select raw from raw_source_data where endpoint='fina_indicator_vip' and query_key=?",(p,)) for r in json.loads(j)]
+              rows=[candidate("fina_indicator_vip",r,p,collections.Counter()) for r in by[p] if r.get("ts_code")==c]
+              times=[d for z in rows if z for d in (z[1][0],) if d<signal]
+              if times and c not in {i for i,_,_ in samples}:samples.append((c,p,min(times)))
+              if len(samples)==3:break
+          counts=collections.Counter()
+          with requests.Session() as s:
+           s.headers.update({"User-Agent":"Mozilla/5.0","Referer":"https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice"})
+           wanted={c.split(".")[0] for c,_,_ in samples}
+           orgs=collections.defaultdict(set)
+           for name in ("szse","sse"):
+             try:
+              r=s.get(f"https://www.cninfo.com.cn/new/data/{name}_stock.json",timeout=8);r.raise_for_status()
+              z=r.json()
+              for row in z.get("stockList",[]) if isinstance(z,dict) else z:
+                 c=str(row.get("code","")); k=str(row.get("orgId",""))
+                 if c in wanted and re.fullmatch("[A-Za-z0-9_-]{1,60}",k):orgs[c].add(k)
+             except Exception:counts["orgIndexUnavailable"]+=1
+           for c,p,earliest in samples:
+             counts["sampledExactIssuerPeriods"]+=1
+             q=dt.datetime.strptime(p,"%Y%m%d").date()
+             symbol,market=c.split(".")
+             ids=orgs[symbol]
+             stock=f"{symbol},{next(iter(ids))}" if len(ids)==1 else ""
+             counts["issuerOrgFiltered" if stock else "publicSymbolFallback"]+=1
+             try:
+                r=s.post("https://www.cninfo.com.cn/new/hisAnnouncement/query",data=dict(pageNum=1,pageSize=30,
+                   column={"SH":"sse","SZ":"szse"}[market],plate="",stock=stock,searchkey="" if stock else symbol,
+                   category="",seDate=f"{q.isoformat()}~{earliest.isoformat()}",isHLtitle="true",tabName="fulltext"),timeout=8)
+                counts[f"officialQueryHTTP{r.status_code}"]+=1
+                r.raise_for_status()
+                docs=r.json().get("announcements") or []
+             except Exception:counts["queryFailures"]+=1;continue
+             found={}
+             for x in docs:
+                if str(x.get("secCode"))!=symbol or (ids and x.get("orgId") and x["orgId"] not in ids):continue
+                if not statement_kind(x.get("announcementTitle") or "",q):continue
+                try:d=dt.datetime.fromtimestamp(int(x["announcementTime"])/1000,ZoneInfo("Asia/Shanghai")).date()
+                except (ValueError,KeyError,TypeError):continue
+                if q<=d<=earliest<signal:found[d,x.get("adjunctUrl")]=x
+             if not found:counts["noEligibleOriginalNotice"]+=1;continue
+             first=min(d for d,k in found)
+             unique={k for d,k in found if d==first}
+             if len(unique)!=1:counts["earliestOfficialVersionUnresolved"]+=1;continue
+             counts["uniqueEarliestOriginalNotice"]+=1
+             link=urljoin("https://static.cninfo.com.cn/",next(iter(unique)) or "")
+             if urlsplit(link).hostname!="static.cninfo.com.cn" or not urlsplit(link).path.lower().endswith(".pdf"):
+                counts["invalidOfficialPDFLink"]+=1;continue
+             try:
+                b=s.get(link,timeout=10,allow_redirects=False)
+                if not (b.ok and b.content.startswith(b"%PDF") and len(b.content)<15000000):
+                   counts["officialPDFTypeOrTransportFailed"]+=1;continue
+                with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp:
+                   tmp.write(b.content);tmp.flush()
+                   t=subprocess.run(["pdftotext","-layout",tmp.name,"-"],capture_output=True,text=True,timeout=15,check=True).stdout
+             except Exception:counts["officialPDFDownloadOrExtractFailed"]+=1;continue
+             counts["officialPDFTextRead"]+=1
+             cover=re.sub(r"\s+","",unicodedata.normalize("NFKC",t)[:4500])
+             if not re.search(r"(?:证券代码|股票代码)[:：]?"+symbol+r"(?!\d)",cover) or not statement_kind(cover,q):
+                counts["PDFCoverPeriodOrIssuerUnconfirmed"]+=1;continue
+             flags,values=parse_pdf(t,q.month)
+             counts.update(flags)
+             if len(values)==1:counts["uniqueStrictCumulativeEXEvidence"]+=1
+             elif values:counts["ambiguousSupplementalReportTotals"]+=1
+             else:counts["EXNotStrictlyVerified"]+=1
+          print(json.dumps({"june2018OfficialSupplementalSample":dict(counts),"exactMaxPDFs":3,"publishedRepairs":0,"productionChanged":False}),flush=True)
+          PY

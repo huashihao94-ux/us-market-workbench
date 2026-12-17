@@ -1,0 +1,83 @@
+name: Official CNINFO on six exhausted dividend queue keys
+on:
+  push:
+    branches: [dot/a-cninfo-exhausted-sample]
+    paths: ['.github/workflows/a-cninfo-exhausted-sample.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  probe:
+    timeout-minutes: 12
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - run: command -v pdftotext || (sudo apt-get update -qq && sudo apt-get install -y poppler-utils)
+      - uses: actions/download-artifact@v4
+        with:
+          name: dividend-gap-checkpoint
+          run-id: 50115301020
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/queue
+      - name: Search official public exchange notices for existing historical event keys
+        env:
+          PYTHONPATH: scripts
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/queue/private.sqlite"' EXIT
+          python - <<'PY'
+          import collections,datetime as dt, re, json, os, sqlite3, subprocess, tempfile
+          from pathlib import Path
+          import requests
+          from smallcap_v2_bulk_collect import restore
+          from urllib.parse import urljoin,urlsplit
+          root=Path(os.environ["RUNNER_TEMP"])/"queue"
+          restore(root/"checkpoint.enc",root/"private.sqlite")
+          with sqlite3.connect(root/"private.sqlite") as db:
+              rows=db.execute("""select code,min(day) from queue where state='needs_new_source'
+                 and (code like '%.SH' or code like '%.SZ') and day between '20170101' and '20181231'
+                 group by code order by min(day),code limit 6""").fetchall()
+          counts=collections.Counter()
+          if not rows: raise SystemExit("No eligible 2017/18 keys in terminal checkpoint")
+          with requests.Session() as s:
+           s.headers.update({"User-Agent":"Mozilla/5.0", "Referer":"https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice"})
+           for code,day in rows:
+              counts["sampledExhaustedKeys"]+=1
+              symbol,exch=code.split(".")
+              day=dt.datetime.strptime(day,"%Y%m%d").date()
+              try:
+                  f=(day-dt.timedelta(days=21)).isoformat()+"~"+(day+dt.timedelta(days=3)).isoformat()
+                  a=s.post("https://www.cninfo.com.cn/new/hisAnnouncement/query",
+                       data=dict(pageNum=1,pageSize=30,column={"SH":"sse","SZ":"szse"}[exch],
+                           plate="",stock="",searchkey=symbol,category="",seDate=f,isHLtitle="true",tabName="fulltext"),timeout=12)
+                  counts[f"queryHTTP{a.status_code}"]+=1
+                  a.raise_for_status()
+                  exact=[x for x in (a.json().get("announcements") or []) if str(x.get("secCode"))==symbol]
+                  if exact:counts["exactIssuerNoticeList"]+=1
+                  relevant=[x for x in exact if re.search("权益分派实施|利润分配实施|派息实施|分红实施",x.get("announcementTitle") or "")][:2]
+                  if relevant:counts["issuerImplementationNoticeList"]+=1
+                  valid=0
+                  for x in relevant:
+                      url=urljoin("https://static.cninfo.com.cn/",x.get("adjunctUrl") or "")
+                      if urlsplit(url).hostname!="static.cninfo.com.cn" or not urlsplit(url).path.lower().endswith(".pdf"):continue
+                      b=s.get(url,timeout=12,allow_redirects=False)
+                      if not b.ok or not b.content.startswith(b"%PDF") or len(b.content)>5000000:continue
+                      counts["officialPDFsParsed"]+=1
+                      with tempfile.NamedTemporaryFile(suffix=".pdf") as p:
+                          p.write(b.content); p.flush()
+                          t=subprocess.run(["pdftotext","-raw",p.name,"-"],capture_output=True,text=True,timeout=15,check=True).stdout
+                      t=re.sub(r"\s+","",t)
+                      exdate=rf"{day.year}(?:年|[-./])0?{day.month}(?:月|[-./])0?{day.day}(?:日|[^0-9]|$)"
+                      if re.search(r"除权除息日.{0,28}"+exdate,t) and re.search(r"派(?:发)?(?:人民币)?现金(?:红利)?[0-9]+(?:\.[0-9]+)?元|每10股.{0,30}派[0-9]+(?:\.[0-9]+)?元",t):
+                          valid+=1
+                  if valid==1: counts["uniquePDFWithExactExDateAndCashText"]+=1
+                  if valid>1: counts["multipleMatchingPDFsManualReview"]+=1
+              except Exception as e:
+                  counts["requestOrParse_"+type(e).__name__]+=1
+          print(json.dumps({"cninfoActualExhaustedKeyProbe":dict(counts),"publishedRepairs":0,"researchOnly":True},ensure_ascii=False))
+                    PY

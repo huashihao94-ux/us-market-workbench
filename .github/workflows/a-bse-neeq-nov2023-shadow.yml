@@ -153,8 +153,8 @@ jobs:
           weights=np.array([.308514691797156,.015728180714505276,0,.2716470406712228,.23744342015044936])*6/5
           old20=set(select(old,weights).code);new20=set(select(new,weights).code)
           print(json.dumps({"oneOfficialIncomeFieldNov2023Shadow":{"signal":sig,"strictOneSourceField":True,
-              "archiveSamePeriodIssuerWasAbsent":True,"fieldTargetMissingMetricsBefore":sum(pd.isna(before[k]) for k in REQUIRED),
-              "fieldTargetMissingMetricsAfter":sum(pd.isna(after[k]) for k in REQUIRED),
+              "archiveSamePeriodIssuerWasAbsent":True,"fieldTargetMissingMetricsBefore":int(sum(pd.isna(before[k]) for k in REQUIRED)),
+              "fieldTargetMissingMetricsAfter":int(sum(pd.isna(after[k]) for k in REQUIRED)),
               "targetCompleteBefore":target in set(complete_old.code),"targetCompleteAfter":target in set(complete_new.code),
               "targetCandidateBefore":target in set(old.code),"targetCandidateAfter":target in set(new.code),
               "targetTop20Before":target in old20,"targetTop20After":target in new20,

@@ -1,0 +1,156 @@
+name: US factor independent raw-quote and calendar error audit
+on:
+  push:
+    branches: [audit/us-factor-author-20261216]
+    paths: [.github/workflows/us-factor-independent-raw-audit.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  independent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Restore frozen replay and raw archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/independent"
+          mkdir -p "$root"
+          restore_input() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion' | grep -Fx success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          restore_input 49967012870 us-author-full-replay-qa private-factor-replay.enc replay.enc
+          restore_input 49108154412 sharadar-encrypted-stocks stocks.enc stocks.enc
+          restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
+          restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
+          restore_input 49108154412 sharadar-encrypted-actions actions.enc actions.enc
+      - name: Independently test every missing exit against raw prices, dates, share class and aliases
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import collections,datetime as dt,json,os,pathlib
+          import duckdb
+          from sharadar_private_read import attach,restore,encrypt_output
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"independent"
+          restore(root/"replay.enc",root/"replay.json")
+          snap=json.loads((root/"replay.json").read_text())
+          cases=snap["anomalyRecords"]
+          assert snap["expectedMonths"]==312 and snap["validMonths"]==280
+          assert len(cases)==33 and len({r["month"] for r in cases})==32
+          db=duckdb.connect()
+          db.execute("SET memory_limit='4GB'")
+          db.execute("SET threads=4")
+          for table in ("tickers","stocks","funds","actions"):attach(db,root,table)
+          db.execute("""CREATE TEMP TABLE meta AS SELECT DISTINCT trim(ticker) AS symbol,
+              trim(permaticker) AS pid,try_cast(firstpricedate AS DATE) AS first_date,
+              try_cast(lastpricedate AS DATE) AS last_date
+              FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep')""")
+          db.execute("CREATE TEMP TABLE req(case_id INTEGER,symbol VARCHAR,pid VARCHAR,entry_day DATE,exit_day DATE)")
+          for i,r in enumerate(cases):
+              ids={str(v.get("permaticker") or "").strip() for v in r["identities"]}-{""}
+              assert len(ids)==1
+              db.execute("INSERT INTO req VALUES (?,?,?,?,?)",[i,r["ticker"],next(iter(ids)),r["entry_date"],r["exit_date"]])
+          # Exchange-session control: SPY dates versus the count of actual
+          # US stock archive rows. No reuse of the replay's execution_days.
+          calendar=dict(db.execute("""SELECT substr(date,1,7),max(date) FROM funds
+              WHERE ticker='SPY' GROUP BY 1""").fetchall())
+          counts=collections.Counter()
+          details=[]
+          # Collect all raw rows for predecessor permanent identities,
+          # including cross-alias and out-of-lifecycle rows.
+          db.execute("""CREATE TEMP TABLE aliases AS SELECT DISTINCT r.case_id,r.symbol AS original,m.symbol AS alias,
+              r.pid,m.first_date,m.last_date,r.entry_day,r.exit_day FROM req r
+              JOIN meta m ON m.pid=r.pid""")
+          db.execute("""CREATE TEMP TABLE raw AS SELECT a.case_id,a.alias,try_cast(s.date AS DATE) AS day,
+              try_cast(s.closeadj AS DOUBLE) AS adj,try_cast(s.closeunadj AS DOUBLE) AS unadj
+              FROM (SELECT DISTINCT case_id,alias,entry_day,exit_day FROM aliases) a
+              JOIN stocks s ON trim(s.ticker)=a.alias
+              WHERE try_cast(s.date AS DATE) BETWEEN a.entry_day AND a.exit_day+INTERVAL 7 DAY""")
+          def valid(q):return q is not None and q>0 and q<float("inf")
+          for i,r in enumerate(cases):
+              entry=dt.date.fromisoformat(r["entry_date"])
+              exit=dt.date.fromisoformat(r["exit_date"])
+              assert entry<exit
+              assert calendar[r["month"]]==r["exit_date"]
+              previous=(exit.replace(day=1)-dt.timedelta(days=1)).isoformat()[:7]
+              assert calendar[previous]==r["entry_date"]
+              counts["calendarMatchesSPYBothEnds"]+=1
+              market_rows=db.execute("""SELECT count(*) FROM stocks WHERE date=? AND try_cast(closeadj AS DOUBLE)>0""",[r["exit_date"]]).fetchone()[0]
+              counts["exitIsActiveMarketSession"]+=int(market_rows>=100)
+              meta=db.execute("""SELECT alias,first_date,last_date FROM aliases WHERE case_id=?""",[i]).fetchall()
+              quotes=db.execute("""SELECT alias,day,adj,unadj FROM raw WHERE case_id=?""",[i]).fetchall()
+              def matching(day):
+                  q=collections.defaultdict(list)
+                  for alias,when,adj,unadj in quotes:
+                      if when==day and valid(adj):q[alias].append((adj,unadj))
+                  return q
+              e,x=matching(entry),matching(exit)
+              def eligible(q,day):
+                  return {a for a in q if len(q[a])==1 and any(a==alias and lo is not None and hi is not None and lo<=day<=hi for alias,lo,hi in meta)}
+              ee,xx=eligible(e,entry),eligible(x,exit)
+              same=ee & xx
+              unique_symbol=[]
+              for a in same:
+                  n,has_blank=db.execute("SELECT count(DISTINCT pid),count(*) FILTER (WHERE pid IS NULL OR pid='') FROM meta WHERE symbol=?",[a]).fetchone()
+                  if n==1 and not has_blank:unique_symbol.append(a)
+              prior=[day for alias,day,adj,unadj in quotes if day<exit and valid(adj)]
+              later=[day for alias,day,adj,unadj in quotes if day>=exit and valid(adj)]
+              counts["originalEntryRawPositive"]+=int(r["ticker"] in e)
+              counts["anyIdentityExitRawPositive"]+=int(bool(x))
+              counts["exactExitOriginalRawPositive"]+=int(r["ticker"] in x)
+              counts["validSameAliasPairIgnoringGlobalMetadataUniqueness"]+=int(bool(same))
+              counts["unambiguousSameAliasPair"]+=int(bool(unique_symbol))
+              counts["differentAliasesOnlyAtEntryAndExit"]+=int(bool(ee and xx and not same))
+              counts["rawExitBlockedByDatesOrDuplicates"]+=int(bool(x and not xx))
+              counts["noRawExitAcrossAllIdentityAliases"]+=int(not x)
+              counts["sameIdentityLastRawQuoteBeforeExit"]+=int(bool(prior and not later))
+              counts["lastRawQuoteWithinHoldingWindow"]+=int(bool(prior))
+              counts["rawPriceReturnsAfterScheduledExitWithin7Days"]+=int(any(day>exit for day in later))
+              events=db.execute("""SELECT DISTINCT lower(trim(a.action)) FROM actions a
+                   JOIN (SELECT DISTINCT alias FROM aliases WHERE case_id=?) s ON trim(a.ticker)=s.alias
+                   WHERE try_cast(a.date AS DATE) BETWEEN ? AND ?""",[i,entry,exit]).fetchall()
+              codes={event for (event,) in events}
+              counts["anyAcquisitionOrMergerAcrossAliases"]+=int(any(c.startswith("acquisition") or c=="mergerto" for c in codes))
+              counts["anyDelistingAcrossAliases"]+=int(any("delist" in c for c in codes))
+              details.append({"month":r["month"],"ticker":r["ticker"],"rawEntryAliases":sorted(e),
+                  "rawExitAliases":sorted(x),"metadataDateValidEntryAliases":sorted(ee),
+                  "metadataDateValidExitAliases":sorted(xx),"sameAliasCandidates":sorted(same),
+                  "uniqueSymbolCandidates":sorted(unique_symbol),"lastRawPositiveBeforeExit":str(max(prior)) if prior else None,
+                  "actionTypes":sorted(codes)})
+          db.close()
+          private=root/"independent.json"
+          private.write_text(json.dumps(details))
+          encrypt_output(private,pathlib.Path("private-raw-error-audit.enc"))
+          report={"sourceRun":49967012870,"checkedCases":33,"checkedMonths":32,"baselineValidMonths":280,
+              "independentChecks":dict(counts),"verifiedNewRepairs":0,
+              "note":"Independent raw quote audit, not a settlement return. No missing observations were replaced."}
+          pathlib.Path("raw-error-audit.json").write_text(json.dumps(report))
+          print(json.dumps(report),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: independent-terminal-raw-audit
+          path: |
+            raw-error-audit.json
+            private-raw-error-audit.enc
+          if-no-files-found: error
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/independent"

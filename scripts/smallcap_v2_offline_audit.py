@@ -470,8 +470,8 @@ def archived_volatility_smoke(market, codes=None, signal="20160630"):
     return {"signal":signal,"start":days[0],"actualReturnWindowSessions":252,"counts":dict(counts),
             "scope":"pricing-formula-only-not-eligible-universe-no-portfolio"}
 
-def archived_dividend_smoke(market, archive, caps=None, signal=None, *, certified_stock_only=(), certified_no_event=()):
-    """Check one exact ex-date window; archive-only silence is not assumed zero."""
+def archived_dividend_smoke(market, archive, caps=None, signal=None, *, certified_stock_only=(), certified_no_event=(), author_baseline=False):
+    """Check an exact ex-date window. Baseline uses complete, nontruncated date-axis coverage; strict diagnostic requires independent issuer evidence."""
     from collections import Counter, defaultdict
     from datetime import date, timedelta
     import math
@@ -554,11 +554,13 @@ def archived_dividend_smoke(market, archive, caps=None, signal=None, *, certifie
                 "scope":"not_a_portfolio_or_verified_no_dividend"}
     if not (counts['partitionsAtOrAboveProviderRowLimit'] or counts['failedDividendPartitions']):
         yields.update((code,0.) for code in stock_only-set(by_code)-rejected)
-        # Author §6.1: zero only after both dated and per-issuer query axes
-        # agree, and this exact signal window has no observed unresolved event.
-        certified_zeros=(set(known)&set(certified_no_event))-set(by_code)-rejected
+        # §6.1: no related event is zero; unresolved events are missing.
+        # A complete, uncapped, error-free dated archive is the baseline source.
+        # Independent issuer certification remains an optional strict diagnostic.
+        eligible_zero_codes=set(known) if author_baseline else set(known)&set(certified_no_event)
+        certified_zeros=eligible_zero_codes-set(by_code)-rejected
         yields.update((code,0.) for code in certified_zeros)
-        counts["noEventZerosWithTwoAxisEvidence"]=len(certified_zeros)
+        counts["noEventZerosFromCompleteDatedBaseline" if author_baseline else "noEventZerosWithTwoAxisEvidence"]=len(certified_zeros)
     for code, events in by_code.items():
         if code in rejected:
             continue

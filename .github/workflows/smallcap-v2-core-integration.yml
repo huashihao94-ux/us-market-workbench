@@ -1,0 +1,24 @@
+name: Smallcap V2 core integration
+on:
+  push:
+    branches: [integration/a-smallcap-v2-author-20261218, main]
+    paths:
+      - 'scripts/smallcap_v2_factors.py'
+      - 'scripts/smallcap_v2_financials.py'
+      - 'scripts/smallcap_v2_account.py'
+      - 'scripts/test_smallcap_v2.py'
+      - '.github/workflows/smallcap-v2-core-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy
+      - run: python -m unittest discover -s scripts -p test_smallcap_v2.py -v

@@ -17,8 +17,11 @@ def split_market(frame):
     f = frame.copy()
     f["MC"] = pd.to_numeric(f.MC, errors="coerce").where(lambda x: np.isfinite(x)&(x>0))
     f = f.sort_values(["MC","code"], na_position="last")
-    n = len(f)
-    f["size_group"] = "large"
+    # Author §2.2: N includes only listed securities with a known positive cap.
+    # Preserve excluded rows for missing-cap diagnostics, not for percentiles.
+    n = int(f.MC.notna().sum())
+    f["size_group"] = "missing_cap"
+    f.iloc[:n, f.columns.get_loc("size_group")] = "large"
     f.iloc[:(n+50)//100, f.columns.get_loc("size_group")] = "micro"
     f.iloc[(n+50)//100:n//2, f.columns.get_loc("size_group")] = "small"
     return f
@@ -33,6 +36,7 @@ def candidate_scores(pool):
     f = f[(f[["V1","V2","V3","MC"]]>0).all(axis=1)].copy()
     f["MOM"] = pct(f[["M1","M2","M3"]].apply(pct).mean(axis=1))
     f["D"] = pct(f.D)
+    # Guide 7.4 (pp. 8-9): preserve every nested percentile layer on S0.
     f["V"] = pct(f[["V1","V2","V3"]].apply(pct).mean(axis=1))
     f["Q"] = pct(f[["Q1","Q2","Q3"]].apply(pct).mean(axis=1))
     f["G"] = pct(f[["G1","G2"]].apply(pct).mean(axis=1))
@@ -63,7 +67,7 @@ def monthly_returns(daily):
 def explanation(previous_members, month_returns):
     """Previous month's full non-micro membership, not candidate membership."""
     f=previous_members.set_index("code").join(month_returns.rename("R"),how="inner")
-    f=f[(f.size_group!="micro")&np.isfinite(f.R)].copy()
+    f=f[f.size_group.isin(["small","large"])&np.isfinite(f.R)].copy()
     mkt=f.R.mean()
     smb=f.loc[f.size_group=="small","R"].mean()-f.loc[f.size_group=="large","R"].mean()
     g=f.groupby("industry").R

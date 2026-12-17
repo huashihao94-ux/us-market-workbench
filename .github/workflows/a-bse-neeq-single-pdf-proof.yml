@@ -1,0 +1,249 @@
+name: Exact NEEQ single original income report proof
+on:
+  push:
+    branches: [dot/a-bse-202311-finance-inputs]
+    paths: ['.github/workflows/a-bse-neeq-single-pdf-proof.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  trace:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - uses: actions/download-artifact@v4
+        with:
+          name: targeted-financial-queue-2023
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/queue
+      - run: command -v pdftotext || (sudo apt-get update -qq && sudo apt-get install -y poppler-utils)
+      - name: Verify a single qualifying official PDF without importing anything
+        env:
+          PYTHONPATH: scripts
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python - <<'PY'
+          import collections,datetime as dt,html,json,os,re,subprocess,tempfile,unicodedata
+          from pathlib import Path
+          from urllib.parse import urljoin,urlsplit
+          import requests
+          from smallcap_v2_full_history_research import unseal
+          from smallcap_v2_2024_minimal_research import ALIASES,lift
+          domains={"bse":"https://www.bse.cn","neeq":"https://www.neeq.com.cn"}
+          QUEUE=Path(os.environ["RUNNER_TEMP"])/"queue"/"finance-queue-2023.enc"
+          grouped=collections.defaultdict(set)
+          for e in unseal(QUEUE)["entries"]:
+              if e["signal"]!="20231031" or not e["code"].endswith(".BJ"):raise ValueError("unexpected source target")
+              for g in e["source_requests"]:
+                  if g["state"]=="period_unavailable_asof" and g["table"]=="income":
+                      grouped[e["code"],g["period"]].add(g["field"])
+          assert sum(map(len,grouped.values()))==22
+          sample=sorted(grouped.items(),key=lambda kv:(-len(kv[1]),kv[0]))[:6]
+          stats=collections.Counter()
+          transport=collections.Counter()
+          EMPTY=object()
+          def parse(text):
+              m=re.fullmatch(r"\s*[\w$.]+\s*\((.*)\)\s*;?\s*",text,re.S)
+              return json.loads(m.group(1) if m else text)
+          def find_rows(x):
+              if isinstance(x,list):
+                  for z in x: yield from find_rows(z)
+              elif isinstance(x,dict):
+                  if "disclosureTitle" in x or "zqJc" in x:yield x
+                  else:
+                      for z in x.values():yield from find_rows(z)
+          def get_code(z):
+              return str(z.get("companyCd") or z.get("companyCode") or z.get("zqdm") or "")
+          def get_title(z):
+              return str(z.get("disclosureTitle") or z.get("title") or z.get("ggbt") or "")
+          def query(s,market,route,code,start,end):
+              path,method=route
+              payload={"disclosureType":"5","companyCd":code,"companyCode":code,"startTime":start,"endTime":end,
+                       "startDate":start,"endDate":end,"page":"0","pageNum":"1","pageSize":"30","keyword":"",
+                       "disclosureTitle":"","isNewThree":"1","plateCode":"","reportType":"","companyName":"","callback":"jQuery1"}
+              try:
+                  r=s.request(method,domains[market]+path,timeout=8,**({"params":payload} if method=="GET" else {"data":payload}))
+                  transport[f"{market}_{r.status_code}"]+=1
+                  r.raise_for_status()
+                  j=parse(r.text)
+                  transport[f"{market}_JSON"]+=1
+                  return list(find_rows(j))
+              except Exception as e:
+                  transport[f"{market}_{type(e).__name__}"]+=1
+                  return None
+          def yearquarter(t,stamp):
+              quarter=("第一季度|一季度","半年度|中期","第三季度|三季度","(?:年度报告|年报)")[((stamp.month-1)//3)]
+              return str(stamp.year) in t and "报告" in t and re.search(quarter,t) and not (stamp.month==12 and re.search("半年度|中期",t))
+          def qualified_publish_date(z):
+              value=z.get("publishDate") or z.get("disclosureDate") or z.get("publishTime") or ""
+              s=str(value).strip()
+              try:
+                  if s.isdigit() and len(s) in (10,13):
+                      from zoneinfo import ZoneInfo
+                      return dt.datetime.fromtimestamp(int(s)/(1000 if len(s)==13 else 1), ZoneInfo("Asia/Shanghai")).date()
+                  m=re.match(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})",s)
+                  if m:return dt.date(*map(int,m.groups()))
+              except ValueError: pass
+              return None
+          assert parse('jQuery1({"data":{"content":[]}});')=={"data":{"content":[]}}
+          assert yearquarter("2023年第三季度报告",dt.date(2023,9,30))
+          assert not yearquarter("2023年半年度报告",dt.date(2023,12,31))
+          assert qualified_publish_date({"publishDate":"2023-10-31 16:40"})==dt.date(2023,10,31)
+          print(json.dumps({"officialLookupFixturesPassed":4}),flush=True)
+          controls={"neeq":({"871633"},"2023-10-31"),"bse":({"835185","920185"},"2023-10-30")}
+          routes={"neeq":[("/disclosureInfoController/infoResult.do","POST"),("/disclosureInfoController/infoDisclosure.do","POST")],
+                  "bse":[("/disclosureInfoController/","GET"),("/disclosureInfoController/infoDisclosure.do","POST")]}
+          def proof(s,url,q,eligible,fields):
+              if not urlsplit(url).path.lower().endswith(".pdf"):
+                  stats["rejectedNonPDFLink"]+=1;return
+              try:
+                  r=s.get(url,timeout=12,allow_redirects=False)
+                  if not (r.ok and r.content.startswith(b"%PDF") and len(r.content)<16000000):
+                      stats["officialPDFTransportOrTypeFailure"]+=1;return
+                  with tempfile.NamedTemporaryFile(suffix=".pdf") as p:
+                      p.write(r.content);p.flush()
+                      pdf=subprocess.run(["pdftotext","-layout",p.name,"-"],capture_output=True,text=True,check=True,timeout=15).stdout
+              except Exception:
+                  stats["officialPDFDownloadOrTextFailure"]+=1;return
+              if not pdf.strip():
+                  stats["officialPDFNoText"]+=1;return
+              stats["officialPDFTextExtracted"]+=1
+              lines=unicodedata.normalize("NFKC",pdf).splitlines()
+              strip=lambda v:re.sub(r"\s+","",v)
+              top=strip("".join(lines[:85]))
+              if not any(re.search(r"(?:证券代码|NEEQ[:：]?|股票代码)[:：]?"+x+r"(?!\d)",top,re.I) for x in eligible):
+                  stats["PDFCoverIssuerNotConfirmed"]+=1;return
+              stats["PDFCoverIssuerConfirmed"]+=1
+              if not yearquarter(top,q):
+                  stats["PDFCoverPeriodNotConfirmed"]+=1;return
+              stats["PDFCoverPeriodConfirmed"]+=1
+              panels=[]
+              for i,l in enumerate(lines):
+                  title=strip(l)
+                  if not re.fullmatch(r"(?:(?:[（(][一二三四五六七1234567]+[）)]|[一二三四五六七]+[、.]?|\d+[、.])?)合并(?:年初到报告期末|年初至报告期末|本报告期)?利润表",title):continue
+                  block=[*lines[max(0,i-2):i]][:]
+                  for next_l in lines[i:i+115]:
+                      if re.search(r"母公司利润表|合并现金流量表|合并所有者权益变动表",strip(next_l)):break
+                      block.append(next_l)
+                  panels.append(block)
+              if not panels:
+                  stats["noConsolidatedIncomeHeading"]+=1;return
+              stats["consolidatedIncomeHeadingConfirmed"]+=1
+              labels={"NI":r"归属于(?:母公司(?:所有者|股东)|挂牌公司股东|上市公司股东)的净利润","TR":r"营业总收入",
+                  "REV":r"营业收入","COST":r"营业成本"}
+              for field in sorted(fields):
+                  stats["requestedFieldsInPDF"]+=1
+                  valid=[]
+                  for panel in panels:
+                      h=strip("".join(panel[:22]))
+                      unit_yuan=re.search(r"单位[:：](?:人民币)?元(?:币种[:：]人民币|人民币|项目|附注|本|上|\d|$)",h)
+                      if not unit_yuan or re.search(r"单位[:：](?:人民币)?(?:万元|千元)|币种[:：](?!人民币)",h):
+                          stats["unitOrCurrencyNotConfirmed"]+=1
+                          continue
+                      current=bool(re.search(r"本期(?:发生|金)额.*上期(?:发生|金)额|本期.*上年同期|本年.*上年|"+str(q.year)+r"年.*"+str(q.year-1)+r"年",h))
+                      cumulative=q.month in (3,6,12) or bool(re.search(r"年初(?:到|至)报告期末|年初至今|本年累计|1[-－—至]9月",h))
+                      if not current or not cumulative:
+                          stats["currentCumulativeColumnNotConfirmed"]+=1
+                          continue
+                      pat=re.compile(r"^\s*(?:(?:其中|[一二三四五六七]+)[、:：.]\s*)?"+labels.get(field,r"(?!)")+
+                        r"\s*(?:\([^)]*\))?\s+(?:(?:[（(][^）)]{1,18}[）)]|[一二三四五六七]+[、.]\d+)\s+)?([-−]?\d[\d,]*(?:\.\d+)?)\s+([-−]?\d[\d,]*(?:\.\d+)?)\s*$")
+                      for row in panel:
+                          if (m:=pat.match(row)):
+                              val=m.group(1).replace(",","").replace("−","-")
+                              v=__import__("decimal").Decimal(val)
+                              if v.is_finite():valid.append(v)
+                  if len(valid)==1:
+                      stats["documentFieldsWithStrictLocalProof"]+=1
+                  elif valid:
+                      stats["fieldRepeatedOrInConflict"]+=1
+                  else:
+                      stats["fieldNotFullyVerified"]+=1
+          assert yearquarter("2020年年度报告",dt.date(2020,12,31))
+          assert not yearquarter("2020年半年度报告",dt.date(2020,12,31))
+          
+          list_dates={}
+          good={}
+          with requests.Session() as s:
+           s.headers.update({"User-Agent":"Mozilla/5.0","Accept":"application/json, text/plain, */*"})
+           try:
+              z=s.get("https://www.neeq.com.cn/disclosure/2023/2023-10-31/1698737516_651417.pdf",timeout=10)
+              if z.ok and z.content.startswith(b"%PDF"):stats["officialNEEQControlPDFReadable"]+=1
+           except Exception:stats["officialNEEQControlPDFTransportError"]+=1
+           try:
+              z=s.get("https://www.bse.cn/service/code_mapping.html",timeout=10);z.raise_for_status()
+              for tr in re.findall(r"<tr[^>]*>(.*?)</tr>",z.text,re.I|re.S):
+                  cells=[html.unescape(re.sub("<[^>]+>","",t)).strip() for t in re.findall(r"<td[^>]*>(.*?)</td>",tr,re.I|re.S)]
+                  date=[t for t in cells if re.fullmatch(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}",t)]
+                  codes=[t for t in cells if re.fullmatch(r"\d{6}",t)]
+                  if date and len(codes)==2:
+                      y,m,d=map(int,re.split("[-/]",date[0]))
+                      list_dates[codes[-1]+".BJ"]=dt.date(y,m,d)
+              if "920185.BJ" in list_dates:stats["officialBSEControlIdentityMappingMatched"]+=1
+           except Exception:stats["officialBSEMappingUnavailable"]+=1
+           for key,root in domains.items():
+              s.headers["Referer"]=root+"/disclosure/announcement.html"
+              for route in routes[key]:
+                aliases,day=controls[key]
+                found=False
+                for issuer in sorted(aliases):
+                  rows=query(s,key,route,issuer,day,day)
+                  if rows is None:continue
+                  for item in rows:
+                      date=qualified_publish_date(item)
+                      if (get_code(item) in aliases and yearquarter(get_title(item),dt.date(2023,9,30))
+                          and date is not None and date.isoformat()==day):
+                          good[key]=route;found=True;stats[key+"_indexedPrimaryControlMatched"]+=1;break
+                  if found:break
+                if found:break
+           for (code,period),fields in sample:
+              stats["sameSixIssuerPeriods"]+=1
+              q=dt.datetime.strptime(period,"%Y%m%d").date()
+              listing=list_dates.get(code)
+              if listing:stats["officialMappingForSample"]+=1
+              if listing and q<listing:stats["reportPeriodPrecedesOfficialExchangeListing"]+=1
+              cutoff=dt.date(2023,10,31)
+              if not good:
+                  stats["targetSkippedUnvalidatedLookup"]+=1
+                  continue
+              prev={c.split(".")[0] for c,l in ALIASES.items() if l==code}
+              current=code.split(".")[0]
+              eligible=prev|{current}
+              hits={}
+              for key,route in good.items():
+                  if key=="bse" and listing and q<listing:continue
+                  s.headers["Referer"]=domains[key]+"/disclosure/announcement.html"
+                  issuer=sorted(prev or {current})[0]
+                  rows=query(s,key,route,issuer,q.isoformat(),min(q+dt.timedelta(days=200),cutoff).isoformat())
+                  if rows is None:
+                      stats["validatedEndpointTargetQueryFailure"]+=1;continue
+                  for item in rows:
+                      title=get_title(item); d=qualified_publish_date(item)
+                      if get_code(item) not in eligible or not yearquarter(title,q):continue
+                      stats["targetExactIssuerPeriodTitles"]+=1
+                      if not d or not q<=d<cutoff:stats["targetLateOrUnverifiedDates"]+=1;continue
+                      if re.search("摘要|更正|修订|修正|补充|说明|更新|提示",title):continue
+                      link=item.get("destFilePath") or item.get("url")
+                      if link:
+                          link=urljoin(domains[key],link)
+                          if urlsplit(link).hostname not in {"www.bse.cn","www.neeq.com.cn"}:continue
+                          hits[d,link]=key
+              if not hits:stats["noValidatedLookupMatch"]+=1;continue
+              first=min(d for d,_ in hits)
+              if sum(d==first for d,_ in hits)==1:
+                  stats["uniqueStrictlyPreSignalOriginalMetadata"]+=1
+                  if not stats["singleQualifiedPDFRouteAttempted"]:
+                      stats["singleQualifiedPDFRouteAttempted"]+=1
+                      link=next(url for d,url in hits if d==first)
+                      proof(s,link,q,eligible,fields)
+              else:stats["unresolvedEarliestVersionTie"]+=1
+          print(json.dumps({"singleOriginalNEEQOfficialPDFProof":dict(stats),"transport":dict(transport),"trustedIndexRoutes":len(good),
+              "fullyVerifiedFields":stats["documentFieldsWithStrictLocalProof"],"publishedRepairs":0}),flush=True)
+          PY

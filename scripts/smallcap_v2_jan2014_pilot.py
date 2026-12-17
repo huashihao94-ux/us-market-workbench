@@ -29,6 +29,17 @@ def partition(db, endpoint, day):
         raise ValueError("invalid_partition_"+endpoint)
     if endpoint=="suspend_d":
         return {x["ts_code"] for x in rows}
+    if endpoint=="stk_limit":
+        import math
+        combined={}
+        for x in rows:
+            row=combined.setdefault(x["ts_code"],dict(x,up_limit=None,down_limit=None))
+            for field,strict in (("up_limit",min),("down_limit",max)):
+                try: value=float(x.get(field))
+                except (ValueError,TypeError): continue
+                if math.isfinite(value) and value>0:
+                    row[field]=value if row[field] is None else strict(value,row[field])
+        return combined
     by_code={x["ts_code"]:x for x in rows}
     if len(by_code)!=n:
         raise ValueError("duplicate_security_"+endpoint)

@@ -49,4 +49,22 @@ jobs:
           ranksOnly=pick(br,aw)
           weightsOnly=pick(ar,bw)
           print(json.dumps({"june2017Crossed":{"monthBasis":"holding/first execution month","oldVsNew":len(old&new),"ranksOnlyVsOld":len(ranksOnly&old),"ranksOnlyVsNew":len(ranksOnly&new),"weightsOnlyVsOld":len(weightsOnly&old),"weightsOnlyVsNew":len(weightsOnly&new),"weightsBaseline":dict(zip(FIVE,map(float,aw))),"weightsDividend":dict(zip(FIVE,map(float,bw))),"extraCandidates":len(br.index.difference(ar.index)),"extraCandidatesSelected":len(new-set(ar.index))}}))
+          import numpy as np
+          import pandas as pd
+          from smallcap_v2_factors import dynamic_weights
+          old_archive,new_archive=load("baseline"),load("dividend")
+          idx=pd.period_range("2016-06","2017-05",freq="M")
+          ic=lambda archive: pd.DataFrame([archive[m.strftime("%Y%m")][1] for m in idx],index=idx,columns=FIVE)
+          ai,bi=ic(old_archive),ic(new_archive)
+          weight=lambda x: dynamic_weights(x,idx[-1])[0]
+          assert np.allclose(weight(ai),aw) and np.allclose(weight(bi),bw)
+          points=lambda x,w: [{"month":str(m),"weightedIC":float(y)} for m,y in (x@w).sort_values().head(3).items()]
+          def one_month(x,y):
+              result=[]
+              for m in idx:
+                  trial=x.copy();trial.loc[m]=y.loc[m]
+                  w=weight(trial)
+                  result.append(dict(month=str(m),weightL1=float(np.abs(w-weight(x)).sum()),overlapWithNew=len(new & pick(ar,w))))
+              return sorted(result,key=lambda row:-row["weightL1"])
+          print(json.dumps({"june2017ICDrivers":{"oldTail":points(ai,aw),"newTail":points(bi,bw),"oldWeightsOnNewTail":points(bi,aw),"newWeightsOnOldTail":points(ai,bw),"icChangeByMonth":dict(zip(map(str,idx),(bi-ai).to_dict("records"))),"oneMonthUpdate":one_month(ai,bi),"oneMonthRevert":one_month(bi,ai)}}))
           PY

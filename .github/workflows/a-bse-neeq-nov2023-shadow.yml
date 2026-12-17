@@ -1,0 +1,164 @@
+name: November 2023 one official income field shadow
+on:
+  push:
+    branches: [dot/a-bse-202311-finance-inputs]
+    paths: ['.github/workflows/a-bse-neeq-nov2023-shadow.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  shadow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - name: Wait for exact encrypted proof run only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in $(seq 1 20); do
+            outcome=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/50155677739" --jq '.conclusion')
+            if [[ "$outcome" == success ]]; then exit 0; fi
+            if [[ "$outcome" != null && -n "$outcome" ]]; then exit 1; fi
+            sleep 12
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-single-neeq-income-proof
+          run-id: 50155677739
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/proof
+      - uses: actions/download-artifact@v4
+        with:
+          name: v2-year-2023
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-dividend-evidence
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/inputs
+      - name: Replay November rank and completeness with exactly one input change
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+          V2_AUTHOR_BASELINE: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          ROOT=$(mktemp -d)
+          export ROOT
+          trap 'rm -rf "$ROOT"' EXIT
+          cp "$RUNNER_TEMP/inputs/"* "$ROOT"
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$ROOT/metadata.enc.json"
+          python scripts/smallcap_v2_full_history_research.py inputs 2023 > "$ROOT/restore-list"
+          while read -r kind part; do
+            id=$(awk -F '\t' -v name="private-v2-bulk-$kind-$part" '$1==name' "$ROOT/source-inventory.tsv" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$ROOT/input.zip"
+            unzip -p "$ROOT/input.zip" v2-bulk.enc > "$ROOT/$kind-$part.enc"
+            rm "$ROOT/input.zip"
+          done < "$ROOT/restore-list"
+          python - <<'PY'
+          import datetime as dt,json,math,os
+          from decimal import Decimal
+          from pathlib import Path
+          import numpy as np
+          import pandas as pd
+          import smallcap_v2_2024_minimal_research as research
+          from smallcap_v2_full_history_research import calendar,required,unseal,window
+          from smallcap_v2_factors import FIVE,REQUIRED,candidate_scores,select
+          from smallcap_v2_dividend_certificate import certified_codes
+          from smallcap_v2_verified_stock_overlay import load_stock_only
+          from smallcap_v2_offline_audit import real_financial_feature_smoke
+          
+          root=Path(os.environ["ROOT"])
+          temp=Path(os.environ["RUNNER_TEMP"])
+          ev=unseal(temp/"proof"/"official-income-evidence.enc")
+          sig="20231031"
+          assert ev["signal"]==sig and ev["issuer"].endswith(".BJ") and ev["period"]<=ev["disclosed"]<sig
+          assert ev["version"]=="earliest_unique_original_official_index" and ev["duplicatesChecked"]
+          assert len(ev["officialPDFSHA256"])==64
+          source_key={"NI":"n_income_attr_p","TR":"total_revenue","REV":"revenue","COST":"oper_cost"}[ev["field"]]
+          val=Decimal(ev["exactYuan"]);assert val.is_finite()
+          quarter=ev["period"]
+          target=ev["issuer"]
+          lo,hi=window(2023);p=required(2023)
+          market=research.shard(root,"market",p["market"])
+          fin=research.shard(root,"finance",p["finance"])
+          div=research.shard(root,"dividend",p["dividend"])
+          groups=calendar(market,lo,hi,root)
+          assert groups["202310"][-1]==sig
+          meta=research.metadata(root)
+          seed=unseal(root/"history-seeds.enc")["years"]["2023"]
+          members,explain,_,daily=research.panel(market,meta,lo,hi,seed=seed)
+          dc=certified_codes(root,meta);stock=load_stock_only(root,div)
+          capture={}
+          def capture_base(x):
+              capture["raw"]=x.copy()
+              return candidate_scores(x)
+          research.candidate_scores=capture_base
+          old,complete_old,_=research.scores(market,fin,div,members,explain,sig,daily=daily,
+                             certified_dividend_codes=dc,certified_stock_only=stock,author_baseline=True)
+          raw=capture["raw"]
+          assert sum(raw.code==target)==1
+          frozen=[x for x in unseal(temp/"frozen"/"year-2023.enc")["records"] if x["month"]=="202311"]
+          assert len(frozen)==1
+          arch=pd.DataFrame(frozen[0]["ranks"]).set_index("code").sort_index()
+          base=old.set_index("code").sort_index()
+          assert arch.index.equals(base.index), "Baseline candidate identities do not reproduce frozen author-baseline results"
+          assert np.allclose(arch[FIVE+["S"]], base[FIVE+["S"]],rtol=0,atol=1e-10,equal_nan=True), "Baseline ranks do not reproduce frozen author-baseline results"
+          print(json.dumps({"shadowBaselineVerified":True,"baselineCandidateCount":len(old),"frozenTop20Weights":True}),flush=True)
+          # Attach only the certified single field, leave all neighboring amounts unset.
+          record={"ts_code":target,"end_date":quarter,"ann_date":ev["disclosed"],"f_ann_date":ev["disclosed"],
+                  "report_type":"1",source_key:str(val)}
+          assert set(record)=={"ts_code","end_date","ann_date","f_ann_date","report_type",source_key}
+          existing=fin.execute("SELECT raw FROM source_data WHERE endpoint='income_vip' AND query_key=?",(quarter,)).fetchall()
+          assert len(existing)==1
+          assert not any(z.get("ts_code")==target for (s,) in existing for z in json.loads(s))
+          class SingleRowShadow:
+              def execute(self,sql,args):
+                  real=fin.execute(sql,args)
+                  if not sql.startswith("SELECT endpoint,query_key,raw FROM source_data WHERE query_key>=? AND query_key<?"):
+                      return real
+                  assert args[0]<=quarter<args[1]
+                  def supplement():
+                      yield from real
+                      yield "income_vip",quarter,json.dumps([record])
+                  return supplement()
+          pool=raw.loc[raw.code.eq(target),["code","MC","industry"]]
+          iso=dt.datetime.strptime(sig,"%Y%m%d").date()
+          b=real_financial_feature_smoke(SingleRowShadow(),market,pool=pool,signal=iso).iloc[0]
+          combined=raw.copy()
+          for k in set(REQUIRED)-{"D"}|{"BADsync"}:
+              combined.loc[combined.code.eq(target),k]=b[k]
+          new,complete_new,_=candidate_scores(combined)
+          before=raw.loc[raw.code.eq(target)].iloc[0]
+          after=combined.loc[combined.code.eq(target)].iloc[0]
+          weights=np.array([.308514691797156,.015728180714505276,0,.2716470406712228,.23744342015044936])*6/5
+          old20=set(select(old,weights).code);new20=set(select(new,weights).code)
+          print(json.dumps({"oneOfficialIncomeFieldNov2023Shadow":{"signal":sig,"strictOneSourceField":True,
+              "archiveSamePeriodIssuerWasAbsent":True,"fieldTargetMissingMetricsBefore":sum(pd.isna(before[k]) for k in REQUIRED),
+              "fieldTargetMissingMetricsAfter":sum(pd.isna(after[k]) for k in REQUIRED),
+              "targetCompleteBefore":target in set(complete_old.code),"targetCompleteAfter":target in set(complete_new.code),
+              "targetCandidateBefore":target in set(old.code),"targetCandidateAfter":target in set(new.code),
+              "targetTop20Before":target in old20,"targetTop20After":target in new20,
+              "completeBefore":len(complete_old),"completeAfter":len(complete_new),
+              "candidatesBefore":len(old),"candidatesAfter":len(new),"unchangedTop20Names":len(old20&new20),
+              "futureInputsNoUpdate":True,"returnsCalculated":False,"productionChanged":False}}),flush=True)
+          PY

@@ -12,6 +12,60 @@ from sharadar_factor_preview import num,positive,capped,ranks
 from sharadar_factor_cash_exit import CASH_EVENTS,ReviewedClosing,check_cash_exit,non_cash_action_pairs,reviewed_cash_raw_result,VAL_CANCELLED_DIVIDEND_RELEASE
 from sharadar_factor_sec_leads import cik_from_sec_url
 
+def author_last_trade_return(db, ticker, identity, entry, exit):
+    """Research only: author computes delisted stock returns to the final trade.
+    Preserve exact original identity, same adjusted series, observed terminal
+    quote and terminal event; never substitute this for executable proceeds.
+    """
+    entry_day,exit_day=map(datetime.date.fromisoformat,(entry,exit))
+    if entry_day>=exit_day:
+        return None,"invalid_holding_window"
+    meta=db.execute("""SELECT ticker,first_date,last_date FROM execution_identity
+        WHERE id=? AND first_date<=? AND last_date BETWEEN ? AND ?""",
+        [identity,entry_day,entry_day,exit_day]).fetchall()
+    if not meta:
+        return None,"no_identity_terminal_in_window"
+    terminal={"acquisitioncash","acquisitionstock","acquisitionelectcash","acquisitionelectstock",
+              "acquisitionby","mergerto","delisted","regulatorydelisting","bankruptcyliquidation"}
+    accepted=[]
+    gates=[]
+    for alias,first,last in meta:
+        if last>=exit_day:
+            gates.append("terminal_not_before_scheduled_exit");continue
+        # Every alias under this permanent ID must cease quoting after this date.
+        # Refuse ticker reuse or a surviving same-class successor. Use raw
+        # metadata here, not the replay's filtered execution-price table.
+        later=db.execute("""SELECT 1 FROM stocks s JOIN
+            (SELECT DISTINCT trim(ticker) AS ticker FROM tickers
+             WHERE trim(permaticker)=? AND lower("table") IN ('stocks','sep','sharadar/sep')) m
+            ON trim(s.ticker)=m.ticker
+            WHERE try_cast(s.date AS DATE)>? AND try_cast(s.date AS DATE)<=?
+              AND isfinite(try_cast(s.closeadj AS DOUBLE)) AND try_cast(s.closeadj AS DOUBLE)>0
+            LIMIT 1""",[identity,last,exit_day]).fetchone()
+        if later:
+            gates.append("same_identity_quoted_after_terminal");continue
+        days={entry_day,last}
+        raw=db.execute("""SELECT try_cast(date AS DATE),try_cast(closeadj AS DOUBLE)
+             FROM stocks WHERE trim(ticker)=? AND try_cast(date AS DATE) IN (?,?)""",
+            [alias,entry_day,last]).fetchall()
+        q={d:p for d,p in raw}
+        if len(raw)!=len(q) or set(q)!=days or not all(positive(p) and math.isfinite(p) for p in q.values()):
+            gates.append("missing_or_duplicate_original_series_quotes");continue
+        events=db.execute("""SELECT DISTINCT lower(trim(action)),try_cast(date AS DATE)
+            FROM actions WHERE trim(ticker)=? AND try_cast(date AS DATE) BETWEEN ? AND ?""",
+            [alias,entry_day,exit_day]).fetchall()
+        if not any(c in terminal and d>=last-datetime.timedelta(days=1) for c,d in events):
+            gates.append("no_dated_terminal_event");continue
+        ret=q[last]/q[entry_day]-1
+        if not math.isfinite(ret) or not -1<=ret<=2:
+            gates.append("extreme_terminal_return_requires_validation");continue
+        accepted.append((alias,last.isoformat(),ret))
+    original=[x for x in accepted if x[0]==ticker]
+    if len(original)==1:return original[0],"verified_original_terminal_quote"
+    if len(accepted)==1:return accepted[0],"verified_same_identity_terminal_quote"
+    if accepted:return None,"ambiguous_terminal_series"
+    return None,",".join(sorted(set(gates))) or "unverified_terminal_quote"
+
 def select(rows,history,asof):
     basic=[]
     for r in rows:
@@ -489,7 +543,8 @@ def author_comparison(accepted, expected, sensitivity, keys, rf):
             "fullPeriodObserved":full,"observedMonths":len(accepted),"legs":output}
 
 def main():
-    month_end_study="--month-end-study" in sys.argv[3:]
+    author_last_trade="--author-last-trade" in sys.argv[3:]
+    month_end_study="--month-end-study" in sys.argv[3:] or author_last_trade
     root=pathlib.Path(sys.argv[1]);restore(root/"joined.enc",root/"joined.parquet")
     db=duckdb.connect();db.execute("SET memory_limit='3GB'");db.execute("SET threads=2")
     spill=str(root/"spill").replace("'","''");db.execute(f"SET temp_directory='{spill}'")
@@ -506,6 +561,8 @@ def main():
     prepare_execution_identity(db)
     reviewed=reviewed_closings(db)
     settled=[]
+    terminal_research=[]
+    terminal_gates=collections.Counter()
     cash_gates=collections.Counter()
     no_market_entry_count=0
     sensitivity_rows=[]
@@ -552,6 +609,15 @@ def main():
         missing=[t for t in tickers if executions[t]["ticker"] is None]
         validated_cash={}
         for t in missing:
+            if author_last_trade:
+                terminal,reason=author_last_trade_return(db,t,holdings[t],a,b)
+                terminal_gates[reason]+=1
+                if terminal is not None:
+                    alias,last,ret=terminal
+                    validated_cash[t]=ret  # research-mode returns only; no settlement claim
+                    terminal_research.append({"month":month,"ticker":t,"archive_ticker":alias,"entry_date":a,
+                        "last_trading_date":last,"scheduled_exit_date":b,"permaticker":holdings[t]})
+                continue
             terms=reviewed.get(t)
             label_is_kellanova=any(h["ticker"]==t and "kellanova" in str(h.get("name") or "").lower()
                                   for leg in legs.values() for h in leg)
@@ -663,8 +729,14 @@ def main():
       "missingReturnSensitivity":missing_sensitivity(sensitivity_rows,expected,keys),
       "verifiedCashCases":settled,"cashValidationGates":dict(cash_gates), "verifiedAliasPairs":len(alias_resolutions),"aliasResolutions":alias_resolutions,"anomalyRecords":anomaly_records,"allGaps":gaps,"firstGaps":gaps[:15],"metrics":metrics(prefix,keys,rf) if prefix else {}}
     out["authorComparison"]=author_comparison(accepted,expected,out["missingReturnSensitivity"],keys,rf)
+    if author_last_trade:
+        out["executionConvention"]="author research: same-series adjusted month-end closes; delisted stocks only through verified last trading price; not executable settlement"
+        out["authorTerminalPriceResearch"]={"source":"Factor Investing Introduction, printed p.32; Momentum Factor Handbook, printed p.20 and chapter 5/6 reconciliation",
+            "acceptedTerminalCases":len(terminal_research),"monthsWithTerminalCases":len({x["month"] for x in terminal_research}),"gateCounts":dict(terminal_gates),
+            "completeResearchReturns":len(accepted)==len(expected) and len(prefix)==len(expected),"actualExecutionVerified":False}
+        out["privateTerminalResearchRecords"]=terminal_research
     f=root/"backtest.json";f.write_text(json.dumps(out,allow_nan=False));encrypt_output(f,pathlib.Path(sys.argv[2]));f.unlink()
-    print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps")}),flush=True)
+    print(json.dumps({k:v for k,v in out.items() if k not in ("metrics","firstGaps","warnings","aliasResolutions","anomalyRecords","allGaps","privateTerminalResearchRecords")}),flush=True)
 if __name__=="__main__":
     try:main()
     except Exception as e:

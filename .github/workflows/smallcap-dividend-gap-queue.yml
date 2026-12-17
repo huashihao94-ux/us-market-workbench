@@ -25,22 +25,36 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/dividend-gap"
           mkdir -p "$root"
-          history=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/smallcap-dividend-gap-queue.yml/runs?status=completed&per_page=10")
-          last=$(echo "$history" | jq -r '[.workflow_runs[] | select(.conclusion=="success")][0].id // empty')
-          fails=$(echo "$history" | jq -r '[.workflow_runs[] | .conclusion] | if length>=2 and .[0]=="failure" and .[1]=="failure" then "yes" else "no" end')
+          history=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/smallcap-dividend-gap-queue.yml/runs?branch=main&status=completed&per_page=100")
+          total=$(jq -er '.total_count | numbers' <<< "$history")
+          fails=$(jq -r '[.workflow_runs[] | .conclusion] | if length>=2 and .[0]=="failure" and .[1]=="failure" then "yes" else "no" end' <<< "$history")
           if [ "$fails" = yes ]; then
-            echo "::warning::Two consecutive worker failures; AI must diagnose before another method is deployed"
-            echo "blocked=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::Two consecutive worker failures; resolve before resuming"
+            exit 1
           fi
+          candidates=$(jq -r '.workflow_runs[] | select(.conclusion=="success") | .id' <<< "$history")
+          last=""
+          while IFS= read -r candidate; do
+            [ -n "$candidate" ] || continue
+            artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate/artifacts?per_page=100")
+            eligible=$(jq -r '[.artifacts[] | select(.name=="dividend-gap-checkpoint" and .expired==false and .size_in_bytes>0)] | length' <<< "$artifacts")
+            if [ "$eligible" -eq 1 ]; then
+              last="$candidate"
+              break
+            fi
+          done <<< "$candidates"
           if [ -n "$last" ]; then
             gh run download "$last" --repo "$GITHUB_REPOSITORY" --name dividend-gap-checkpoint --dir "$root"
-            test -f "$root/checkpoint.enc"
-            test -f "$root/summary.json"
+            test -s "$root/checkpoint.enc"
+            test -s "$root/summary.json"
+            jq -e 'type=="object"' "$root/summary.json" >/dev/null
             echo "prior=true" >> "$GITHUB_OUTPUT"
             echo "Restored checkpoint $last"
-          else
+          elif [ "$total" -eq 0 ]; then
             echo "prior=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No usable prior checkpoint in the last 100 completed main runs; refusing to reset"
+            exit 1
           fi
       - uses: actions/checkout@v4
         if: steps.checkpoint.outputs.blocked != 'true'

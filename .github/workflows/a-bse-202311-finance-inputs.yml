@@ -1,0 +1,124 @@
+name: A-share Nov 2023 BSE exact as-of financial inputs
+on:
+  push:
+    branches: [dot/a-bse-202311-finance-inputs]
+    paths: ['.github/workflows/a-bse-202311-finance-inputs.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  trace:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          name: targeted-financial-queue-2023
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/queue
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/inputs
+      - name: Match exactly 23 prior-period fields against the same encrypted as-of cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          umask 077
+          ROOT=$(mktemp -d)
+          export ROOT
+          trap 'rm -rf "$ROOT"' EXIT
+          for part in 2017-2021 2022-2026; do
+            id=$(awk -F '\t' -v part="$part" '$1=="private-v2-bulk-finance-"part' "$RUNNER_TEMP/inputs/source-inventory.tsv" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$ROOT/finance.zip"
+            unzip -p "$ROOT/finance.zip" v2-bulk.enc > "$ROOT/finance-$part.enc"
+            rm "$ROOT/finance.zip"
+          done
+          python - <<'PY'
+          import collections, datetime as dt, json, math, os, re
+          from pathlib import Path
+          from smallcap_v2_full_history_research import unseal
+          from smallcap_v2_2024_minimal_research import shard,lift
+          from smallcap_v2_offline_audit import candidate,ORIGINAL_TYPES,date_or_none
+          ROOT=Path(os.environ["ROOT"])
+          target=unseal(Path(os.environ["RUNNER_TEMP"])/"queue"/"finance-queue-2023.enc")["entries"]
+          unique=set()
+          for e in target:
+              if e["signal"]!="20231031" or not e["code"].endswith(".BJ"):
+                  raise ValueError("Wrong signal or market")
+              for k in e["source_requests"]:
+                  if k["state"]=="period_unavailable_asof":
+                      unique.add((e["code"],k["table"],k["period"],k["field"]))
+          assert len(unique)==23, (len(unique),"archived target must reconcile to 23")
+          endpoints={"income":"income_vip","balance":"balancesheet_vip","cash":"cashflow_vip","extra":"fina_indicator_vip"}
+          fields={"NI":"n_income_attr_p","EX":"extra_item","REV":"revenue","TR":"total_revenue","COST":"oper_cost","ASSET":"total_assets","EQUITY":"total_hldr_eqy_exc_min_int","OCF":"n_cashflow_act"}
+          db=shard(ROOT,"finance",("2017-2021","2022-2026"))
+          signal=dt.date(2023,10,31)
+          cache={}
+          counts=collections.Counter()
+          bytable=collections.defaultdict(collections.Counter)
+          def dig(x):
+              return str(x or "").split(".")[0]
+          def finite(v):
+              try:return math.isfinite(float(v))
+              except (TypeError,ValueError):return False
+          def state(code,table,period,field):
+              ep=endpoints[table]
+              k=(ep,period)
+              if k not in cache:
+                  saved=db.execute("select raw from raw_source_data where endpoint=? and query_key=?",k).fetchall()
+                  failed=db.execute("select count(*) from failed_partitions where endpoint=? and query_key=?",k).fetchone()[0]
+                  cache[k]=([j for (s,) in saved for j in json.loads(s)],len(saved),failed)
+              rows,parts,failed=cache[k]
+              if not parts: return "source_partition_failed" if failed else "source_partition_absent"
+              if parts>1:return "source_partition_ambiguous"
+              exact=[p for p in rows if p.get("ts_code")==code]
+              aliases=[p for p in rows if p.get("ts_code") and p.get("ts_code")!=code and lift(p["ts_code"])==code]
+              normalized=[dict(p,ts_code=code) for p in exact+aliases]
+              if not normalized:
+                  if any(dig(p.get("ts_code"))==dig(code) for p in rows):return "unverified_alternate_suffix_only"
+                  return "issuer_period_absent_in_archive"
+              eligible=[]; late=[]; missing_pub=[]; inaccurate=[]
+              accepted_types=[p for p in normalized if table=="extra" or str(p.get("report_type","")) in ORIGINAL_TYPES]
+              if not accepted_types:return "only_ineligible_report_types"
+              for p in accepted_types:
+                  item=candidate(ep,p,period,collections.Counter())
+                  if item:
+                      (_,q),(d,typ,_)=item
+                      (eligible if d<signal else late).append((d,p))
+                  elif not date_or_none(p.get("ann_date" if table=="extra" else "f_ann_date")):
+                      missing_pub.append(p)
+                  else: inaccurate.append(p)
+              if not eligible:
+                  if late and missing_pub:return "late_or_unverified_publication"
+                  if late:return "only_on_or_after_signal"
+                  if missing_pub:return "missing_confirmed_publication"
+                  if inaccurate:return "invalid_period_or_publication_order"
+                  return "no_eligible_original_explanation"
+              first=min(d for d,_ in eligible)
+              raw=[p.get(fields[field]) for d,p in eligible if d==first]
+              known={float(v) for v in raw if finite(v)}
+              if len(known)>1:return "earliest_field_conflicting"
+              if any(not finite(v) for v in raw):return "earliest_field_missing"
+              if aliases and not exact:return "author_valid_alias_not_reaching_feature_requires_trace"
+              return "author_valid_earliest_field_queue_mismatch_requires_trace"
+          for code,table,period,field in sorted(unique):
+              v=state(code,table,period,field)
+              counts[v]+=1
+              bytable[table][v]+=1
+          assert sum(counts.values())==23
+          print(json.dumps({"bseNov2023AsOfArchiveTrace":dict(counts),"byTable":bytable,
+            "signal":"20231031","targets":23,"networkFinancialQueries":0,"publishedRepairs":0}),flush=True)
+          PY

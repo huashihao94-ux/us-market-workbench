@@ -1,0 +1,123 @@
+name: Smallcap V2 accelerated second-source remediation
+on:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: [.github/workflows/smallcap-v2-accelerated-source-repair.yml]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-accelerated-source-repair
+  cancel-in-progress: false
+jobs:
+  industry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - uses: actions/download-artifact@v4
+        with:
+          name: remaining-source-target-industry
+          run-id: '49936691170'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/industry-prior
+      - uses: actions/download-artifact@v4
+        with:
+          name: industry-overlay
+          run-id: '49947105728'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/industry-accepted
+      - name: Retry unresolved failed historical membership requests only
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/industry-result"
+          mkdir "$root"
+          cp "$RUNNER_TEMP/industry-prior/evidence.enc" "$root/prior-industry.enc"
+          cp "$RUNNER_TEMP/industry-accepted/industry-overlay.enc" "$root/accepted-industry.enc"
+          python -u scripts/smallcap_v2_accelerated_source_repair.py industry "$root"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: accelerated-industry-retry
+          path: |
+            ${{ runner.temp }}/industry-result/evidence.enc
+            ${{ runner.temp }}/industry-result/summary.json
+          if-no-files-found: error
+  finance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - name: Collect actual report disclosure dates in bulk, not repeat identical financial rows
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/finance-result"
+          mkdir "$root"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49930947800/artifacts?per_page=100" --jq '.artifacts[]|select(.expired==false)|[.name,.id]|@tsv' > "$root/audit"
+          for part in 2007-2011 2012-2016 2017-2021 2022-2026; do
+            id=$(awk -F '\t' -v name="final-source-issues-finance-$part" '$1==name' "$root/audit"|cut -f2)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/transfer.zip"
+            unzip -p "$root/transfer.zip" audit.enc > "$root/issue-finance-$part.enc"
+            test -s "$root/issue-finance-$part.enc"
+          done
+          python -u scripts/smallcap_v2_accelerated_source_repair.py finance "$root"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: accelerated-financial-disclosure
+          path: |
+            ${{ runner.temp }}/finance-result/evidence.enc
+            ${{ runner.temp }}/finance-result/summary.json
+          if-no-files-found: error
+  dividend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    strategy:
+      max-parallel: 3
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - run: command -v pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+      - uses: actions/download-artifact@v4
+        with:
+          name: remaining-source-target-terms
+          run-id: '49936691170'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/dividend-prior
+      - name: Search all announcement pages, verify primary document and exact dividend terms
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dividend-result"
+          mkdir "$root"
+          cp "$RUNNER_TEMP/dividend-prior/evidence.enc" "$root/prior-terms.enc"
+          python -u scripts/smallcap_v2_accelerated_source_repair.py dividend "$root" "${{ matrix.shard }}" 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: accelerated-dividend-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/dividend-result/evidence.enc
+            ${{ runner.temp }}/dividend-result/summary.json
+          if-no-files-found: error

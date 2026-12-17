@@ -108,6 +108,7 @@ def replay_full_stock(sessions, signals, exposure_by_execution=None):
                 if code in positions:
                     positions[code] *= mark.gross_return
 
+        cash_open = cash
         sold = bought = 0.
         for code in sorted(sells):
             if marks[code].can_sell:
@@ -128,6 +129,10 @@ def replay_full_stock(sessions, signals, exposure_by_execution=None):
         for positions in (holdings, sells, buys):
             for code in [code for code,value in positions.items() if value <= 1e-14]:
                 positions.pop(code, None)
+        from math import isclose
+        if (not isclose(cash, cash_open + sold - bought - FEE*(sold+bought),rel_tol=1e-10,abs_tol=1e-12)
+                or any(amount < -1e-12 for amount in holdings.values())):
+            raise ValueError("Cash, fees or position accounting inconsistent")
         nav = cash + sum(holdings.values())
         if cash < -1e-10 or not isfinite(nav) or nav <= 0:
             raise ValueError(f"Invalid full-stock account on {session.date}")

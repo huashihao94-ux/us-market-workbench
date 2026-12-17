@@ -83,6 +83,10 @@ function table(el,headers,rows){el.replaceChildren();const t=document.createElem
    get("auditCagr").textContent=pct(sc?.cagr);get("auditDrawdown").textContent=pct(sc?.maxDrawdown);
    get("auditSharpe").textContent=num(t.measured?.sharpe);
    get("replayStatus").textContent="更新："+d.asOf+"；"+d.start+" 至 "+d.end+"；选股 "+d.selectedMonths+"/"+d.expectedMonths+"个月；研究退出收益缺失 "+(d.missingExecutionDetail?.exit_only??"未知")+"笔；无风险利率 "+d.riskFreeMatchedMonths+"/"+d.expectedMonths+"个月。"+d.executionConvention+"。"+(complete?"研究收益已全期算出；历史数据来源及实际执行仍需独立验收。":"研究回测尚有缺口。");
+   const exec=d.activeExecutionSummary;
+   if(exec && exec.expectedMonths===312 && Number.isInteger(exec.validMonths) && exec.validMonths>=0 && exec.validMonths<=312){
+    get("replayStatus").textContent+=" 次月首个交易日收盘调仓模拟已算出 "+exec.validMonths+"/312 个月，缺 "+(312-exec.validMonths)+" 个月。";
+   }
    get("auditLink").href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/"+encodeURIComponent(String(d.runId));
    table(get("replayResults"),["组合","作者年化",complete?"研究年化":"情景年化","年化差异","作者最大回撤",complete?"研究最大回撤":"情景最大回撤","作者夏普","研究夏普"],Object.entries(d.authorComparison.legs).map(([k,v])=>{const m=complete?v.measured:v.zeroMissingReturnScenario;const diff=complete?v.measuredDifference:v.scenarioDifference;return [labels[k],pct(v.author.cagr),pct(m?.cagr),gap(diff?.cagr),pct(v.author.maxDrawdown),pct(m?.maxDrawdown),num(v.author.sharpe),num(complete?v.measured?.sharpe:null)]}));
    const s=d.longestSegmentDiagnostic;

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 SEC_FILING = re.compile(r"https://www\.sec\.gov/Archives/edgar/data/\d+/\d{18}/[A-Za-z0-9_.-]+")
 CASH_EVENTS = {"acquisitioncash", "acquisitionby", "delisted", "mergerto"}
+VAL_CANCELLED_DIVIDEND_RELEASE = "https://investors.sherwin-williams.com/press-releases/press-release-details/2017/SHERWIN-WILLIAMS-COMPLETES-ACQUISITION-OF-VALSPAR---CREATES-THE-GLOBAL-LEADER-IN-PAINT-AND-COATINGS/"
 
 
 @dataclass(frozen=True)
@@ -94,9 +95,21 @@ def reviewed_cash_raw_result(db, entry, exit, ticker, terms):
             return (None, "raw_cash_action_missing")
         evidenced_entry, acquirer_filing, distribution_filing = evidence
         filings = (terms.completion_filing, acquirer_filing, distribution_filing)
+        # The issuer and acquirer both filed the cash-only close. VAL's
+        # acquirer additionally confirmed the announced June distribution was
+        # cancelled; its vendor ex-date precedes the exact last-trade entry.
+        # Do not generalize this exception to other dividend or election cases.
+        cancelled_val = (terms.public_ticker=="VAL" and
+            terms.cancelled_dividend==(dt.date(2017,5,30),.37) and
+            entry==dt.date(2017,5,31) and terms.last_trade==entry and
+            terms.effective==dt.date(2017,6,1) and terms.effective_before_open and
+            terms.amount_usd==113.0 and distribution_filing==VAL_CANCELLED_DIVIDEND_RELEASE)
+        source_ok = (SEC_FILING.fullmatch(terms.completion_filing) and
+                     SEC_FILING.fullmatch(acquirer_filing) and
+                     (cancelled_val or SEC_FILING.fullmatch(distribution_filing)))
         if (entry != evidenced_entry or entry != terms.last_trade or terms.effective <= entry
-                or terms.cancelled_dividend is not None or terms.terminal_dividend is not None
-                or len(set(filings)) != len(filings) or not all(SEC_FILING.fullmatch(f) for f in filings)
+                or (terms.cancelled_dividend is not None and not cancelled_val) or terms.terminal_dividend is not None
+                or len(set(filings)) != len(filings) or not source_ok
                 or acquirer_filing.split("/")[6] == terms.completion_filing.split("/")[6]):
             return (None, "raw_independent_evidence_not_applicable")
     elif len(cash)!=1:

@@ -1,16 +1,18 @@
 {
   "state": "partial",
   "source": "Alpaca SIP all-adjusted / raw VWAP x volume; Tushare ETF catalog",
-  "checkedAt": "2026-12-17T12:54:36.959273+00:00",
+  "checkedAt": "2026-12-17T16:46:49.958022+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "ordersSubmitted": false,
-  "errors": {},
+  "errors": {
+    "no_bars": 1
+  },
   "catalogState": "fresh",
-  "freshQueueProducts": 1,
-  "repairEligibleProducts": 0,
-  "repairQueuedProducts": 0,
-  "repairAttemptedProducts": 0,
+  "freshQueueProducts": 0,
+  "repairEligibleProducts": 202,
+  "repairQueuedProducts": 202,
+  "repairAttemptedProducts": 202,
   "turnoverRowsRecovered": 0,
   "archivePriceRows": 5314715,
   "activeCatalogPriceRows": 5288034,
@@ -22,7 +24,7 @@
   "priceRows": 5314715,
   "latestExpectedSession": "2026-12-16",
   "calendarSessions": 2755,
-  "newlyPersistedProducts": 1,
+  "newlyPersistedProducts": 201,
   "historyStart": "2016-01-01",
   "benchmarks": [
     {
@@ -53,5 +55,5 @@
       }
     }
   ],
-  "archiveId": "17117839183"
+  "archiveId": "17139013105"
 }

@@ -1,0 +1,112 @@
+name: A-share V2 author dividend field audit 2017 2018 2024
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-dividend-author-field-audit.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-dividend-author-field-audit
+  cancel-in-progress: false
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          run-id: 49940914429
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prior-history-bases
+          path: |
+            history-seeds.enc
+            source-inventory.tsv
+            official-calendar.json
+          if-no-files-found: error
+  dividend-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-dividend-evidence
+          run-id: 49935960781
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-stock-only-overlay
+          run-id: 49946257542
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-dividend-evidence
+          path: |
+            dividend-evidence.enc
+            stock-only-overlay.enc
+          if-no-files-found: error
+  prepare:
+    needs: [seed, dividend-evidence]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix:
+        year: [2017,2018,2024]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-dividend-evidence
+          path: inputs
+      - name: Recompute author baseline ranks and IC using existing evidence and documented fallbacks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          YEAR: ${{ matrix.year }}
+          V2_AUTHOR_BASELINE: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          cp inputs/source-inventory.tsv "$root/inventory"
+          cp inputs/history-seeds.enc "$root/history-seeds.enc"
+          cp inputs/official-calendar.json "$root/official-calendar.json"
+          test -s "$root/official-calendar.json"
+          cp inputs/dividend-evidence.enc "$root/dividend-evidence.enc"
+          cp inputs/stock-only-overlay.enc "$root/stock-only-overlay.enc"
+          test -s "$root/stock-only-overlay.enc"
+          test -s "$root/history-seeds.enc"
+          test -s "$root/dividend-evidence.enc"
+          python scripts/smallcap_v2_full_history_research.py inputs "$YEAR" > "$root/inputs"
+          while read -r kind part; do restore_named "$kind" "$part"; done < "$root/inputs"
+          python -u scripts/smallcap_v2_full_history_research.py prepare "$root" "$YEAR" "year-$YEAR.enc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-year-${{ matrix.year }}
+          path: year-${{ matrix.year }}.enc
+          if-no-files-found: error

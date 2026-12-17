@@ -1,0 +1,40 @@
+name: A-share public original report discovery
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-official-report-leads.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  source-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: targeted-financial-queue-*
+          path: inputs
+          merge-multiple: true
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+      - name: Discover dated original public financial report PDFs
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -u scripts/smallcap_v2_official_report_leads.py inputs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-report-leads
+          path: |
+            official-report-leads.enc
+            official-report-leads.json
+          if-no-files-found: error

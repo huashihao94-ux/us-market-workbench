@@ -1,0 +1,46 @@
+name: A-share targeted financial source recovery
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-targeted-financial-recovery.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: smallcap-v2-targeted-financial-recovery
+  cancel-in-progress: false
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: targeted-financial-queue-*
+          path: inputs
+          merge-multiple: true
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+      - name: Query exact original report periods using existing access and rate limit
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$TUSHARE_TOKEN"
+          python -u scripts/smallcap_v2_targeted_financial_recovery.py inputs
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: targeted-financial-source-evidence
+          path: |
+            targeted-financial-source-evidence.enc
+            targeted-financial-source-status.json
+          if-no-files-found: error

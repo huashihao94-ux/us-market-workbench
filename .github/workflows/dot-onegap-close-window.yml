@@ -44,9 +44,13 @@ jobs:
           from collections import Counter
           from datetime import date
           from sharadar_private_read import attach,restore
+          stage='start'
           def run(root):
+              global stage
+              stage='restore-replay'
               restore(root/'replay.enc',root/'replay.json')
               data=json.loads((root/'replay.json').read_bytes())
+              stage='verify-replay-shape'
               rows=data['anomalyRecords']
               assert len(rows)==41 and data['validMonths']==272 and data['expectedMonths']==312
               monthly=Counter(str(r['exit_date'])[:7] for r in rows)
@@ -54,9 +58,12 @@ jobs:
               assert len(scope)==39
               d=duckdb.connect()
               d.execute("SET threads=2")
-              for table in ('stocks','funds','tickers'): attach(d,root,table)
+              for table in ('stocks','funds','tickers'):
+                  stage='restore-'+table
+                  attach(d,root,table)
               counts=Counter()
               for r in scope:
+                  stage='validate-identity'
                   if not r['entry_present']: counts['entryAlsoMissing']+=1; continue
                   assert not r['exit_present']
                   ids=sorted({str(x.get('permaticker')) for x in r.get('identities',[]) if x.get('permaticker')})
@@ -64,12 +71,14 @@ jobs:
                   aliases=[s for s, in d.execute("select distinct ticker from tickers where cast(permaticker as varchar)=? and ticker is not null",[ids[0]]).fetchall() if s]
                   if not aliases: counts['noArchiveAliasForLegacyId']+=1; continue
                   entry,out=str(r['entry_date']),str(r['exit_date'])
+                  stage='holding-window'
                   q=d.execute("select count(distinct ticker),max(try_cast(date as date)) from stocks where ticker in (select unnest(?)) and date>=? and date<=? and try_cast(closeunadj as double)>0",[aliases,entry,out]).fetchone()
                   if not q[1]: counts['noPositiveRawMarkInHoldingWindow']+=1; continue
                   gap=(date.fromisoformat(out)-q[1]).days
                   if not 1<=gap<=7: continue
                   counts['scope']+=1
                   counts['weekdayExit' if date.fromisoformat(out).weekday()<5 else 'weekendExit']+=1
+                  stage='control-session'
                   controls=d.execute("select count(distinct ticker) from stocks where ticker in ('AAPL','MSFT','IBM') and date=? and try_cast(closeunadj as double)>0",[out]).fetchone()[0]
                   if controls:
                       counts['observedRegularMarketSession']+=1
@@ -78,18 +87,21 @@ jobs:
                   elif date.fromisoformat(out).weekday()<5:
                       counts['weekdayWithoutBenchmarkQuote']+=1
                   elif controls: raise AssertionError()
+                  stage='exact-exit-quote'
                   exact=d.execute("select count(distinct ticker),count(*) filter(where try_cast(closeunadj as double)>0),count(*) filter(where try_cast(close as double)>0) from stocks where ticker in (select unnest(?)) and date=?",[aliases,out]).fetchone()
                   if exact[0]: counts['sameLegacyAliasAnyExactDayRow']+=1
                   if exact[1]: counts['sameLegacyAliasRawCloseExactDay']+=1
                   if exact[2]: counts['sameLegacyAliasAdjustedOnlyOrAlsoExactDay']+=1
                   if all(d.execute("select count(distinct cast(permaticker as varchar)) from tickers where ticker=?",[a]).fetchone()[0]==1 for a in aliases):
                       counts['allAliasesUniqueToLegacyIdAcrossArchive']+=1
-                  later=d.execute("select min(try_cast(date as date)) from stocks where ticker in (select unnest(?)) and date>? and date<=cast(? as date)+7 and try_cast(closeunadj as double)>0",[aliases,out,out]).fetchone()[0]
+                  stage='post-exit-quote'
+                  later=d.execute("select min(try_cast(date as date)) from stocks where ticker in (select unnest(?)) and try_cast(date as date)>cast(? as date) and try_cast(date as date)<=cast(? as date)+7 and try_cast(closeunadj as double)>0",[aliases,out,out]).fetchone()[0]
                   if later: counts['legacyAliasQuoteWithinSevenDaysAfterExit']+=1
+              stage='verify-cohort-size'
               assert counts['scope']==13
               return dict(counts=counts,scopeIsArchivedEvidenceNotExchangeCertification=True,acceptedRepairs=0)
           try:
               print(json.dumps({'strictNearExitSessionAudit':run(Path(sys.argv[1]))}))
-          except Exception:
-              raise SystemExit("Protected aggregate could not verify archive inputs") from None
+          except Exception as exc:
+              raise SystemExit("Protected aggregate failed at " + stage + " (" + type(exc).__name__ + ")") from None
           PY

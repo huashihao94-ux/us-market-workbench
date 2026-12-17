@@ -9,7 +9,7 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -47,11 +47,14 @@ jobs:
           ROOT=$(mktemp -d)
           export ROOT
           trap 'rm -rf "$ROOT"' EXIT
-          id=$(awk -F '\t' '$1=="private-v2-bulk-market-2017-2021"' inputs/source-inventory.tsv | sort -k2,2r | head -1 | cut -f3)
+          cp inputs/history-seeds.enc "$ROOT/history-seeds.enc"
+          for part in 2014-2016 2017-2021; do
+          id=$(awk -F '\t' -v part="$part" '$1=="private-v2-bulk-market-"part' inputs/source-inventory.tsv | sort -k2,2r | head -1 | cut -f3)
           test -n "$id"
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$ROOT/market.zip"
-          unzip -p "$ROOT/market.zip" v2-bulk.enc > "$ROOT/market-2017-2021.enc"
+          unzip -p "$ROOT/market.zip" v2-bulk.enc > "$ROOT/market-$part.enc"
           rm "$ROOT/market.zip"
+          done
           git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
           git show FETCH_HEAD:private-pdf-metadata.enc.json > "$ROOT/metadata.enc.json"
           python - <<'PY'
@@ -59,7 +62,7 @@ jobs:
           from pathlib import Path
           import numpy as np
           import pandas as pd
-          from smallcap_v2_full_history_research import unseal
+          from smallcap_v2_full_history_research import unseal,window
           from smallcap_v2_2024_minimal_research import shard, panel, metadata, research_ic_labels
           from smallcap_v2_factors import FIVE, monthly_ic
           stage="read sources"
@@ -71,10 +74,16 @@ jobs:
                   for y in (2017,2018):
                       for rec in unseal(tmp/variant/f"year-{y}.enc")["records"]:
                           archive[variant,rec["month"]]=rec
-              market=shard(root,"market",("2017-2021",))
-              _,_,delists,daily=panel(market,metadata(root),"20170801","20180930")
+              market=shard(root,"market",("2014-2016","2017-2021"))
+              seeds=unseal(root/"history-seeds.enc")["years"]
+              active_year=None
               out=[]
               for m in pd.period_range("201709","201809",freq="M"):
+                  if active_year!=m.year:
+                      daily=None
+                      lo,hi=window(m.year)
+                      _,_,delists,daily=panel(market,metadata(root),lo,hi,seed=seeds[str(m.year)])
+                      active_year=m.year
                   key=m.strftime("%Y%m")
                   stage=f"{key}:validate shared source against both archived IC rows"
                   a,b=[archive[v,key] for v in ("old","new")]

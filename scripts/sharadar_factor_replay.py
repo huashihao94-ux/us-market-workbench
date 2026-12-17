@@ -9,7 +9,7 @@ import csv
 import duckdb
 from sharadar_private_read import restore,attach,encrypt_output
 from sharadar_factor_preview import num,positive,capped,ranks
-from sharadar_factor_cash_exit import CASH_EVENTS,ReviewedClosing,check_cash_exit,non_cash_action_pairs,reviewed_cash_raw_result
+from sharadar_factor_cash_exit import CASH_EVENTS,ReviewedClosing,check_cash_exit,non_cash_action_pairs,reviewed_cash_raw_result,VAL_CANCELLED_DIVIDEND_RELEASE
 from sharadar_factor_sec_leads import cik_from_sec_url
 
 def select(rows,history,asof):
@@ -367,7 +367,9 @@ def reviewed_closings(db):
                 independent_cash_evidence=(datetime.date(2008,11,3),
                     "https://www.sec.gov/Archives/edgar/data/67088/000119312508224164/dsc13da.htm",
                     "https://www.sec.gov/Archives/edgar/data/1011659/000104746909002314/a2191119z10-k.htm")
-                    if ticker=="UB" else None,
+                    if ticker=="UB" else (datetime.date(2017,5,31),
+                    "https://www.sec.gov/Archives/edgar/data/89800/000119312517191042/d408065d8k.htm",
+                    VAL_CANCELLED_DIVIDEND_RELEASE) if ticker=="VAL" else None,
                 terminal_dividend=(datetime.date(2003,1,9),.2153333,datetime.date(2003,1,25),datetime.date(2003,1,2))
                     if ticker=="AWK" else None,
                 # TECO SEC quarterly report confirms a separate stub dividend.

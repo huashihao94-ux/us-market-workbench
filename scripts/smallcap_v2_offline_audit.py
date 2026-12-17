@@ -76,14 +76,15 @@ def candidate(endpoint, row, key, counts):
     ann = date_or_none(row.get("ann_date"))
     actual = ann if extra else date_or_none(row.get("f_ann_date"))
     # Missing actual publication for statements stays unresolved; do not use an estimate.
-    effective = max(ann, actual) if ann and actual else None
-    if not effective or effective <= period:
+    effective = max(ann, actual) if ann and actual else actual
+    if not effective or effective < period:
         counts["invalidOrUnconfirmedDisclosure"] += 1
         return None
     values = tuple(row.get(f) for f in METRICS[endpoint])
     if all(v is None for v in values):
         counts["emptyMetricRows"] += 1
-        return None
+        # Preserve an actual disclosed empty row: it anchors the version and
+        # prevents an unauthorized fallback or omission of same-day missing fields.
     return (issuer, period), (effective, typ, values)
 
 def select(candidates, signal, latest):

@@ -67,7 +67,7 @@ def main():
         pool.append(r)
     if len({r["permaticker"] for r in pool})!=len(pool):raise ValueError("ambiguous security identity")
     for k in ("pe","pb","ps","evebitda"):ranks(pool,k)
-    value=sorted((r for r in pool if len(r["ranks"])==4),key=lambda r:(-statistics.mean(r["ranks"]),r["ticker"]))[:10]
+    value=sorted((r for r in pool if r["ranks"]),key=lambda r:(-statistics.mean(r["ranks"]),r["ticker"]))[:10]
     # Require every monthly endpoint and reject extreme monthly moves. The lookup
     # is confined to the selected candidate set and uses existing encrypted data.
     eligible=[]

@@ -2,7 +2,7 @@ name: Smallcap V2 accelerated second-source remediation
 on:
   push:
     branches: [audit/a-smallcap-v2-strict-20261216]
-    paths: [.github/workflows/smallcap-v2-accelerated-source-repair.yml]
+    paths: [.github/workflows/smallcap-v2-accelerated-source-repair.yml, scripts/smallcap_v2_accelerated_source_repair.py]
   workflow_dispatch:
 permissions:
   actions: read

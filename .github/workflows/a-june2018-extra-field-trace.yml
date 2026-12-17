@@ -1,0 +1,112 @@
+name: June 2018 earliest supplemental financial fields archival trace
+on:
+  push:
+    branches: [dot/a-bse-202311-finance-inputs]
+    paths: ['.github/workflows/a-june2018-extra-field-trace.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  trace:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          name: targeted-financial-queue-2018
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/queue
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          run-id: 50132404860
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/inputs
+      - name: Classify exactly 124 supplemental gaps under the unchanged earliest-disclosure rule
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          umask 077
+          ROOT=$(mktemp -d)
+          export ROOT
+          trap 'rm -rf "$ROOT"' EXIT
+          for part in 2012-2016 2017-2021; do
+            id=$(awk -F '\t' -v part="$part" '$1=="private-v2-bulk-finance-"part' "$RUNNER_TEMP/inputs/source-inventory.tsv" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$ROOT/finance.zip"
+            unzip -p "$ROOT/finance.zip" v2-bulk.enc > "$ROOT/finance-$part.enc"
+            rm "$ROOT/finance.zip"
+          done
+          python - <<'PY'
+          import collections,datetime as dt,json,math,os
+          from pathlib import Path
+          from smallcap_v2_full_history_research import unseal
+          from smallcap_v2_2024_minimal_research import lift,shard
+          from smallcap_v2_offline_audit import candidate,date_or_none
+          signal=dt.date(2018,5,31)
+          source=unseal(Path(os.environ["RUNNER_TEMP"])/"queue"/"finance-queue-2018.enc")
+          labels=collections.Counter()
+          req={}
+          for e in source["entries"]:
+              if e["signal"]!="20180531":raise ValueError("Wrong frozen signal")
+              for q in e["source_requests"]:
+                  if q["table"]=="extra" and q["field"]=="EX" and q["state"]=="field_missing_or_conflicting":
+                      req[e["code"],q["period"]]=set(e["metrics"])
+          assert len(req)==124
+          db=shard(Path(os.environ["ROOT"]),"finance",("2012-2016","2017-2021"))
+          cache={}
+          categories=collections.Counter()
+          secondary=collections.Counter()
+          by_year=collections.defaultdict(collections.Counter)
+          metrics=collections.Counter()
+          def finite(x):
+              try:
+                  return math.isfinite(float(x))
+              except (ValueError,TypeError):return False
+          for (c,p),ms in sorted(req.items()):
+              if p not in cache:
+                  xs=db.execute("SELECT raw FROM raw_source_data WHERE endpoint='fina_indicator_vip' AND query_key=?",(p,)).fetchall()
+                  cache[p]=(len(xs),[r for (s,) in xs for r in json.loads(s)])
+              n,rows=cache[p]
+              aliases=[r for r in rows if r.get("ts_code") and lift(r["ts_code"])==c]
+              if any(r["ts_code"]!=c for r in aliases):secondary["normalizedAliasRowsSeen"]+=1
+              usable=[]
+              for r in aliases:
+                  normalized=dict(r,ts_code=c)
+                  item=candidate("fina_indicator_vip",normalized,p,collections.Counter())
+                  if item:usable.append((item[1][0],normalized))
+              early=[(d,r) for d,r in usable if d<signal]
+              if n!=1:cat="archivePartitionAbsentOrAmbiguous"
+              elif not aliases:cat="archiveIssuerPeriodAbsent"
+              elif not early:cat="noUsableSupplementBeforeSignal"
+              else:
+                  first=min(d for d,_ in early)
+                  selected=[r for d,r in early if d==first]
+                  known={float(r["extra_item"]) for r in selected if finite(r.get("extra_item"))}
+                  nulls=[r for r in selected if not finite(r.get("extra_item"))]
+                  if len(known)>1:cat="earliestConflictingFiniteAmounts"
+                  elif known and nulls:cat="earliestSameDayKnownAndMissing"
+                  elif not known and all("extra_item" not in r for r in selected):cat="earliestFieldOmittedFromPayload"
+                  elif not known and all(r.get("extra_item") is None for r in selected):cat="earliestFieldExplicitNull"
+                  elif not known:cat="earliestFieldNonNumericOrNonfinite"
+                  else:cat="earliestOneFiniteValueQueueMismatch"
+                  secondary["laterBeforeSignalRowsWithValue"]+=any(first<d<signal and finite(r.get("extra_item")) for d,r in usable)
+                  secondary["onOrAfterSignalRowsWithValue"]+=any(d>=signal and finite(r.get("extra_item")) for d,r in usable)
+                  secondary["earliestReportsMultipleSameDayRows"]+=len(selected)>1
+              categories[cat]+=1
+              by_year[p[:4]][cat]+=1
+              for k in ms:metrics[k]+=1
+          assert sum(categories.values())==124
+          print(json.dumps({"june2018EarlySupplementalArchiveTrace":dict(categories),"supplementaryObservations":dict(secondary),
+           "byReportYear":by_year,"affectedMetricsNonexclusive":dict(metrics),"signal":"20180531",
+           "sample":124,"officialFilesQueried":0,"networkFinancialQueries":0,"productionImported":0}),flush=True)
+          PY

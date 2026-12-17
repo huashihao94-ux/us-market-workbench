@@ -1,0 +1,52 @@
+name: A-share June 2017 crossed scoring audit
+on:
+  push:
+    branches: [dot/a-smallcap-score-compare]
+    paths: ['.github/workflows/a-smallcap-june2017-weights-cross.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2dfeef6be5569d90eaeb753651e3b553fbdca4ab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          run-id: 49947105728
+          github-token: ${{ github.token }}
+          path: baseline
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          run-id: 49993233813
+          github-token: ${{ github.token }}
+          path: dividend
+          merge-multiple: true
+      - name: Cross exact archived ranks and historical weights
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          python - <<'PY'
+          import json
+          from smallcap_v2_archive_rank_comparison import load
+          from smallcap_v2_factors import FIVE,select
+          a,b=load("baseline")["201706"],load("dividend")["201706"]
+          ar,_,aw,old=a
+          br,_,bw,new=b
+          pick=lambda r,w:set(select(r.reset_index(),w).code)
+          assert pick(ar,aw)==old and pick(br,bw)==new and len(old&new)==5
+          ranksOnly=pick(br,aw)
+          weightsOnly=pick(ar,bw)
+          print(json.dumps({"june2017Crossed":{"monthBasis":"holding/first execution month","oldVsNew":len(old&new),"ranksOnlyVsOld":len(ranksOnly&old),"ranksOnlyVsNew":len(ranksOnly&new),"weightsOnlyVsOld":len(weightsOnly&old),"weightsOnlyVsNew":len(weightsOnly&new),"weightsBaseline":dict(zip(FIVE,map(float,aw))),"weightsDividend":dict(zip(FIVE,map(float,bw))),"extraCandidates":len(br.index.difference(ar.index)),"extraCandidatesSelected":len(new-set(ar.index))}}))
+          PY

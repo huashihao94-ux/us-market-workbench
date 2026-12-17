@@ -84,7 +84,8 @@ def finance(root):
 def normalized(text):return re.sub(r"\s+","",unicodedata.normalize("NFKC",text))
 def money_and_base(t,old):
     # Strictly match labelled dates, original issuer event and explicit pre-tax terms.
-    if not all(present(old.get(k)) for k in ("ts_code","end_date","record_date","ex_date","imp_ann_date")):return None
+    if not re.fullmatch(r"[0-9]{6}\.(?:SH|SZ|BJ)",str(old.get("ts_code",""))):return None
+    if not all(present(old.get(k)) for k in ("end_date","record_date","ex_date","imp_ann_date")):return None
     if not (matches_label_date(t,"股权登记日",old["record_date"]) and matches_label_date(t,"除权(?:除息)?日",old["ex_date"])):return None
     year=str(old["end_date"])[:4]
     if not re.search(year+r"(?:年|年度)",t):return None
@@ -92,6 +93,7 @@ def money_and_base(t,old):
     cash={float(x)/10 for x in re.findall(r"每10股(?:派发|派送|派)现金(?:红利|股利)?(?:人民币)?([0-9]+(?:\.[0-9]+)?)元(?:人民币)?[（(]含税[）)]",t)}
     cash|={float(x)/10 for x in re.findall(r"每10股(?:派发|派送|派)现金(?:红利|股利)?(?:人民币)?[（(]含税[）)]([0-9]+(?:\.[0-9]+)?)元",t)}
     bases={float(x.replace(",",""))/10000 for x in re.findall(r"(?:以|基数为|基数为人民币)([0-9][0-9,]*(?:\.[0-9]+)?)股(?:为基数|为分配基数|为权益分派基数)",t)}
+    if len(cash)>1 or len(bases)>1:return None
     # Do not overwrite a populated field, or infer an unlabelled payment date.
     result=dict(old)
     def put(k,v):
@@ -107,6 +109,7 @@ def money_and_base(t,old):
         for y,m,d in re.findall(r"(?:现金红利发放日|现金红利派发日|现金红利发放日期|现金红利派发日期)[：:]?([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日",t):
             try:dates.add(dt.date(int(y),int(m),int(d)).strftime("%Y%m%d"))
             except ValueError:pass
+        if len(dates)>1:return None
         if len(dates)==1:
             v=next(iter(dates))
             if present(old.get("pay_date")) and old["pay_date"]!=v:return None
@@ -204,9 +207,14 @@ def selftest():
     assert k=="cash" and b["cash_div_tax"]==.15 and b["base_share"]==10
     assert money_and_base(normalized(t.replace("7月8日","7月7日")),a) is None
     assert money_and_base(normalized(t),dict(a,cash_div_tax=.1)) is None
+    assert money_and_base(normalized(t),dict(a,ts_code="bad")) is None
+    assert money_and_base(normalized(t+"每10股派发现金红利3元（含税）"),a) is None
+    s="2013年度权益分派，以100000股为基数，不派发现金红利，每10股转增3股。股权登记日2014年7月8日，除权除息日2014年7月9日。"
+    k,b=money_and_base(normalized(s),a)
+    assert k=="stock_only" and b["stk_div"]==.3 and b["cash_div_tax"]==0
 if __name__=="__main__":
-    selftest()
     mode=sys.argv[1];root=Path(sys.argv[2])
+    if mode=="dividend":selftest()
     if mode=="industry":industry(root)
     elif mode=="finance":finance(root)
     elif mode=="dividend":dividend(root,int(sys.argv[3]),int(sys.argv[4]))

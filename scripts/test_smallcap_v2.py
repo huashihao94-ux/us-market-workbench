@@ -196,6 +196,33 @@ class V2Tests(unittest.TestCase):
         div.execute("INSERT INTO failed_partitions VALUES(?,?)",("dividend","20140701"))
         self.assertEqual(archived_dividend_smoke(market,div,caps={a:100.,b:100.},signal=signal,certified_no_event={a}),{})
 
+    def test_author_baseline_dividend_optional_dates_and_conflicts(self):
+        import sqlite3,json
+        from smallcap_v2_offline_audit import archived_dividend_smoke
+        market,div=sqlite3.connect(":memory:"),sqlite3.connect(":memory:")
+        for db in (market,div):db.execute("CREATE TABLE source_data(endpoint TEXT,query_key TEXT,raw TEXT,rows INTEGER)")
+        div.execute("CREATE TABLE failed_partitions(endpoint TEXT,query_key TEXT)")
+        signal=pd.Timestamp("20141231").date()
+        code="600001.SH"
+        market.execute("INSERT INTO source_data VALUES(?,?,?,?)",("daily_basic","20141231",json.dumps([{"ts_code":code,"total_mv":1.}]),1))
+        div.executemany("INSERT INTO source_data VALUES(?,?,?,?)",[("dividend",d,"[]",0) for d in pd.date_range("20140101","20141231").strftime("%Y%m%d")])
+        event=dict(ts_code=code,end_date="20131231",ex_date="20140701",imp_ann_date="20140601",record_date=None,pay_date=None,cash_div_tax=.1,base_share=1,div_proc="实施")
+        def put(rows):
+            div.execute("UPDATE source_data SET raw=?,rows=? WHERE query_key='20140701'",(json.dumps(rows),len(rows)))
+        def result(baseline=True):
+            return archived_dividend_smoke(market,div,caps={code:10000.},signal=signal,author_baseline=baseline)
+        put([event])
+        self.assertAlmostEqual(result()[code],.1)
+        self.assertNotIn(code,result(False))
+        put([event,dict(event,record_date="20140630",pay_date="20140702")])
+        self.assertAlmostEqual(result()[code],.1)
+        put([event,dict(event,imp_ann_date=None)])
+        self.assertNotIn(code,result())
+        put([event,dict(event,cash_div_tax=.2,base_share=.5)])
+        self.assertNotIn(code,result())
+        put([dict(event,record_date="20140629"),dict(event,record_date="20140630")])
+        self.assertNotIn(code,result())
+
     def test_dual(self):
         codes=tuple(str(i) for i in range(20))
         days=["20251231","20260102","20260105"]

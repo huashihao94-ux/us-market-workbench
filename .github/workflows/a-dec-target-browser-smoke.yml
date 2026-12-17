@@ -1,0 +1,87 @@
+name: December V2 existing password browser smoke
+on:
+  push:
+    branches: [dot/a-dec-target-browser]
+    paths: ['.github/workflows/a-dec-target-browser-smoke.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install cryptography
+      - run: npm install --no-save playwright && npx playwright install chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-december-2026-author-v2-target
+          run-id: 50176292565
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/input
+      - name: Encrypt model-output-only browser snapshot and run Chromium smoke
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python - <<'PY'
+          import base64,hashlib,json,os
+          from pathlib import Path
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          p=Path(os.environ["RUNNER_TEMP"])/"input"/"dec2026-author-v2-target.enc"
+          b=p.read_bytes()
+          pw=os.environ["WORKBENCH_DATA_KEY"].encode()
+          d=json.loads(AESGCM(hashlib.sha256(pw).digest()).decrypt(b[:12],b[12:],b"v2-year-signal-v1"))
+          assert d["signal"]=="20261130" and d["execution"]=="20261201"
+          assert len(d["stocks"])==len({x["code"] for x in d["stocks"]})==20
+          out=dict(mode="author_v2_monthly_targets_only",signal=d["signal"],execution=d["execution"],
+          stocks=[{k:s.get(k) for k in ("rank","code","name")} for s in d["stocks"]])
+          salt=os.urandom(16); iv=os.urandom(12)
+          key=hashlib.pbkdf2_hmac("sha256",pw,salt,600000,32)
+          raw=json.dumps(out,allow_nan=False).encode()
+          ct=AESGCM(key).encrypt(iv,raw,None)
+          def enc(s):return base64.b64encode(s).decode()
+          Path("private-smallcap-v2-target.enc.json").write_text(json.dumps(dict(version=1,iterations=600000,salt=enc(salt),iv=enc(iv),ciphertext=enc(ct))))
+          assert AESGCM(key).decrypt(iv,ct,None)==raw
+          print(json.dumps(dict(outputEncrypted=True,rows=20,columns=["rank","code","name"],portfolioTargetIncluded=False,rawLicencedInputsIncluded=False,productionChanged=False)))
+          PY
+          python -m http.server 8765 --bind 127.0.0.1 > "$RUNNER_TEMP/browser-smoke-server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          sleep 1
+          node - <<'JS'
+          const {chromium}=require("playwright");
+          (async()=>{
+           const browser=await chromium.launch({headless:true});
+           try {
+             const page=await browser.newPage();
+             await page.goto("http://127.0.0.1:8765/smallcap-observer.html",{waitUntil:"domcontentloaded"});
+             const panel=page.locator("#v2CurrentTargets");
+             const n=()=>page.locator("#v2CurrentList > li").count();
+             if(await panel.isVisible()||await n())throw Error("locked content exposed");
+             await page.evaluate(()=>showV2Targets("invalid-test-password"));
+             if(await panel.isVisible()||await n())throw Error("wrong password revealed content");
+             await page.evaluate(p=>showV2Targets(p),process.env.WORKBENCH_DATA_KEY);
+             if(!await panel.isVisible()||await n()!==20)throw Error("valid password did not unlock 20 targets");
+             await page.evaluate(()=>showV2Targets("invalid-test-password"));
+             if(await panel.isVisible()||await n())throw Error("failed unlock retained prior content");
+             await page.route("**/private-smallcap-v2-target.enc.json", route=>route.fulfill({status:404,body:""}));
+             await page.evaluate(p=>showV2Targets(p),process.env.WORKBENCH_DATA_KEY);
+             if(await panel.isVisible()||await n())throw Error("missing snapshot populated names");
+             console.log(JSON.stringify({browserSmokePassed:5,secretPrinted:false}));
+           } finally { await browser.close(); }
+          })().catch(()=>{console.error("Fail-closed browser smoke did not pass");process.exitCode=1;});
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-existing-password-december-targets
+          path: private-smallcap-v2-target.enc.json
+          if-no-files-found: error

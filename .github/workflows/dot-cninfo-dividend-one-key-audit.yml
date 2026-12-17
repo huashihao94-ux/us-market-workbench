@@ -1,0 +1,57 @@
+name: A-share primary notice one-key match
+on:
+  push:
+    branches: [dot/cninfo-dividend-one-key-audit]
+    paths: ['.github/workflows/dot-cninfo-dividend-one-key-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b0b0cee7b96c65e0f3e950618ed5499ec405a890
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas cryptography requests
+      - uses: actions/download-artifact@v4
+        with:
+          name: dividend-gap-checkpoint
+          run-id: '50043957797'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/cninfo-check
+      - name: Verify one public notice identity against the checkpoint; output counts only
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/cninfo-check"
+          trap 'rm -rf "$root"' EXIT
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import json
+          import sqlite3
+          import sys
+          from pathlib import Path
+          from smallcap_v2_bulk_collect import restore
+          root = Path(sys.argv[1])
+          db = root / "audit.sqlite"
+          restore(root / "checkpoint.enc", db)
+          def norm(x):
+              return str(x or "").replace("-", "").replace("/", "").removesuffix(".0")
+          criteria = {"imp_ann_date": "20160824", "record_date": "20160829", "ex_date": "20160830", "pay_date": "20160830"}
+          result = dict(same_code_ex_day=0, date_keys_nonconflicting=0, exact_published_dates=0, exact_needs_new_source=0)
+          with sqlite3.connect(db) as con:
+              for (j,state) in con.execute("SELECT original,state FROM queue WHERE code=? AND day=?", ("000652.SZ","20160830")):
+                  result["same_code_ex_day"] += 1
+                  row = json.loads(j)
+                  if all(not norm(row.get(k)) or norm(row.get(k)) == v for k,v in criteria.items()):
+                      result["date_keys_nonconflicting"] += 1
+                      if all(norm(row.get(k)) == v for k,v in criteria.items()):
+                          result["exact_published_dates"] += 1
+                          result["exact_needs_new_source"] += int(state == "needs_new_source")
+          print(json.dumps({"cninfoOneKeyAudit": result, "formalRepair": False, "candidateCheckpointRun": 50043957797}))
+          PY

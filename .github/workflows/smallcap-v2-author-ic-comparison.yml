@@ -1,0 +1,48 @@
+name: A-share author factor IC comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths:
+      - '.github/workflows/smallcap-v2-author-ic-comparison.yml'
+      - 'scripts/smallcap_v2_author_ic_comparison.py'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: yearly
+          merge-multiple: true
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: repaired
+          merge-multiple: true
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+      - name: Compare 155 monthly IC matrices to published author factor statistics
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for year in 2017 2018 2024; do cp repaired/year-$year.enc yearly/year-$year.enc; done
+          python -u scripts/smallcap_v2_author_ic_comparison.py yearly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: author-ic-comparison
+          path: author-ic-comparison.json
+          if-no-files-found: error

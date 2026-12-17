@@ -140,7 +140,10 @@ def replay(root,signal_dir):
                 raise ValueError("NAV reconciliation failed")
             if nav>peak: peak,peakday=nav,r["date"]
             if nav/peak-1<dd: dd,span=nav/peak-1,[peakday,r["date"]]
-        return {"totalReturn":nav-1,"maxDrawdown":dd,"peakTrough":span,"sessions":len(rows)-1,
+        rr=np.asarray([x["dailyReturn"] for x in rows[1:]],dtype=float)
+        years=((pd.Timestamp(rows[-1]["date"])-pd.Timestamp(rows[1]["date"])).days+1)/365.2425
+        return {"annualizedReturn":nav**(1/years)-1,"annualizedVolatility":float(rr.std(ddof=1)*np.sqrt(252)),
+                "annualizedSharpe":float(rr.mean()/rr.std(ddof=1)*np.sqrt(252)) if rr.std(ddof=1)>0 else None,"totalReturn":nav-1,"maxDrawdown":dd,"peakTrough":span,"sessions":len(rows)-1,
                 "nonRebalanceDaysWithFills":sum(bool(x["bought"] or x["sold"]) and x["date"] not in {p.execution for p in plans} for x in rows)}
     print(json.dumps({"continuousAccountCheck":{"full":audit(full),"dynamic":audit(risk),"formal":False}}),flush=True)
     print(json.dumps({"fullV2ContinuousResearch":{"formal":False,"months":len(plans),

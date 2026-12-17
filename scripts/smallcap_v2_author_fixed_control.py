@@ -14,7 +14,7 @@ def main(root,rank_dir):
     overlap=[]
     for year in range(2013,2027):
         for x in research.unseal(rank_dir/f"year-{year}.enc")["records"]:
-            m=pd.Period(x["month"],freq="M")
+            m=pd.Period(x["month"][:4]+"-"+x["month"][4:],freq="M")
             if year>=2014:
                 w,info=dynamic_weights(ic,m-1)
                 r=pd.DataFrame(x["ranks"])

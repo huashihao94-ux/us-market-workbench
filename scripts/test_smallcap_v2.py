@@ -10,6 +10,19 @@ class V2Tests(unittest.TestCase):
         f=split_market(pd.DataFrame(dict(code=[str(i).zfill(3) for i in range(150)],MC=range(1,151))))
         self.assertEqual((f.size_group=="micro").sum(),2)
         self.assertEqual((f.size_group=="small").sum(),73)
+    def test_missing_caps_excluded_from_market_percentiles_and_explanatory_returns(self):
+        valid=pd.DataFrame(dict(code=[str(i).zfill(3) for i in range(100)],MC=range(1,101),industry="A"))
+        missing=pd.DataFrame(dict(code=["x"+str(i) for i in range(20)],MC=np.nan,industry="A"))
+        expected=split_market(valid)
+        actual=split_market(pd.concat([valid,missing],ignore_index=True))
+        self.assertEqual((actual.size_group=="missing_cap").sum(),20)
+        self.assertEqual(set(actual.loc[actual.size_group=="small","code"]),set(expected.loc[expected.size_group=="small","code"]))
+        returns=pd.Series(0.01,index=valid.code)
+        returns=pd.concat([returns,pd.Series(1.,index=missing.code)])
+        mkt,smb,ind=explanation(actual,returns)
+        self.assertAlmostEqual(mkt,.01)
+        self.assertAlmostEqual(smb,0.)
+        self.assertFalse(set(missing.code)&set(ind.index))
     def test_rank_and_joint_exclusion(self):
         f=pd.DataFrame({k:np.arange(1.,31.) for k in REQUIRED})
         f["code"]=[str(i).zfill(3) for i in range(30)]

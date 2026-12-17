@@ -106,12 +106,52 @@ jobs:
                        dynamicFeesAsShareOfDailyNav=sum(v["fees"]/v["nav"] for v in rows),
                        fullFeesAsShareOfDailyNav=sum(v["fees"]/v["nav"] for v in controls)))
               return out
+          def account_gap(monthly, full, dynamic, sessions):
+              prior = {"full":full,"dynamic":dynamic}
+              trades = {m["execution"] for m in monthly}
+              tape = {s.date:s for s in sessions}
+              buckets={}
+              totals=dict(exposure=0.,holdingsMix=0.,fees=0.,unexplained=0.)
+              for i,f in enumerate(full):
+                  day=f["date"]
+                  if not "20161230" < day <= "20171229":
+                      continue
+                  d=dynamic[i]
+                  assert day == d["date"]
+                  s=tape[day]
+                  def mark_pnl(prev):
+                      terms={}
+                      for code,val in prev["holdings"].items():
+                          gross=0. if code in s.delistings else s.marks[code].gross_return
+                          terms[code]=val/prev["nav"]*(gross-1.)
+                      return sum(terms.values())
+                  pf,pd=full[i-1],dynamic[i-1]
+                  a,b=mark_pnl(pf),mark_pnl(pd)
+                  ratio=pd["stockWeight"]/pf["stockWeight"] if pf["stockWeight"] else 0.
+                  x=(ratio-1.)*a
+                  y=b-ratio*a
+                  z=f["fees"]/pf["nav"]-d["fees"]/pd["nav"]
+                  gap=d["dailyReturn"]-f["dailyReturn"]
+                  loggap=math.log1p(d["dailyReturn"])-math.log1p(f["dailyReturn"])
+                  scale=loggap/gap if gap else 1./(1.+f["dailyReturn"])
+                  vals=dict(exposure=x*scale,holdingsMix=y*scale,fees=z*scale,unexplained=(gap-x-y-z)*scale)
+                  row=buckets.setdefault(day[:6],dict(logGap=0.,resetLogGap=0.,carryLogGap=0.,bothAccountsPendingOrdersSessions=0))
+                  row["logGap"]+=loggap
+                  row["resetLogGap" if day in trades else "carryLogGap"]+=loggap
+                  row["bothAccountsPendingOrdersSessions"]+=int(bool(f["pendingBuy"]+f["pendingSell"]>1e-10 and d["pendingBuy"]+d["pendingSell"]>1e-10))
+                  for k,v in vals.items():
+                      totals[k]+=v
+                      row[k]=row.get(k,0.)+v
+              assert len(buckets)==12
+              assert abs(totals["unexplained"]) < 1e-10
+              return dict(logComponents=totals,byMonth=buckets)
           audit={}
           def capture(sessions, plans):
               monthly, full, dynamic = original(sessions, plans)
               jan = next(r for r in monthly if r["execution"].startswith("202401"))
               audit.update(formal=False, months=len(plans),
                   exposureAttribution=exposure_attribution(monthly,full,dynamic),
+                  accountGap2017=account_gap(monthly,full,dynamic,sessions),
                   jan2024={"target":jan["officialTarget"],"annualizedVolatility":jan["annualizedVolatility"]},
                   windows={end:{"full":window(full,end),"dynamic":window(dynamic,end)}
                            for end in ("20261127","20261130")})

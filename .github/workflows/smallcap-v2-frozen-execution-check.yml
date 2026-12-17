@@ -1,0 +1,67 @@
+name: V2 continuous execution reconciliation on frozen monthly ranks
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/smallcap-v2-frozen-execution-check.yml']
+  workflow_run:
+    workflows: ['A-share V2 rerun with primary notices and daily NAV checks']
+    types: [completed]
+    branches: [audit/a-smallcap-v2-strict-20261216]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  continuous:
+    if: github.event_name == 'push' || (github.event.workflow_run.id == 49993233813 && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == 'd19d68ffa35c783656088942652cdc683ec0e11b')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1178433bcd98bac3e4319ce9f1c683884d176a9a
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2*.py' -v
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event_name == 'push' && '49947105728' || '49993233813' }}
+          name: prior-history-bases
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event_name == 'push' && '49947105728' || '49993233813' }}
+          pattern: v2-year-*
+          path: yearly
+          merge-multiple: true
+      - name: Replay the one author strategy and its documented account comparisons
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          cp inputs/source-inventory.tsv "$root/inventory"
+          for kind in market execution; do
+            for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+              if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+              restore_named "$kind" "$part"
+            done
+          done
+          python -u scripts/smallcap_v2_full_history_research.py replay "$root" yearly

@@ -45,7 +45,7 @@ def run(root,year):
         x=quotes(market,span,codes)
         prior=x.div(x.ffill().shift(1))-1
         adjacent=x.div(x.shift(1))-1
-        current=daily.loc[span,codes].tail(252)
+        current=daily.reindex(index=span,columns=codes).tail(252)
         direct=prior.tail(252)
         comparable=current.notna()&direct.notna()
         disagreements=(abs(current-direct)>1e-10)&comparable

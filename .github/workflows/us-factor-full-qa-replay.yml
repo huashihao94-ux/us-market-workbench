@@ -1,0 +1,191 @@
+name: US factor full program QA and gated author plus execution replay
+on:
+  push:
+    branches: [audit/us-factor-author-20261216]
+    paths: [.github/workflows/us-factor-full-qa-replay.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Compile all Sharadar Python modules and test factor math, weights, identity, exits and risk free returns
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import py_compile
+          for p in Path("scripts").glob("sharadar*.py"): py_compile.compile(str(p),doraise=True)
+          print("All Sharadar modules compiled")
+          PY
+          python -m unittest discover -s scripts -p 'test_sharadar_factor*.py' -v
+      - name: Check JavaScript engine and dashboard scripts
+        run: |
+          node --check us-factor-engine.js
+          python - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          import subprocess,tempfile
+          class Scripts(HTMLParser):
+              def __init__(self):
+                  super().__init__();self.body=None;self.parts=[]
+              def handle_starttag(self,tag,attrs):
+                  if tag=="script" and not dict(attrs).get("src") and dict(attrs).get("type","text/javascript") in ("text/javascript","application/javascript","module"):self.body=[]
+              def handle_data(self,data):
+                  if self.body is not None:self.body.append(data)
+              def handle_endtag(self,tag):
+                  if tag=="script" and self.body is not None:self.parts.append("".join(self.body));self.body=None
+          p=Scripts();p.feed(Path("us-factor-center.html").read_text())
+          with tempfile.TemporaryDirectory() as d:
+              for n,script in enumerate(p.parts):
+                  f=Path(d)/f"inline-{n}.js";f.write_text(script)
+                  subprocess.run(["node","--check",str(f)],check=True)
+          print(f"Checked {len(p.parts)} dashboard scripts")
+          PY
+  author-replay:
+    needs: qa
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Restore authenticated joined and price archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/factor-replay"
+          mkdir -p "$root"
+          restore_input() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion' | grep -Fx success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          restore_input 49163735396 sharadar-factor-joined-encrypted joined.enc joined.enc
+          restore_input 49108154412 sharadar-encrypted-stocks stocks.enc stocks.enc
+          restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
+          restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
+          restore_input 49108154412 sharadar-encrypted-actions actions.enc actions.enc
+      - name: Recompute all 312 author month-end research periods
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          python -u scripts/sharadar_factor_replay.py "$RUNNER_TEMP/factor-replay" private-factor-replay.enc --month-end-study | tee factor-replay-status.json
+      - name: Verify complete historical returns and guard actual execution replay
+        id: gate
+        run: |
+          python - <<'PY'
+          import json,os
+          d=json.load(open("factor-replay-status.json"))
+          assert d["expectedMonths"]==312 and d["selectedMonths"]==312
+          assert 0<=d["contiguousMonths"]<=d["validMonths"]<=312
+          ready=(d["validMonths"]==312 and d["contiguousMonths"]==312 and d["riskFreeSharpeInputs"]["matchedMonths"]==312 and d["authorComparison"]["fullPeriodObserved"] and not d["gapReasons"])
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:out.write(f"ready={str(ready).lower()}\n")
+          print(json.dumps({"full_month_end_gate":bool(ready),"valid_months":d["validMonths"],"expected_months":312,"formal_certification":d["fullReplayVerified"],"remaining_gaps":d["gapReasons"],"active_execution_replay_will_run":bool(ready)}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: us-author-full-replay-qa
+          path: |
+            private-factor-replay.enc
+            factor-replay-status.json
+          if-no-files-found: error
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/factor-replay"
+  preview:
+    needs: qa
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          name: sharadar-factor-joined-encrypted
+          run-id: '49163735396'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/preview
+      - name: Recompute latest factor preview with corrected author valuation rule
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          python -u scripts/sharadar_factor_preview.py "$RUNNER_TEMP/preview" private-factor-preview.enc | tee factor-preview-status.json
+          python -c 'import json; d=json.load(open("factor-preview-status.json")); assert all(n==10 for n in d["legCounts"].values())'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: updated-us-factor-preview-qa
+          path: |
+            private-factor-preview.enc
+            factor-preview-status.json
+          if-no-files-found: error
+  active-execution:
+    needs: author-replay
+    if: needs.author-replay.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Restore authenticated joined and price archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/factor-replay"
+          mkdir -p "$root"
+          restore_input() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion' | grep -Fx success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          restore_input 49163735396 sharadar-factor-joined-encrypted joined.enc joined.enc
+          restore_input 49108154412 sharadar-encrypted-stocks stocks.enc stocks.enc
+          restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
+          restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
+          restore_input 49108154412 sharadar-encrypted-actions actions.enc actions.enc
+      - name: Replay first-trading-session execution using same selection history; never claim actual fills
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          python -u scripts/sharadar_factor_replay.py "$RUNNER_TEMP/factor-replay" private-factor-active-replay.enc | tee factor-active-replay-status.json
+          python -c 'import json; d=json.load(open("factor-active-replay-status.json")); assert d["expectedMonths"]==312; print("Active execution months:",d["validMonths"],"/",d["expectedMonths"])'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: us-factor-active-execution-qa
+          path: |
+            private-factor-active-replay.enc
+            factor-active-replay-status.json
+          if-no-files-found: error
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/factor-replay"

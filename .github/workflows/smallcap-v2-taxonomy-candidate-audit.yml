@@ -1,0 +1,43 @@
+name: Smallcap V2 targeted taxonomy candidate audit
+on:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: [.github/workflows/smallcap-v2-taxonomy-candidate-audit.yml, scripts/smallcap_v2_taxonomy_candidate_audit.py]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install pandas numpy scipy tushare six cryptography requests
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-local-shenwan-industry-candidates
+          path: ${{ runner.temp }}/taxonomy/candidates
+          run-id: '49946683306'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: industry-overlay
+          path: ${{ runner.temp }}/taxonomy/overlay
+          run-id: '49947105728'
+          github-token: ${{ github.token }}
+      - name: Audit only previously unaccepted industry rows
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: python scripts/smallcap_v2_taxonomy_candidate_audit.py "$RUNNER_TEMP/taxonomy"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: taxonomy-candidate-audit
+          path: |
+            ${{ runner.temp }}/taxonomy/taxonomy-summary.json
+            ${{ runner.temp }}/taxonomy/taxonomy-candidates.enc
+          if-no-files-found: error

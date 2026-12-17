@@ -296,13 +296,13 @@ def panel(market,meta,low='20190901',high='20241129',seed=None,industry_overlay=
         if np.isfinite(a) and np.isfinite(b):explain[m]=(a,b,i,own)
     return members,explain,{c:{b for _,b in a if b} for c,a in listing.items()},daily
 
-def scores(market,fin,div,members,explain,d,*,daily=None,certified_dividend_codes=(),certified_stock_only=()):
+def scores(market,fin,div,members,explain,d,*,daily=None,certified_dividend_codes=(),certified_stock_only=(),author_baseline=False):
     t=pd.Timestamp(d)
     pool=members(d)
     pool=pool.loc[pool.size_group.eq("small"),["code","MC","industry"]]
     rows=real_financial_feature_smoke(fin,market,pool=pool,signal=t.date())
     caps={c:v for c,v in zip(rows.code,rows.MC) if positive(v)}
-    rows["D"]=rows.code.map(archived_dividend_smoke(market,div,caps=caps,signal=t.date(),certified_no_event=certified_dividend_codes,certified_stock_only=certified_stock_only))
+    rows["D"]=rows.code.map(archived_dividend_smoke(market,div,caps=caps,signal=t.date(),certified_no_event=certified_dividend_codes,certified_stock_only=certified_stock_only,author_baseline=author_baseline))
     if daily is None:
         rows["Lraw"]=rows.code.map(archived_volatility_smoke(market,codes=set(rows.code),signal=d))
     else:
@@ -311,13 +311,14 @@ def scores(market,fin,div,members,explain,d,*,daily=None,certified_dividend_code
         rows["Lraw"]=rows.code.map(low_vol(window))
     month=t.to_period("M")
     useful={m:v for m,v in explain.items() if month-35<=m<=month}
-    if len(useful)!=36: raise ValueError("incomplete 36-month regression reference window")
+    if not author_baseline and len(useful)!=36: raise ValueError("incomplete 36-month regression reference window")
+    # Author §8.2 allows 24/36 valid observations and §7.4 fills missing residual score with 0.5.
     rs={}
     for code in rows.loc[rows.D.notna(),"code"]:
         h=pd.DataFrame.from_dict({m:(r.get(code,np.nan),a,b,i.get(code,np.nan))
                                  for m,(a,b,i,r) in useful.items()},orient="index",
                                  columns=["R","MKT","SMB","IND"])
-        rs[code]=residual_momentum(h,month)
+        rs[code]=residual_momentum(h,month) if useful else np.nan
     rows["Jraw"]=rows.code.map(rs)
     return candidate_scores(rows)
 

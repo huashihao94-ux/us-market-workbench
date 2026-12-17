@@ -1,0 +1,72 @@
+name: A-share 2024 archived rank and weight cross audit
+on:
+  push:
+    branches: [dot/a-2024-baseline-cross-audit]
+    paths: ['.github/workflows/a-2024-baseline-cross-audit.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'v2-year-202[34]'
+          run-id: 49947105728
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/old
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'v2-year-202[34]'
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/new
+          merge-multiple: true
+      - name: Compare published variants, aggregate only
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          python - <<'PY'
+          import json, os, numpy as np
+          from pathlib import Path
+          from smallcap_v2_archive_rank_comparison import load
+          from smallcap_v2_factors import select
+          def calc():
+              root=Path(os.environ["RUNNER_TEMP"])
+              a=load(root/"old")
+              b=load(root/"new")
+              months=[f"2024{i:02d}" for i in range(1,13)]
+              if not all(m in a and m in b for m in months):
+                  raise ValueError("Incomplete period")
+              if not (abs(a["202403"][2][0]-.781620113181703)<1e-8 and abs(b["202403"][2][0]-.2515781343302359)<1e-8):
+                  raise ValueError("Weight provenance mismatch")
+              rows=[]
+              for m in months:
+                  ar,ai,aw,aset=a[m]; br,bi,bw,bset=b[m]
+                  rank_only=set(select(br.reset_index(),aw).code)
+                  weight_only=set(select(ar.reset_index(),bw).code)
+                  assert min(len(aset),len(bset),len(rank_only),len(weight_only))==20
+                  rows.append(dict(month=m,oldCandidates=len(ar),newCandidates=len(br),
+                      droppedCandidates=len(ar.index.difference(br.index)),
+                      addedCandidates=len(br.index.difference(ar.index)),
+                      overlap=len(aset&bset),candidateRankOnlyVsNew=len(rank_only&bset),
+                      weightsOnlyVsNew=len(weight_only&bset),
+                      oldSelectedNoLongerEligible=len(aset.difference(br.index)),
+                      weightDeltaL1=float(np.abs(bw-aw).sum())))
+              return rows
+          try:
+              rows=calc()
+          except Exception as e:
+              print(json.dumps({"archiveCrossAuditError":type(e).__name__}))
+              raise SystemExit(1) from None
+          print(json.dumps({"archiveCrossAudit2024":rows}))
+          PY

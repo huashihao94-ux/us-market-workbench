@@ -1,0 +1,43 @@
+name: A-share V2 official Shenwan dated industry history gap verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-official-industry-history.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  official:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests xlrd openpyxl
+      - name: Verify alternate official historical classification against exact gap keys
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49930947800/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false) | [.name,.id] | @tsv' > "$root/audit"
+          for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+            id=$(awk -F '\t' -v name="final-source-issues-market-$part" '$1==name' "$root/audit" | cut -f2)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" audit.enc > "$root/issue-market-$part.enc"
+            test -s "$root/issue-market-$part.enc"
+            rm "$root/input.zip"
+          done
+          python -u scripts/smallcap_v2_official_industry.py "$root" evidence.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-official-industry-candidates
+          path: evidence.enc
+          if-no-files-found: error

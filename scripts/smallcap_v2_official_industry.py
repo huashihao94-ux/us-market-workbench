@@ -18,7 +18,7 @@ def download(name):
     return pd.read_excel(io.BytesIO(b),dtype=str)
 local=root/"source.xls"
 if local.is_file():
-    if hashlib.sha256(local.read_bytes()).hexdigest()!="15979d9cf8a3b83ccc8dadc967de52f35e667b4f4da5e4e3dd5a8bb1f17402": raise ValueError("user-provided source hash mismatch")
+    if hashlib.sha256(local.read_bytes()).hexdigest()!="15979d9cf8a3b83ccc8dadc967de52f35e667b4f4da5e4e4e3dd5a8bb1f17402": raise ValueError("user-provided source hash mismatch")
     df=pd.read_excel(local,dtype=str)
 else: df=download("StockClassifyUse_stock.xls")
 cols=["股票代码","计入日期","行业代码","更新日期"]

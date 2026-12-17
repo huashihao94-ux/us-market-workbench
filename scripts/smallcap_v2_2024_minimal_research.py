@@ -296,13 +296,13 @@ def panel(market,meta,low='20190901',high='20241129',seed=None):
         if np.isfinite(a) and np.isfinite(b):explain[m]=(a,b,i,own)
     return members,explain,{c:{b for _,b in a if b} for c,a in listing.items()},daily
 
-def scores(market,fin,div,members,explain,d,*,daily=None,certified_dividend_codes=()):
+def scores(market,fin,div,members,explain,d,*,daily=None,certified_dividend_codes=(),certified_stock_only=()):
     t=pd.Timestamp(d)
     pool=members(d)
     pool=pool.loc[pool.size_group.eq("small"),["code","MC","industry"]]
     rows=real_financial_feature_smoke(fin,market,pool=pool,signal=t.date())
     caps={c:v for c,v in zip(rows.code,rows.MC) if positive(v)}
-    rows["D"]=rows.code.map(archived_dividend_smoke(market,div,caps=caps,signal=t.date(),certified_no_event=certified_dividend_codes))
+    rows["D"]=rows.code.map(archived_dividend_smoke(market,div,caps=caps,signal=t.date(),certified_no_event=certified_dividend_codes,certified_stock_only=certified_stock_only))
     if daily is None:
         rows["Lraw"]=rows.code.map(archived_volatility_smoke(market,codes=set(rows.code),signal=d))
     else:

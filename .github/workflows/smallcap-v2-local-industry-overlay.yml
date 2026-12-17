@@ -45,3 +45,5 @@ jobs:
           name: verified-local-shenwan-industry-candidates
           path: evidence.enc
           if-no-files-found: error
+
+# Rerun after correcting pinned local file digest comparison.

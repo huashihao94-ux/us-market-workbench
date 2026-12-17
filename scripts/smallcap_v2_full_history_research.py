@@ -65,10 +65,12 @@ def prepare(root,year,out):
     members,explain,delists,daily=panel(market,meta,lo,hi,seed=seed)
     from smallcap_v2_dividend_certificate import certified_codes
     dividend_codes=certified_codes(root,meta) if (root/"dividend-evidence.enc").is_file() else set()
+    from smallcap_v2_verified_stock_overlay import load_stock_only
+    stock_only=load_stock_only(root,div)
     records=[]
     for month in pd.period_range(f"{year}-01",f"{year}-"+("11" if year==2026 else "12"),freq="M"):
         m=month.strftime("%Y%m");sig=groups[(month-1).strftime("%Y%m")][-1];days=groups[m]
-        ranks,complete,audit=scores(market,fin,div,members,explain,sig,daily=daily,certified_dividend_codes=dividend_codes)
+        ranks,complete,audit=scores(market,fin,div,members,explain,sig,daily=daily,certified_dividend_codes=dividend_codes,certified_stock_only=stock_only)
         g=research_ic_labels(daily,days[0],days[-1],ranks.code,delists)
         ic=monthly_ic(ranks,g)
         row={"month":m,"signal":sig,"days":days,"ranks":ranks[["code",*FIVE,"S"]].to_dict("records"),

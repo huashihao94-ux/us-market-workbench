@@ -82,12 +82,12 @@ jobs:
               return tail
           
           def title_period_conflicts(title, originals):
-              terms=re.findall(r"((?:19|20)\d{2})年(?:(?:第?([一二三四1234])季度)|(年度|半年度|中期))", title)
+              terms=re.findall(r"((?:19|20)\d{2})年(?:(?:第?([一二三四1234])季度)|(度|半年度|中期))", title)
               known={str(v.get("end_date","")) for v in originals if re.fullmatch(r"\d{8}",str(v.get("end_date","")))}
               expected=set()
               for y,q,annual in terms:
                   suffix={"一":"0331","二":"0630","三":"0930","四":"1231","1":"0331","2":"0630","3":"0930","4":"1231"}.get(q)
-                  expected.add(y+(suffix or ("1231" if annual=="年度" else "0630")))
+                  expected.add(y+(suffix or ("1231" if annual=="度" else "0630")))
               return bool(known and expected and not (known&expected))
           fixture_day=dt.date(2018,7,10)
           assert ex_dates(norm("股权登记日2018年7月9日，除权(息)日：2018-07-10，派息日2018.7.11"))=={fixture_day}

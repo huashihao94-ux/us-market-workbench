@@ -84,7 +84,7 @@ def financial_features(tables, signal, MC):
                                and roe(q-1,False)<roe(q-2,False)))
     return result
 
-def dividend_yield(events, signal, MC, coverage_verified):
+def dividend_yield(events, signal, MC, coverage_verified, *, author_baseline=False):
     """Input events already normalized to implemented cash events in yuan.
     Columns: period, ex_date, imp_ann_date, cash_total, record_date,pay_date.
     No-event zero only with independently verified event coverage.
@@ -101,8 +101,16 @@ def dividend_yield(events, signal, MC, coverage_verified):
     for _,g in f.groupby(["period","ex_date"]):
         a=pd.to_datetime(g.imp_ann_date,format="%Y%m%d",errors="coerce")
         if a.isna().any() or a.max()>s: return np.nan
-        for k in ("cash_total","record_date","pay_date"):
-            if g[k].isna().any() or g[k].nunique()!=1: return np.nan
+        if g["cash_total"].isna().any() or g["cash_total"].nunique()!=1: return np.nan
+        for k in ("record_date","pay_date"):
+            # §6.1: known conflicting terms invalidate the event. A missing optional
+            # date is not itself a missing cash amount or implementation announcement.
+            if author_baseline:
+                if g[k].dropna().nunique()>1: return np.nan
+            elif g[k].isna().any() or g[k].nunique()!=1: return np.nan
+        if author_baseline:
+            for k in ("cash_per_share","base_shares"):
+                if k in g and (g[k].isna().any() or g[k].nunique()!=1): return np.nan
         cash=float(g.cash_total.iloc[0])
         if not np.isfinite(cash) or cash<0: return np.nan
         total+=cash

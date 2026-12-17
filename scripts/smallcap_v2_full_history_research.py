@@ -86,14 +86,17 @@ def prepare(root,year,out):
         print(json.dumps({"fullV2SignalPrepared":stats}),flush=True)
     seal(out,{"year":year,"records":records})
 def replay(root,signal_dir):
+    last_year=int(os.environ.get("V2_REPLAY_END_YEAR","2026"))
+    if not 2014<=last_year<=2026:raise ValueError("invalid replay cutoff")
+    end_month=f"{last_year}-"+("11" if last_year==2026 else "12")
     records=[]
-    for year in range(2013,2027):
+    for year in range(2013,last_year+1):
         a=unseal(signal_dir/f"year-{year}.enc")
         if a["year"]!=year:raise ValueError("wrong signal artifact year")
         records.extend(a["records"])
-    expected=[m.strftime("%Y%m") for m in pd.period_range("2013-01","2026-11",freq="M")]
+    expected=[m.strftime("%Y%m") for m in pd.period_range("2013-01",end_month,freq="M")]
     if [x["month"] for x in records]!=expected:raise ValueError("noncontiguous monthly signal artifacts")
-    market=shard(root,"market",MARKET);execution=shard(root,"execution",EXEC)
+    market=shard(root,"market",overlaps(MARKET,2007,last_year));execution=shard(root,"execution",overlaps(EXEC,2014,last_year))
     _,_,delists,_unused=({}, {}, {}, None)
     from collections import defaultdict
     from smallcap_v2_2024_minimal_research import lift,present
@@ -125,11 +128,11 @@ def replay(root,signal_dir):
         raise
     def yearly(rows):
         result={};base=rows[0]["date"]
-        for y in range(2014,2027):
+        for y in range(2014,last_year+1):
             end=max(r["date"] for r in rows if r["date"].startswith(str(y)))
             result[str(y)]=period_stats(rows,base,end);base=end
         return result
-    if len(monthly)!=155 or len(risk)!=len(full) or len(full)!=1+sum(map(len,months)):
+    if len(monthly)!=len(expected)-12 or len(risk)!=len(full) or len(full)!=1+sum(map(len,months)):
         raise ValueError("incomplete account or duplicated signal")
     def audit(rows):
         import math
@@ -145,11 +148,35 @@ def replay(root,signal_dir):
         return {"annualizedReturn":nav**(1/years)-1,"annualizedVolatility":float(rr.std(ddof=1)*np.sqrt(252)),
                 "annualizedSharpe":float(rr.mean()/rr.std(ddof=1)*np.sqrt(252)) if rr.std(ddof=1)>0 else None,"totalReturn":nav-1,"maxDrawdown":dd,"peakTrough":span,"sessions":len(rows)-1,
                 "nonRebalanceDaysWithFills":sum(bool(x["bought"] or x["sold"]) and x["date"] not in {p.execution for p in plans} for x in rows)}
+    # Diagnose the author's longest drawdown using same dates and daily ledger.
+    if last_year>=2018:
+        dates={r["date"]:i for i,r in enumerate(full)}
+        results=[]
+        for m in monthly:
+            d=m["signal"]; e=m["execution"]
+            if not "20161001"<=e<="20181231":continue
+            i=dates[d]; j=max(k for k,r in enumerate(full) if r["date"][:6]==e[:6])
+            v=float(np.std([r["dailyReturn"] for r in full[i-59:i+1]],ddof=1)*np.sqrt(252))
+            expected_target=float(np.floor(10*np.clip(.15/v,.2,1)+.5)/10) if v else 1.
+            if abs(v-m["annualizedVolatility"])>1e-12 or expected_target!=m["officialTarget"]:
+                raise ValueError("independent volatility target disagreement")
+            exact=period_stats(risk,d,full[j]["date"])
+            ideal=sum(full[k]["dailyReturn"]*risk[k-1]["stockWeight"] for k in range(i+1,j+1))
+            results.append({"month":e[:6],"target":expected_target,"full60Vol":v,
+                "actualMeanWeight":float(np.mean([r["stockWeight"] for r in risk[i+1:j+1]])),
+                "fullReturn":period_stats(full,d,full[j]["date"])["return"],
+                "dynamicReturn":exact["return"],"weightedFullDailySumDiagnostic":ideal,
+                "pendingSellDays":sum(r["pendingSell"]>1e-8 for r in risk[i+1:j+1]),
+                "dynamicFeesVsOpeningNAV":sum(r["fees"] for r in risk[i+1:j+1])/risk[i]["nav"]})
+        print(json.dumps({"drawdownWindowAudit":{"months":results,"authorWindowStart":"20161125",
+            "authorWindowEnd":"20181018","full":period_stats(full,"20161125","20181018"),
+            "dynamic":period_stats(risk,"20161125","20181018"),"authorDynamicReturn":-.273,
+            "independentTargetsChecked":len(results)}}),flush=True)
     print(json.dumps({"continuousAccountCheck":{"full":audit(full),"dynamic":audit(risk),"formal":False}}),flush=True)
     print(json.dumps({"fullV2ContinuousResearch":{"formal":False,"months":len(plans),
           "firstExecution":plans[0].execution,"lastSession":sessions[-1].date,
           "preheatMonths":12,"full":yearly(full),"dynamic":yearly(risk),
-          "2024JanuaryTarget":next(x["officialTarget"] for x in monthly if x["execution"].startswith("202401")),
+          "2024JanuaryTarget":next((x["officialTarget"] for x in monthly if x["execution"].startswith("202401")),None),
           "remainingGates":["historical source identity and industry vintage","dividend no-event coverage and financial version provenance","window-edge last valid cap/quote completeness"]}}),flush=True)
 
 if __name__=="__main__":

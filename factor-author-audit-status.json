@@ -257,8 +257,8 @@
   "activeExecutionJobId": 154028424442,
   "remainingCertification": [
     "历史证券主类、交易所与财报版本来源仍待认证",
-    "次月首日调仓模拟已结束，40个月存在缺口，尚不能报告全期执行收益",
-    "与作者动量腿的收益差仍待复核"
+    "与作者动量腿的收益差仍待复核",
+    "逐笔复核历史异常是否实际影响作者月度研究收益"
   ],
   "activeExecutionSummary": {
     "expectedMonths": 312,
@@ -283,5 +283,35 @@
     "noFillMonths": 7,
     "formalExecutionRepairs": 0,
     "notes": "7 cases verified untradeable before scheduled entry; BUD economic claim reconciled, cash availability not certified; 1 contradictory quote flagged; no new valid execution month or full-period return asserted."
-  }
+  },
+  "formalAuthorScope": {
+    "asOf": "2026-12-17",
+    "researchOnly": true,
+    "sourceBasis": [
+      "Factor Investing Introduction p.32: terminal trading price",
+      "Momentum handbook p.20: last trading month",
+      "Value handbook p.18: month-end formation and next month-end holding",
+      "Low-volatility handbook p.21: monthly rebalance, fully invested, equal legs"
+    ],
+    "researchReturnMonths": {
+      "valid": 312,
+      "expected": 312
+    },
+    "remainingCertification": [
+      "历史证券主类、交易所与财报版本来源仍待认证",
+      "与作者动量腿的收益差仍待复核",
+      "逐笔复核历史异常是否实际影响作者月度研究收益"
+    ],
+    "excludedFromFormalGate": [
+      "次月首日逐笔成交模拟覆盖率",
+      "退市后额外并购现金结算认证"
+    ],
+    "executionReplayRetainedAsHistoricalDiagnostic": true,
+    "ruleCertificationComplete": false
+  },
+  "legacyRemainingCertification": [
+    "历史证券主类、交易所与财报版本来源仍待认证",
+    "次月首日调仓模拟已结束，40个月存在缺口，尚不能报告全期执行收益",
+    "与作者动量腿的收益差仍待复核"
+  ]
 }

@@ -1,0 +1,53 @@
+name: V2 dividend outstanding primary notices only
+on:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-dividend-notice-remaining.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  dividend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    strategy:
+      max-parallel: 4
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - run: command -v pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+      - uses: actions/download-artifact@v4
+        with:
+          name: remaining-source-target-terms
+          run-id: '49936691170'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/dividend-prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: accelerated-dividend-*
+          run-id: 49965452740
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/previous-primary-repairs
+      - name: Search unresolved announcements with improved explicit term extraction
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dividend-result"
+          mkdir "$root"
+          cp "$RUNNER_TEMP/dividend-prior/evidence.enc" "$root/prior-original.enc"
+          cp -r "$RUNNER_TEMP/previous-primary-repairs" "$root/prior-repairs"
+          python -u scripts/smallcap_v2_dividend_notice_remaining.py "$root" "${{ matrix.shard }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: outstanding-dividend-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/dividend-result/evidence.enc
+            ${{ runner.temp }}/dividend-result/summary.json
+          if-no-files-found: error

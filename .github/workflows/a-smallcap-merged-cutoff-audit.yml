@@ -145,6 +145,33 @@ jobs:
               assert len(buckets)==12
               assert abs(totals["unexplained"]) < 1e-10
               return dict(logComponents=totals,byMonth=buckets)
+          def focus_months(monthly,full,dynamic):
+              from statistics import mean
+              months=("201702","201706","201707")
+              result={}
+              for month in months:
+                  m,= [m for m in monthly if m["execution"].startswith(month)]
+                  idx=[i for i,r in enumerate(full) if r["date"].startswith(month)]
+                  assert idx and idx[0]>0 and all(full[i]["date"]==dynamic[i]["date"] for i in idx)
+                  d=[dynamic[i] for i in idx]
+                  def gap_for(indices):
+                      return sum(math.log1p(dynamic[i]["dailyReturn"])-math.log1p(full[i]["dailyReturn"]) for i in indices)
+                  up=[i for i in idx if full[i]["dailyReturn"]>0]
+                  down=[i for i in idx if full[i]["dailyReturn"]<=0]
+                  assert up and down
+                  result[month]=dict(execution=m["execution"], target=m["officialTarget"],
+                     signalVol=m["annualizedVolatility"], sessions=len(idx),
+                     startRealized=d[0]["stockWeight"],endRealized=d[-1]["stockWeight"],
+                     meanPriorRealized=mean(dynamic[i-1]["stockWeight"] for i in idx),
+                     meanPriorRealizedUp=mean(dynamic[i-1]["stockWeight"] for i in up),
+                     meanPriorRealizedDown=mean(dynamic[i-1]["stockWeight"] for i in down),
+                     upSessions=len(up),downSessions=len(down),
+                     upLogGap=gap_for(up),downLogGap=gap_for(down),
+                     dynamicPendingBuyDays=sum(r["pendingBuy"]>1e-10 for r in d),
+                     dynamicPendingSellDays=sum(r["pendingSell"]>1e-10 for r in d),
+                     fullPendingBuyDays=sum(full[i]["pendingBuy"]>1e-10 for i in idx),
+                     fullPendingSellDays=sum(full[i]["pendingSell"]>1e-10 for i in idx))
+              return result
           audit={}
           def capture(sessions, plans):
               monthly, full, dynamic = original(sessions, plans)
@@ -152,6 +179,7 @@ jobs:
               audit.update(formal=False, months=len(plans),
                   exposureAttribution=exposure_attribution(monthly,full,dynamic),
                   accountGap2017=account_gap(monthly,full,dynamic,sessions),
+                  focus2017=focus_months(monthly,full,dynamic),
                   jan2024={"target":jan["officialTarget"],"annualizedVolatility":jan["annualizedVolatility"]},
                   windows={end:{"full":window(full,end),"dynamic":window(dynamic,end)}
                            for end in ("20261127","20261130")})

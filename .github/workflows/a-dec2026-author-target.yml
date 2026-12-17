@@ -1,0 +1,138 @@
+name: December 2026 author V2 monthly 20-stock target proof
+on:
+  push:
+    branches: [dot/a-dec2026-author-target]
+    paths: ['.github/workflows/a-dec2026-author-target.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  target:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-dividend-evidence
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/inputs
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-202[56]
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/annual
+          merge-multiple: true
+      - name: Score November 30 only using frozen author inputs and existing IC history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          PYTHONPATH: scripts
+          V2_AUTHOR_BASELINE: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          ROOT=$(mktemp -d)
+          export ROOT
+          trap 'rm -rf "$ROOT"' EXIT
+          cp "$RUNNER_TEMP/inputs/"* "$ROOT"
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$ROOT/metadata.enc.json"
+          python scripts/smallcap_v2_full_history_research.py inputs 2026 > "$ROOT/restore-list"
+          while read -r kind part; do
+            id=$(awk -F '\t' -v name="private-v2-bulk-$kind-$part" '$1==name' "$ROOT/source-inventory.tsv" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$ROOT/input.zip"
+            unzip -p "$ROOT/input.zip" v2-bulk.enc > "$ROOT/$kind-$part.enc"
+            rm "$ROOT/input.zip"
+          done < "$ROOT/restore-list"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          import numpy as np
+          import pandas as pd
+          import smallcap_v2_2024_minimal_research as eng
+          from smallcap_v2_full_history_research import calendar,required,unseal,seal,window,query
+          from smallcap_v2_dividend_certificate import certified_codes
+          from smallcap_v2_verified_stock_overlay import load_stock_only
+          from smallcap_v2_factors import FIVE,dynamic_weights,select
+          root=Path(os.environ["ROOT"])
+          yr=2026
+          lo,hi=window(yr)
+          sig="20261130"
+          assert hi==sig
+          p=required(yr)
+          market=eng.shard(root,"market",p["market"])
+          fin=eng.shard(root,"finance",p["finance"])
+          div=eng.shard(root,"dividend",p["dividend"])
+          groups=calendar(market,lo,hi,root)
+          assert groups["202611"][-1]==sig
+          spec=json.loads((root/"official-calendar.json").read_text())
+          next_days=sorted(d for d in spec["dates"] if d>sig)
+          if next_days:
+              execution=next_days[0]
+              calendar_origin="existing SSE calendar"
+          else:
+              n=query(os.environ["TUSHARE_TOKEN"],"trade_cal",exchange="SSE",
+                      start_date="20261201",end_date="20261203",is_open="1",fields="cal_date,is_open")
+              assert len(n) and n.is_open.astype(str).eq("1").all()
+              execution=min(n.cal_date.astype(str))
+              calendar_origin="SSE 3-day calendar query"
+          assert execution=="20261201"
+          meta=eng.metadata(root)
+          seed=unseal(root/"history-seeds.enc")["years"][str(yr)]
+          members,explain,_,daily=eng.panel(market,meta,lo,hi,seed=seed)
+          codes=certified_codes(root,meta)
+          stock=load_stock_only(root,div)
+          ranks,complete,_=eng.scores(market,fin,div,members,explain,sig,daily=daily,
+              certified_dividend_codes=codes,certified_stock_only=stock,author_baseline=True)
+          expected=pd.period_range("202512","202611",freq="M")
+          ic={}
+          for year in (2025,2026):
+              a=unseal(Path(os.environ["RUNNER_TEMP"])/"annual"/f"year-{year}.enc")
+              for rec in a["records"]:
+                  m=pd.Period(rec["month"],freq="M")
+                  if m in expected:
+                      assert m not in ic and all(d<=sig for d in rec["days"])
+                      ic[m]=rec["ic"]
+          assert set(ic)==set(expected)
+          hist=pd.DataFrame.from_dict(ic,orient="index").reindex(index=expected,columns=FIVE)
+          weights,details=dynamic_weights(hist,expected[-1])
+          picked=select(ranks,weights)
+          assert len(picked)==len(set(picked.code))==20 and np.isclose(weights.sum(),1)
+          names={r["ts_code"]:r.get("name") for r in meta["listing"]}
+          as_json=[]
+          for step,row in enumerate(picked.itertuples(),1):
+              as_json.append(dict(rank=step,code=row.code,name=names.get(row.code),score=float(row.score),stockSleeveWeight=1/20))
+          summary=dict(mode="author_v2_monthly_target_preview",signal=sig,execution=execution,calendarOrigin=calendar_origin,
+              holdingMonth="2026-12",rule="author V2 percentile ranks, dynamic five-factor weights, industry size one-sixth",
+              icMonths=12,usedAuthorFallback=bool(details["fallback"]),candidates=len(ranks),complete=len(complete),
+              monthlyStockCount=len(as_json),uniqueStockCount=len(set(x["code"] for x in as_json)),
+              totalPortfolioTarget=None,portfolioTargetScope="selection verified; optional-looking number not imputed: V2 60-day full-account sizing not measured by this job",
+              actualTradeCertification=False,productionIntegrated=False)
+          snapshot=dict(**summary,stocks=as_json,weights={k:float(v) for k,v in details["finalWeights"].items()})
+          seal(Path("dec2026-author-v2-target.enc"),snapshot)
+          assert unseal(Path("dec2026-author-v2-target.enc"))==snapshot
+          Path("dec2026-author-v2-target-public.json").write_text(json.dumps(summary,allow_nan=False),encoding="utf-8")
+          print(json.dumps({"dec2026AuthorV2Target":summary},allow_nan=False),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-december-2026-author-v2-target
+          path: |
+            dec2026-author-v2-target.enc
+            dec2026-author-v2-target-public.json
+          if-no-files-found: error

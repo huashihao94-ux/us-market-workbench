@@ -166,7 +166,7 @@ def sessions_for_signals(market,execution,months,signals,listing,reviewed=False,
             quoted=positive(close) and positive(factor) and positive(o.get("vol"))
             prev=basis.get(code)
             if not quoted:
-                if code in halted and (prev or strict_initial_basis) and not positive(o.get("vol")):
+                if (strict_initial_basis and (not o or not positive(close) or not positive(o.get("vol")))) or (code in halted and prev and not positive(o.get("vol"))):
                     marks[code]=Mark(1.,False,False)
                 continue
             px=close*factor
@@ -182,7 +182,7 @@ def sessions_for_signals(market,execution,months,signals,listing,reviewed=False,
                 continue
             up,dn=[limits.get(code,{}).get(k) for k in ("up_limit","down_limit")]
             pc=o.get("pre_close")
-            if positive(up) and positive(dn) and up>=dn and positive(pc):
+            if (positive(up) and positive(dn)) or positive(pc):
                 buy,sell=direction(close,pc,up,dn,None,True,False,True,day)
                 marks[code]=Mark(px/prev,buy,sell)
         sessions.append(Session(day,marks,frozenset(exits.get(day,()))))

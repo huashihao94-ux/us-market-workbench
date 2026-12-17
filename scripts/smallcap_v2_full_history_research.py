@@ -63,7 +63,8 @@ def prepare(root,year,out):
     seed=unseal(seed_file)["years"][str(year)] if seed_file.is_file() else None
     meta=metadata(root)
     from smallcap_v2_industry_overlay import load_verified_industry
-    industry_overlay=load_verified_industry(root)
+    author_baseline=os.getenv("V2_AUTHOR_BASELINE")=="1"
+    industry_overlay={} if author_baseline else load_verified_industry(root)
     members,explain,delists,daily=panel(market,meta,lo,hi,seed=seed,industry_overlay=industry_overlay)
     from smallcap_v2_dividend_certificate import certified_codes
     dividend_codes=certified_codes(root,meta) if (root/"dividend-evidence.enc").is_file() else set()
@@ -72,7 +73,7 @@ def prepare(root,year,out):
     records=[]
     for month in pd.period_range(f"{year}-01",f"{year}-"+("11" if year==2026 else "12"),freq="M"):
         m=month.strftime("%Y%m");sig=groups[(month-1).strftime("%Y%m")][-1];days=groups[m]
-        ranks,complete,audit=scores(market,fin,div,members,explain,sig,daily=daily,certified_dividend_codes=dividend_codes,certified_stock_only=stock_only,author_baseline=os.getenv("V2_AUTHOR_BASELINE")=="1")
+        ranks,complete,audit=scores(market,fin,div,members,explain,sig,daily=daily,certified_dividend_codes=dividend_codes,certified_stock_only=stock_only,author_baseline=author_baseline)
         g=research_ic_labels(daily,days[0],days[-1],ranks.code,delists)
         ic=monthly_ic(ranks,g)
         row={"month":m,"signal":sig,"days":days,"ranks":ranks[["code",*FIVE,"S"]].to_dict("records"),

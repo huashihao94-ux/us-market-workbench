@@ -252,12 +252,23 @@
     "actualExecutionVerified": false
   },
   "researchReturnCoverageComplete": true,
-  "activeExecutionStatus": "in_progress_at_last_check",
+  "activeExecutionStatus": "completed_with_gaps",
   "activeExecutionRunId": 49970196711,
   "activeExecutionJobId": 154028424442,
   "remainingCertification": [
     "历史证券主类、交易所与财报版本来源仍待认证",
-    "实际执行独立回测正在运行",
+    "次月首日调仓模拟已结束，40个月存在缺口，尚不能报告全期执行收益",
     "与作者动量腿的收益差仍待复核"
-  ]
+  ],
+  "activeExecutionSummary": {
+    "expectedMonths": 312,
+    "validMonths": 272,
+    "missingMonths": 40,
+    "missingExecutionDetail": {
+      "exit_only": 34,
+      "entry_and_exit": 7
+    },
+    "executionConvention": "first trading session adjusted close to next first session adjusted close",
+    "fullReplayVerified": false
+  }
 }

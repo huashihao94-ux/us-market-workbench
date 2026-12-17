@@ -1,0 +1,65 @@
+name: A-share V2 secure official source handoff and exact dividend merge verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-secure-source-handoff.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install cryptography
+      - name: Generate public key and authenticated encrypted private key
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: python scripts/smallcap_v2_source_handoff_key.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sw-source-handoff-key
+          path: handoff-key.enc
+          if-no-files-found: error
+  dividend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - name: Merge only verified exact stock-only evidence, no live queries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49936691170/artifacts?per_page=100" --jq '.artifacts[]|select(.name=="remaining-source-target-terms" and .expired==false)|.id')
+          test -n "$id"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+          unzip -p "$root/input.zip" evidence.enc > "$root/terms.enc"
+          id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49935960781/artifacts?per_page=100" --jq '.artifacts[]|select(.name=="prior-history-bases" and .expired==false)|.id')
+          test -n "$id"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+          unzip -p "$root/input.zip" source-inventory.tsv > "$root/inventory"
+          for part in 2007-2011 2012-2016 2017-2021 2022-2026; do
+            id=$(awk -F '\t' -v name="private-v2-bulk-dividend-$part" '$1==name' "$root/inventory"|sort -k2,2r|head -1|cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/dividend-$part.enc"
+          done
+          python -u scripts/smallcap_v2_stock_only_merge.py "$root" stock-only-overlay.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-stock-only-overlay
+          path: stock-only-overlay.enc
+          if-no-files-found: error

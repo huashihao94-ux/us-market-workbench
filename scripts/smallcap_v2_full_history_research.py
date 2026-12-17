@@ -26,11 +26,19 @@ def required(year):
     low,high=window(year)
     return {"market":overlaps(MARKET,int(low[:4]),year),
             "finance":overlaps(FIN,year-6,year),"dividend":overlaps(FIN,year-2,year)}
-def calendar(market,lo,hi):
-    official=query(os.environ["TUSHARE_TOKEN"],"trade_cal",exchange="SSE",
-                   start_date=lo,end_date=hi,is_open="1",fields="cal_date,is_open")
-    dates=sorted(official.cal_date.astype(str).tolist())
-    if not dates or len(dates)!=len(set(dates)) or len(dates)>=6000 or not (official.is_open.astype(str)=="1").all():
+def calendar(market,lo,hi,root):
+    cache=root/"official-calendar.json"
+    if cache.is_file():
+        obj=json.loads(cache.read_text())
+        if obj["exchange"]!="SSE" or obj["start"]>lo or obj["end"]<hi:
+            raise ValueError("official calendar cache does not span requested window")
+        dates=[d for d in obj["dates"] if lo<=d<=hi]
+    else:
+        official=query(os.environ["TUSHARE_TOKEN"],"trade_cal",exchange="SSE",
+                       start_date=lo,end_date=hi,is_open="1",fields="cal_date,is_open")
+        if not (official.is_open.astype(str)=="1").all(): raise ValueError("invalid open-date flag")
+        dates=sorted(official.cal_date.astype(str).tolist())
+    if not dates or dates!=sorted(set(dates)) or len(dates)>=6000:
         raise ValueError("invalid reference exchange calendar")
     groups={}
     for ep in ("daily","adj_factor","daily_basic"):
@@ -50,7 +58,7 @@ def unseal(path):
 def prepare(root,year,out):
     lo,hi=window(year);p=required(year)
     market=shard(root,"market",p["market"]);fin=shard(root,"finance",p["finance"]);div=shard(root,"dividend",p["dividend"])
-    groups=calendar(market,lo,hi)
+    groups=calendar(market,lo,hi,root)
     seed_file=root/"history-seeds.enc"
     seed=unseal(seed_file)["years"][str(year)] if seed_file.is_file() else None
     meta=metadata(root)

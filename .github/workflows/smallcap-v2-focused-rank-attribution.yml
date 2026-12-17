@@ -1,0 +1,45 @@
+name: A-share focused drawdown rank and IC attribution
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-focused-rank-attribution.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  attribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: yearly
+          merge-multiple: true
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: repaired
+          merge-multiple: true
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+      - name: Separate rank and historical IC weight effects
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -u scripts/smallcap_v2_focused_rank_attribution.py yearly repaired
+      - uses: actions/upload-artifact@v4
+        with:
+          name: focused-drawdown-rank-attribution
+          path: focused-rank-attribution.json
+          if-no-files-found: error

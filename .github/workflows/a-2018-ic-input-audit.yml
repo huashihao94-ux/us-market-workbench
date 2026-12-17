@@ -1,0 +1,103 @@
+name: A-share late 2018 IC input attribution
+on:
+  push:
+    branches: [dot/a-2018-cross-diagnostic]
+    paths: ['.github/workflows/a-2018-ic-input-audit.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'v2-year-201[78]'
+          run-id: 49947105728
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/old
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'v2-year-201[78]'
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/new
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          run-id: 49940914429
+          github-token: ${{ github.token }}
+          path: inputs
+      - name: Rebuild common return labels and cross-rank only using one frozen market shard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          umask 077
+          ROOT=$(mktemp -d)
+          export ROOT
+          trap 'rm -rf "$ROOT"' EXIT
+          id=$(awk -F '\t' '$1=="private-v2-bulk-market-2017-2021"' inputs/source-inventory.tsv | sort -k2,2r | head -1 | cut -f3)
+          test -n "$id"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$ROOT/market.zip"
+          unzip -p "$ROOT/market.zip" v2-bulk.enc > "$ROOT/market-2017-2021.enc"
+          rm "$ROOT/market.zip"
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$ROOT/metadata.enc.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          import numpy as np
+          import pandas as pd
+          from smallcap_v2_full_history_research import unseal
+          from smallcap_v2_2024_minimal_research import shard, panel, metadata, research_ic_labels
+          from smallcap_v2_factors import FIVE, monthly_ic
+          stage="read sources"
+          try:
+              tmp=Path(os.environ["RUNNER_TEMP"])
+              root=Path(os.environ["ROOT"])
+              archive={}
+              for variant in ("old","new"):
+                  for y in (2017,2018):
+                      for rec in unseal(tmp/variant/f"year-{y}.enc")["records"]:
+                          archive[variant,rec["month"]]=rec
+              market=shard(root,"market",("2017-2021",))
+              _,_,delists,daily=panel(market,metadata(root),"20170801","20180930")
+              out=[]
+              for m in pd.period_range("201709","201809",freq="M"):
+                  key=m.strftime("%Y%m")
+                  stage=f"{key}:validate shared source against both archived IC rows"
+                  a,b=[archive[v,key] for v in ("old","new")]
+                  if a["days"]!=b["days"]:
+                      raise ValueError("Calendar mismatch")
+                  ra,rb=[pd.DataFrame(d["ranks"]).set_index("code") for d in (a,b)]
+                  common=ra.index.intersection(rb.index)
+                  day=a["days"]
+                  labels=research_ic_labels(daily,day[0],day[-1],ra.index.union(rb.index),delists)
+                  def ic(r): return monthly_ic(r.reset_index(),labels)
+                  fa,fb=ic(ra),ic(rb)
+                  errors=[float((x-pd.Series(rec["ic"])).abs().max()) for x,rec in ((fa,a),(fb,b))]
+                  if not np.isfinite(errors).all() or max(errors)>1e-10:
+                      print(json.dumps({"archiveReconstructionRejected":key,"maxICError":errors}),flush=True)
+                      raise ValueError("Archived IC mismatch")
+                  ca,cb=ic(ra.loc[common]),ic(rb.loc[common])
+                  d=fb-fa
+                  r=cb-ca
+                  u=(fb-cb)-(fa-ca)
+                  out.append(dict(month=key, common=len(common),validCommonLabelCount=int(labels.loc[common].notna().sum()),
+                       archivedChange=d.to_dict(),commonRankComponent=r.to_dict(),netMembershipComponent=u.to_dict()))
+              print(json.dumps({"late2018ICInputAttribution":out,"bothArchivesReconstructed":True},allow_nan=False),flush=True)
+          except Exception as e:
+              print(json.dumps({"icInputAuditFailure":type(e).__name__,"stage":stage}),flush=True)
+              raise SystemExit(1) from None
+          PY

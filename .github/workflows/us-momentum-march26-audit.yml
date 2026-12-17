@@ -1,4 +1,4 @@
-name: US momentum March 2026 author example audit
+name: US momentum author subperiod audit
 on:
   push:
     branches: [dot/us-momentum-march26-audit]
@@ -33,10 +33,8 @@ jobs:
             test -s "$root/$dest"
             rm "$root/input.zip"
           }
-          restore_input 49163735396 sharadar-factor-joined-encrypted joined.enc joined.enc
-
           restore_input 49970196711 us-author-last-trade-replay private-factor-replay.enc replay.enc
-      - name: Compare public example and single-month aggregate
+      - name: Compare author subperiod aggregate from pinned replay
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
@@ -48,25 +46,18 @@ jobs:
           from sharadar_factor_replay import select, monthindex, num
           root=pathlib.Path(os.environ["RUNNER_TEMP"])/"factor-replay"
           try:
-              restore(root/"joined.enc",root/"joined.parquet")
               restore(root/"replay.enc",root/"replay.json")
-              db=duckdb.connect()
-              db.from_parquet(str(root/"joined.parquet")).create_view("joined")
-              history={(t,monthindex(m)):num(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined WHERE month BETWEEN '2025-03' AND '2026-02'").fetchall()}
-              cur=db.execute("SELECT * FROM joined WHERE month='2026-03'")
-              rows=[dict(zip([d[0] for d in cur.description],r)) for r in cur.fetchall()]
-              dates={r['date'] for r in rows}
-              assert len(dates)==1
-              asof=dates.pop()
-              if not isinstance(asof,str): asof=asof.isoformat()
-              assert asof=="2026-03-31"
-              selected={h['ticker'] for h in select(rows,history,asof)['momentum']}
-              public={'WDC','STX','MU','LITE','CIEN','COHR','CDE','HL'}
               d=json.loads((root/"replay.json").read_text())
               assert d["validMonths"]==d["contiguousMonths"]==312
               assert "author research" in d["executionConvention"]
               nav={x["month"]:x["nav"] for x in d["metrics"]["momentum"]["curve"]}
-              print(json.dumps({"signal":asof,"holdingMonth":"2026-04","publicMentioned":len(public),"selected":len(selected),"publicExamplesMatched":len(selected&public),"archivedAprilReturn":nav["2026-04"]/nav["2026-03"]-1,"authorAprilApproximateReturn":0.38}))
+              assert len(nav)==312
+              def period(last, base, n, annual):
+                  gross=nav[last]/(nav[base] if base else 1.0)
+                  return gross**(12/n)-1 if annual else gross-1
+              cases={"early_cagr":(period("2009-12",None,114,True),-.058),"recent_cagr":(period("2026-06","2022-12",42,True),.766),"2009_rebound":(period("2009-05","2009-02",3,False),-.03),"2022":(period("2022-12","2021-12",12,False),-.004)}
+              assert abs(period("2026-06",None,312,True)-0.1251)<0.0002
+              print(json.dumps({"momentumAuthorSubperiods":{k:{"replay":x,"author":y,"difference":x-y} for k,(x,y) in cases.items()}}))
           except Exception as e:
               print(json.dumps({"failed":type(e).__name__}))
               raise SystemExit(1)

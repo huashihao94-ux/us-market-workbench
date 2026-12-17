@@ -31,53 +31,138 @@ jobs:
           umask 077
           trap 'rm -f "$RUNNER_TEMP/queue/private.sqlite"' EXIT
           python - <<'PY'
-          import collections,datetime as dt, re, json, os, sqlite3, subprocess, tempfile
+          import collections,datetime as dt,re,json,os,sqlite3,subprocess,tempfile,unicodedata
+          from decimal import Decimal
           from pathlib import Path
+          from urllib.parse import urljoin,urlsplit
           import requests
           from smallcap_v2_bulk_collect import restore
-          from urllib.parse import urljoin,urlsplit
+          
+          def norm(t):
+              return re.sub(r"\s+","",unicodedata.normalize("NFKC",t))
+          DATE=r"((?:19|20)\d\d)(?:年|[-./])(\d{1,2})(?:月|[-./])(\d{1,2})(?:日|(?=\D|$))"
+          EX=r"除权除息日|除权\(息\)日|除权\(除息\)日|除息日|除权日"
+          STOP=r"股权登记日|现金红利发放日|红利发放日|派息日|红利到账日"
+          def ex_dates(t):
+              dates=set()
+              for label in re.finditer(EX,t):
+                  segment=re.split(STOP+"|"+EX,t[label.end():label.end()+55],maxsplit=1)[0]
+                  m=re.search(DATE,segment)
+                  if m:
+                      try: dates.add(dt.date(*map(int,m.groups())))
+                      except ValueError: pass
+              return dates
+          AMT=r"(\d+(?:\.\d+)?)"
+          CASH=r"每(10|1)?股(?:派发|派送|派|分配|发放)(?:人民币)?(?:现金红利|现金股利|现金|红利)?(?:人民币)?(?:(\(含税\))[:：]?)?"+AMT+r"元(?:人民币)?(?:现金红利|现金股利|现金)?(\((?:含税|税前|税后|不含税|扣税后)\))?"
+          def cash_terms(t):
+              gross=set(); net=set(); ambiguous=set()
+              for m in re.finditer(CASH,t):
+                  unit,before,number,after=m.groups()
+                  value=Decimal(number)/Decimal(unit or "1")
+                  if after in {"(税后)","(扣税后)","(不含税)"}:
+                      if not before: net.add(value)
+                      else: ambiguous.add(value)
+                  elif before or after in {"(含税)","(税前)"}: gross.add(value)
+                  else: ambiguous.add(value)
+              return gross,net,ambiguous
+          
+          fixture_day=dt.date(2018,7,10)
+          assert ex_dates(norm("股权登记日2018年7月9日，除权(息)日：2018-07-10，派息日2018.7.11"))=={fixture_day}
+          assert ex_dates(norm("除息日：股权登记日2018年7月10日"))==set()
+          assert cash_terms(norm("每１０股派发现金红利人民币2.00元（含税），每股派0.2元（税前），每1股派发0.18元(税后)"))==({Decimal("0.20")},{Decimal("0.18")},set())
+          assert cash_terms(norm("每10股派发现金红利（含税）2元；每10股派现金2元"))==({Decimal(".2")},set(),{Decimal(".2")})
+          assert cash_terms(norm("每10股送2股转增3股"))==(set(),set(),set())
+          assert len(cash_terms(norm("每股派1元(含税)，每10股派2元(含税)"))[0])==2
+          print(json.dumps({"syntheticParserChecksPassed":6}),flush=True)
+          
           root=Path(os.environ["RUNNER_TEMP"])/"queue"
           restore(root/"checkpoint.enc",root/"private.sqlite")
           with sqlite3.connect(root/"private.sqlite") as db:
-              rows=db.execute("""select code,min(day) from queue where state='needs_new_source'
+              keys=db.execute("""select code,min(day) from queue where state='needs_new_source'
                  and (code like '%.SH' or code like '%.SZ') and day between '20170101' and '20181231'
                  group by code order by min(day),code limit 6""").fetchall()
+              rows=[(c,d,[json.loads(v) for (v,) in db.execute("select original from queue where code=? and day=? and state='needs_new_source'",(c,d))]) for c,d in keys]
+          if len(rows)!=6: raise SystemExit("Expected exactly the six original sampled issuer/date pairs")
           counts=collections.Counter()
-          if not rows: raise SystemExit("No eligible 2017/18 keys in terminal checkpoint")
           with requests.Session() as s:
-           s.headers.update({"User-Agent":"Mozilla/5.0", "Referer":"https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice"})
-           for code,day in rows:
-              counts["sampledExhaustedKeys"]+=1
-              symbol,exch=code.split(".")
-              day=dt.datetime.strptime(day,"%Y%m%d").date()
-              try:
+              s.headers.update({"User-Agent":"Mozilla/5.0","Referer":"https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice"})
+              wanted={c.split(".")[0] for c,_,_ in rows}
+              org_id=collections.defaultdict(set)
+              for exchange in ("szse","sse"):
+                  try:
+                      r=s.get(f"https://www.cninfo.com.cn/new/data/{exchange}_stock.json",timeout=10)
+                      r.raise_for_status()
+                      for x in r.json().get("stockList",[]):
+                          if x.get("code") in wanted and re.fullmatch(r"[A-Za-z0-9_-]{1,60}",str(x.get("orgId",""))):
+                              org_id[x["code"]].add(x["orgId"])
+                  except Exception:
+                      counts["orgIndexUnavailable"]+=1
+              for code,stamp,originals in rows:
+                  counts["sampledExhaustedKeys"]+=1
+                  symbol,exchange=code.split(".")
+                  day=dt.datetime.strptime(stamp,"%Y%m%d").date()
                   f=(day-dt.timedelta(days=21)).isoformat()+"~"+(day+dt.timedelta(days=3)).isoformat()
-                  a=s.post("https://www.cninfo.com.cn/new/hisAnnouncement/query",
-                       data=dict(pageNum=1,pageSize=30,column={"SH":"sse","SZ":"szse"}[exch],
-                           plate="",stock="",searchkey=symbol,category="",seDate=f,isHLtitle="true",tabName="fulltext"),timeout=12)
-                  counts[f"queryHTTP{a.status_code}"]+=1
-                  a.raise_for_status()
-                  exact=[x for x in (a.json().get("announcements") or []) if str(x.get("secCode"))==symbol]
-                  if exact:counts["exactIssuerNoticeList"]+=1
-                  relevant=[x for x in exact if re.search("权益分派实施|利润分配实施|派息实施|分红实施",x.get("announcementTitle") or "")][:2]
-                  if relevant:counts["issuerImplementationNoticeList"]+=1
-                  valid=0
-                  for x in relevant:
+                  ids=org_id[symbol]
+                  filtered=symbol+","+next(iter(ids)) if len(ids)==1 else ""
+                  counts["orgIdFilteredKeys" if filtered else "codeTextFallbackKeys"]+=1
+                  try:
+                      r=s.post("https://www.cninfo.com.cn/new/hisAnnouncement/query",data=dict(pageNum=1,pageSize=30,
+                          column={"SH":"sse","SZ":"szse"}[exchange],plate="",stock=filtered,searchkey="" if filtered else symbol,
+                          category="",seDate=f,isHLtitle="true",tabName="fulltext"),timeout=12)
+                      counts[f"queryHTTP{r.status_code}"]+=1
+                      r.raise_for_status()
+                      docs=r.json().get("announcements") or []
+                  except Exception:
+                      counts["queryFailed"]+=1
+                      continue
+                  issuer=[x for x in docs if str(x.get("secCode"))==symbol and (not filtered or not x.get("orgId") or x["orgId"] in ids)]
+                  counts["wrongIssuerListRowsRejected"]+=len(docs)-len(issuer)
+                  if not issuer: counts["noExactIssuerKeys"]+=1
+                  notices=[x for x in issuer if re.search("权益分派实施|利润分配实施|派息实施|分红实施",x.get("announcementTitle") or "")]
+                  if not notices: counts["noImplementationNoticeKeys"]+=1
+                  qualifying=0
+                  for x in notices[:2]:
+                      counts["implementationNoticesExamined"]+=1
                       url=urljoin("https://static.cninfo.com.cn/",x.get("adjunctUrl") or "")
-                      if urlsplit(url).hostname!="static.cninfo.com.cn" or not urlsplit(url).path.lower().endswith(".pdf"):continue
-                      b=s.get(url,timeout=12,allow_redirects=False)
-                      if not b.ok or not b.content.startswith(b"%PDF") or len(b.content)>5000000:continue
-                      counts["officialPDFsParsed"]+=1
-                      with tempfile.NamedTemporaryFile(suffix=".pdf") as p:
-                          p.write(b.content); p.flush()
-                          t=subprocess.run(["pdftotext","-raw",p.name,"-"],capture_output=True,text=True,timeout=15,check=True).stdout
-                      t=re.sub(r"\s+","",t)
-                      exdate=rf"{day.year}(?:年|[-./])0?{day.month}(?:月|[-./])0?{day.day}(?:日|[^0-9]|$)"
-                      if re.search(r"除权除息日.{0,28}"+exdate,t) and re.search(r"派(?:发)?(?:人民币)?现金(?:红利)?[0-9]+(?:\.[0-9]+)?元|每10股.{0,30}派[0-9]+(?:\.[0-9]+)?元",t):
-                          valid+=1
-                  if valid==1: counts["uniquePDFWithExactExDateAndCashText"]+=1
-                  if valid>1: counts["multipleMatchingPDFsManualReview"]+=1
-              except Exception as e:
-                  counts["requestOrParse_"+type(e).__name__]+=1
-          print(json.dumps({"cninfoActualExhaustedKeyProbe":dict(counts),"publishedRepairs":0,"researchOnly":True},ensure_ascii=False))
+                      if urlsplit(url).hostname!="static.cninfo.com.cn" or not urlsplit(url).path.lower().endswith(".pdf"):
+                          counts["invalidOfficialPDFLink"]+=1
+                          continue
+                      try:
+                          b=s.get(url,timeout=12,allow_redirects=False)
+                          if not b.ok or not b.content.startswith(b"%PDF") or len(b.content)>5000000:
+                              counts["invalidPDFResponse"]+=1
+                              continue
+                          with tempfile.NamedTemporaryFile(suffix=".pdf") as p:
+                              p.write(b.content); p.flush()
+                              t=norm(subprocess.run(["pdftotext","-layout",p.name,"-"],capture_output=True,text=True,timeout=15,check=True).stdout)
+                          if not t or not re.search("[\u4e00-\u9fff]",t):
+                              counts["PDFNoTextLayer"]+=1
+                              continue
+                      except Exception:
+                          counts["PDFDownloadOrExtractionFailed"]+=1
+                          continue
+                      counts["officialPDFTextRead"]+=1
+                      dates=ex_dates(t)
+                      gross,net,unknown=cash_terms(t)
+                      counts["exactNormalizedExDate" if dates=={day} else "conflictingOrWrongExDate" if dates else "exDateNotParsed"]+=1
+                      counts["uniqueExplicitPretaxPerShare" if len(gross)==1 else "conflictingPretaxAmounts" if gross else "noExplicitPretaxUnitAmount"]+=1
+                      if net: counts["separateNetTermsParsed"]+=1
+                      if unknown: counts["ambiguousCashTaxTerms"]+=1
+                      if re.search("更正|修订|取消|调整|补充",x.get("announcementTitle") or ""):
+                          counts["amendmentNeedsVersionReview"]+=1
+                          continue
+                      known=set()
+                      for v in originals:
+                          try:
+                              z=Decimal(str(v.get("cash_div_tax")))
+                              if z.is_finite(): known.add(z)
+                          except Exception: pass
+                      if dates=={day} and len(gross)==1:
+                          if known and known!=gross:
+                              counts["originalKnownPretaxAmountConflict"]+=1
+                          else:
+                              qualifying+=1
+                  if qualifying==1: counts["uniqueDateAndCashCandidateKeys"]+=1
+                  if qualifying>1: counts["duplicateQualifyingNeedsVersionReviewKeys"]+=1
+          print(json.dumps({"cninfoExactSixDiagnostic":dict(counts),"publishedRepairs":0,"researchOnly":True}),flush=True)
           PY

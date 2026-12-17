@@ -173,6 +173,17 @@ def replay(root,signal_dir):
             "authorWindowEnd":"20181018","full":period_stats(full,"20161125","20181018"),
             "dynamic":period_stats(risk,"20161125","20181018"),"authorDynamicReturn":-.273,
             "independentTargetsChecked":len(results)}}),flush=True)
+    # Exact comparison with the author guide, table 1-1 and table 5-2.
+    cutoff="20261127"
+    if full[-1]["date"]>=cutoff:
+        cf=[r for r in full if r["date"]<=cutoff]
+        cr=[r for r in risk if r["date"]<=cutoff]
+        if cf[-1]["date"]!=cutoff or cr[-1]["date"]!=cutoff:
+            raise ValueError("author comparison end date not available")
+        crisis={}
+        for name,b,e in [("2015_crash","20150612","20150915"),("2016_circuit","20151231","20160128"),("2024_microcap","20231229","20240207"),("2025_tariff","20250402","20250408")]:
+            crisis[name]={"full":period_stats(cf,b,e),"dynamic":period_stats(cr,b,e)}
+        print(json.dumps({"authorExactWindow":{"start":"20140102","end":cutoff,"full":audit(cf),"dynamic":audit(cr),"crisis":crisis,"formal":False}}),flush=True)
     print(json.dumps({"continuousAccountCheck":{"full":audit(full),"dynamic":audit(risk),"formal":False}}),flush=True)
     print(json.dumps({"fullV2ContinuousResearch":{"formal":False,"months":len(plans),
           "firstExecution":plans[0].execution,"lastSession":sessions[-1].date,

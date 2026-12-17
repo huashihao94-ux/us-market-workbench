@@ -527,14 +527,25 @@ def archived_dividend_smoke(market, archive, caps=None, signal=None, *, certifie
                 shares=float(r["base_share"])*10000
             except (TypeError,ValueError):
                 cash=shares=float("nan")
-            if (r.get("div_proc")!="实施" or not all((rec,pay,ann,period)) or
-                    not (period<rec<=date_or_none(stamp) and ann<=rec<=pay and ann<=signal) or
+            primary_valid=(ann is not None and period is not None and ann<=signal)
+            if author_baseline:
+                # §6.1 specifies cash/base, ex-date, period and known implementation.
+                # Optional record/payment dates can be absent; known contradictions
+                # and malformed nonempty dates are still not treated as valid.
+                optional_dates_valid=all(parsed is not None or r.get(key) in (None,"") for key,parsed in (("record_date",rec),("pay_date",pay)))
+                date_valid=(primary_valid and optional_dates_valid and
+                            (rec is None or period<rec<=date_or_none(stamp) and ann<=rec) and
+                            (rec is None or pay is None or rec<=pay))
+            else:
+                date_valid=all((rec,pay,ann,period)) and period<rec<=date_or_none(stamp) and ann<=rec<=pay and ann<=signal
+            if (r.get("div_proc")!="实施" or not date_valid or
                     not math.isfinite(cash) or cash<0 or not math.isfinite(shares) or shares<=0):
                 rejected.add(code)
                 counts["unresolvedEventRows"]+=1
                 continue
             by_code[code].append(dict(period=token(period),ex_date=stamp,imp_ann_date=token(ann),
-                                       cash_total=cash*shares,record_date=token(rec),pay_date=token(pay)))
+                                       cash_total=cash*shares,cash_per_share=cash,base_shares=shares,
+                                       record_date=token(rec) if rec else None,pay_date=token(pay) if pay else None))
     counts["expectedCalendarPartitions"]=len(days)
     counts["archivedCalendarPartitions"]=len(seen)
     counts["maxRowsPerDailyDividendPartition"]=max_day_rows
@@ -564,7 +575,7 @@ def archived_dividend_smoke(market, archive, caps=None, signal=None, *, certifie
     for code, events in by_code.items():
         if code in rejected:
             continue
-        value=dividend_yield(pd.DataFrame(events),signal,known[code],coverage_verified=True)
+        value=dividend_yield(pd.DataFrame(events),signal,known[code],coverage_verified=True,author_baseline=author_baseline)
         if math.isfinite(value):
             yields[code] = value
             counts["finiteYieldsFromObservedEvents"]+=1

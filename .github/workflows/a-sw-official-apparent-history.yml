@@ -1,0 +1,94 @@
+name: Read-only official Shenwan dated industry sample
+on:
+  push:
+    branches: [dot/a-sw-official-apparent-history]
+    paths: ['.github/workflows/a-sw-official-apparent-history.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5211f55e04386317acba8277d5272a82677f307c
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas xlrd requests cryptography
+      - name: Validate public workbook and compare encrypted target keys locally
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/17066770109/zip" > "$root/encrypted.zip"
+          unzip -p "$root/encrypted.zip" evidence.enc > "$root/evidence.enc"
+          test -s "$root/evidence.enc"
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import bisect, hashlib, io, json, re, sqlite3, sys
+          from collections import Counter, defaultdict
+          from pathlib import Path
+          import pandas as pd, requests
+          from smallcap_v2_bulk_collect import restore
+          root=Path(sys.argv[1])
+          paths=['/swindex/pdf/SwClass2021/StockClassifyUse_stock.xls','/swindex/pdf/StockClassifyUse_stock.xls','/swsindex/pdf/SwClass2021/StockClassifyUse_stock.xls']
+          data=None
+          for candidate in paths:
+              try:
+                  with requests.get('https://www.swsresearch.com'+candidate,timeout=12,stream=True) as resp:
+                      if resp.status_code != 200: continue
+                      blob=resp.raw.read(16_000_001,decode_content=True)
+                      if blob.startswith(bytes.fromhex('D0CF11E0A1B11AE1')) and len(blob)<=16_000_000:
+                          data=blob;break
+              except requests.RequestException:
+                  continue
+          if data is None:
+              print(json.dumps({'officialShenwanProbe':{'workbookRetrieved':False}}))
+              sys.exit(0)
+          df=pd.read_excel(io.BytesIO(data),engine='xlrd',dtype=str)
+          df.columns=[str(x).strip() for x in df.columns]
+          def pick(*names):
+              return next((x for x in names if x in df),None)
+          c=pick('股票代码','证券代码')
+          d=pick('计入日期','生效日期')
+          i=pick('行业代码','新版行业代码')
+          u=pick('更新日期','修改日期')
+          if not (c and d and i and u):
+              print(json.dumps({'officialShenwanProbe':{'workbookRetrieved':True,'expectedSchema':False,'sha256':hashlib.sha256(data).hexdigest()}}))
+              sys.exit(0)
+          def code(x):
+              x=str(x).strip().split('.')[0]
+              return x.zfill(6) if x.isdigit() and len(x)<=6 else None
+          def day(x):
+              x=str(x).strip()
+              return x if re.fullmatch(r'\d{8}',x) else x[:10].replace('-','') if re.match(r'\d{4}-\d{2}-\d{2}',x) else None
+          hist=defaultdict(lambda:defaultdict(set))
+          for a,b,z,v in zip(df[c],df[d],df[i],df[u]):
+              a,b,z,v=code(a),day(b),code(z),day(v)
+              if a and b and z: hist[a][b].add((z,v))
+          sorted_days={k:sorted(v) for k,v in hist.items()}
+          known={x for vals in hist['000001'].values() for x,_ in vals}
+          restore(root/'evidence.enc',root/'data.sqlite')
+          counts=Counter()
+          with sqlite3.connect(f"file:{root/'data.sqlite'}?mode=ro",uri=True) as db:
+              for c,s in db.execute('SELECT code,signal FROM evidence'):
+                  counts['target']+=1
+                  t=day(s);k=code(c)
+                  if not t or not k or k not in sorted_days: continue
+                  ds=sorted_days[k];j=bisect.bisect_right(ds,t)-1
+                  if j<0: continue
+                  entries=hist[k][ds[j]]
+                  cats={x for x,_ in entries}
+                  counts['anyEffectiveCandidate']+=1
+                  if len(cats)==1:counts['singleEffectiveCandidate']+=1
+                  if len(cats)==1 and any(y and y<=t for _,y in entries):counts['singleCandidateWithUpdateAtOrBeforeSignal']+=1
+                  if len(cats)>1:counts['effectiveDateConflict']+=1
+          print(json.dumps({'officialShenwanProbe':{'workbookRetrieved':True,'expectedSchema':True,'sha256':hashlib.sha256(data).hexdigest(),'controlHistoricalTransitions':{'440101','480101','480301'}<=known,'counts':dict(counts),'productionAdmitted':False,'exactIssuerCrosswalkAndClassificationVintageStillRequired':True}}))
+          PY

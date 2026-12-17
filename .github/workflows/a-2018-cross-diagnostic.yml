@@ -1,0 +1,101 @@
+name: A-share Sep Oct 2018 archived attribution
+on:
+  push:
+    branches: [dot/a-2018-cross-diagnostic]
+    paths: ['.github/workflows/a-2018-cross-diagnostic.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'v2-year-201[78]'
+          run-id: 49947105728
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/old
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'v2-year-201[78]'
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/new
+          merge-multiple: true
+      - name: Cross archived ranks and weights for only two months
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          import numpy as np
+          import pandas as pd
+          from smallcap_v2_full_history_research import unseal
+          from smallcap_v2_factors import FIVE,dynamic_weights,select
+          expected=json.loads('{"old":{"201809":{"fallback":false,"weights":{"D":0,"V":0.021460044523963814,"H":0.5173578579367709,"L":0.29451543087259874,"J":0}},"201810":{"fallback":false,"weights":{"D":0.05098457756926417,"V":0.15873018476410725,"H":0.39885765336601026,"L":0.2247609176339517,"J":0}}},"new":{"201809":{"fallback":false,"weights":{"D":0.6955029996143253,"V":0.001377484830163547,"H":0.13645284888884449,"L":0,"J":0}},"201810":{"fallback":false,"weights":{"D":0.6162250215475376,"V":0.09946479440654599,"H":0.11764351737924988,"L":0,"J":0}}}}')
+          stage="initialize"
+          def chosen(r,w):
+              if len(r)<20 or not r.index.is_unique:
+                  raise ValueError("Invalid candidate pool")
+              return set(select(r.reset_index(),w).code)
+          try:
+              outputs={}
+              for side in ("old","new"):
+                  stage=f"{side}:decrypt archives"
+                  path=Path(os.environ["RUNNER_TEMP"])/side
+                  records={}
+                  for y in (2017,2018):
+                      for x in unseal(path/f"year-{y}.enc")["records"]:
+                          if x["month"] in records:
+                              raise ValueError("Duplicate month")
+                          records[x["month"]]=x
+                  for m,p in expected[side].items():
+                      stage=f"{side}:{m}:12-month IC completeness"
+                      lag=pd.period_range(end=pd.Period(m,freq="M")-1,periods=12,freq="M")
+                      rows={k:records[k.strftime("%Y%m")]["ic"] for k in lag}
+                      ic=pd.DataFrame.from_dict(rows,orient="index").reindex(columns=FIVE)
+                      stage=f"{side}:{m}:emitted final-weight provenance mismatch"
+                      w,info=dynamic_weights(ic,lag[-1])
+                      if p["fallback"]!=info["fallback"] or any(abs(p["weights"][k]-info["finalWeights"][k])>1e-8 for k in FIVE):
+                          print(json.dumps(dict(variant=side,month=m,expectedWeights=p["weights"],
+                                reconstructedWeights=info["finalWeights"],expectedFallback=p["fallback"],
+                                reconstructedFallback=info["fallback"])),flush=True)
+                          raise ValueError("Plan mismatch")
+                      stage=f"{side}:{m}:ranking schema and unique identity"
+                      r=pd.DataFrame(records[m]["ranks"]).set_index("code")
+                      chosen(r,w)
+                      outputs[side,m]=(r,w,ic)
+              result=[]
+              for m in ("201809","201810"):
+                  stage=f"cross:{m}:same-identity weight/rank recomputation"
+                  a,aw,ai=outputs["old",m]
+                  b,bw,bi=outputs["new",m]
+                  shared=a.index.intersection(b.index)
+                  aa,bb=a.loc[shared],b.loc[shared]
+                  oo,nn=chosen(aa,aw),chosen(bb,bw)
+                  changed=~np.isclose(aa[FIVE+["S"]],bb[FIVE+["S"]],rtol=0,atol=1e-10,equal_nan=True)
+                  result.append(dict(month=m,oldCandidates=len(a),newCandidates=len(b),sameIdentity=len(shared),
+                       originalFullPoolOverlap=len(chosen(a,aw)&chosen(b,bw)),
+                       originalCommonPoolOverlap=len(oo&nn),
+                       weightOnlyCommonOverlapVsNew=len(chosen(aa,bw)&nn),
+                       rankOnlyCommonOverlapVsNew=len(chosen(bb,aw)&nn),
+                       removedOldTop20=len(chosen(a,aw).difference(shared)),
+                       addedNewTop20=len(chosen(b,bw).difference(shared)),
+                       changedRanks=dict(zip(FIVE+["S"],changed.sum(axis=0).tolist())),
+                       icMeanAbsDiff=(bi-ai).abs().mean().to_dict(),
+                       oldWeights=(aw*5/6).tolist(),newWeights=(bw*5/6).tolist()))
+              print(json.dumps({"archiveCrossAudit2018":result},allow_nan=False))
+          except Exception as e:
+              print(json.dumps({"archiveCrossAuditError":type(e).__name__,"stage":stage}),flush=True)
+              raise SystemExit(1) from None
+          PY

@@ -1,0 +1,98 @@
+name: Smallcap V2 prioritize unresolved industry records by real replay impact
+on:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: [.github/workflows/smallcap-v2-industry-impact-priority.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  priority:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-local-shenwan-industry-candidates
+          run-id: '49946683306'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/priority/gaps
+      - uses: actions/download-artifact@v4
+        with:
+          name: industry-overlay
+          run-id: '49947105728'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/priority/accepted
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          run-id: '49947105728'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/priority/years
+          merge-multiple: true
+      - name: Join historical missing memberships to actual selected and ranked stocks
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,json,sqlite3
+          from pathlib import Path
+          from collections import Counter,defaultdict
+          import pandas as pd
+          from smallcap_v2_bulk_collect import restore,encrypt
+          from smallcap_v2_full_history_research import unseal
+          from smallcap_v2_factors import FIVE,dynamic_weights,select
+          root=Path(os.environ["RUNNER_TEMP"])/"priority"
+          restore(root/"gaps/evidence.enc",root/"gaps.sqlite")
+          restore(root/"accepted/industry-overlay.enc",root/"accepted.sqlite")
+          with sqlite3.connect(root/"accepted.sqlite") as db:
+              accepted=set(db.execute("SELECT code,signal FROM verified"))
+          ic=pd.DataFrame(columns=FIVE,dtype=float)
+          actual={}
+          for year in range(2013,2027):
+              obj=unseal(root/"years"/f"year-{year}.enc")
+              assert obj["year"]==year
+              for x in obj["records"]:
+                  m=pd.Period(x["month"][:4]+"-"+x["month"][4:],freq="M")
+                  r=pd.DataFrame(x["ranks"])
+                  codes=set(r["code"])
+                  selected=set()
+                  if year>=2014:
+                      w,_=dynamic_weights(ic,m-1)
+                      selected=set(select(r,w)["code"])
+                  actual[x["signal"]]=(codes,selected,x["month"])
+                  ic.loc[m]=pd.Series(x["ic"],dtype=float)
+          stats=Counter();years=defaultdict(Counter);issuers=defaultdict(set)
+          with sqlite3.connect(root/"gaps.sqlite") as src,sqlite3.connect(root/"priority.sqlite") as dst:
+              dst.execute("CREATE TABLE priority(code TEXT,signal TEXT,rank INTEGER,category TEXT,source_status TEXT,PRIMARY KEY(code,signal))")
+              for c,d,i,status,payload in src.execute("SELECT code,signal,industry,status,payload FROM evidence"):
+                  if (c,d) in accepted:continue
+                  r,s,m=actual.get(d,(set(),set(),None))
+                  if c in s:rank=1;cat="directly_selected"
+                  elif c in r:rank=2;cat="direct_candidate"
+                  elif m is not None:rank=3;cat="other_replay_signal"
+                  elif d>="20090101":rank=4;cat="historical_factor_window"
+                  else:rank=5;cat="earlier_source_audit"
+                  stats[cat]+=1;years[d[:4]][cat]+=1;issuers[cat].add(c)
+                  dst.execute("INSERT INTO priority VALUES(?,?,?,?,?)",(c,d,rank,cat,status))
+          assert sum(stats.values())==12106
+          encrypt(root/"priority.sqlite",root/"priority.enc")
+          summary={"counts":dict(stats),"by_year":{k:dict(v) for k,v in years.items()},"distinct_issuers":{k:len(v) for k,v in issuers.items()},"note":"Potential impact priority only; noncandidate industry can still influence residual momentum. No gaps are marked accepted."}
+          print(json.dumps(summary),flush=True)
+          (root/"summary.json").write_text(json.dumps(summary,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: industry-replay-priority
+          path: |
+            ${{ runner.temp }}/priority/priority.enc
+            ${{ runner.temp }}/priority/summary.json
+          if-no-files-found: error

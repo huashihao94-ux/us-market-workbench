@@ -1,0 +1,89 @@
+name: Smallcap V2 exact historical candidate identity verification
+on:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: [.github/workflows/smallcap-v2-taxonomy-identity-audit.yml]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests
+      - uses: actions/download-artifact@v4
+        with:
+          name: taxonomy-candidate-audit
+          run-id: '49959826679'
+          path: ${{ runner.temp }}/taxverify
+          github-token: ${{ github.token }}
+      - name: Verify historical listings and original industry intervals
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          root="$RUNNER_TEMP/taxverify"
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          git show FETCH_HEAD:tushare-pdf-metadata-status.json > "$root/metadata-status.json"
+          python - <<'PY'
+          import os, json, sqlite3
+          from pathlib import Path
+          from collections import Counter,defaultdict
+          from smallcap_v2_bulk_collect import restore, encrypt
+          from smallcap_v2_2024_minimal_research import metadata,historical_listings,active_listing_start,lift,present
+          from smallcap_v2_industry_overlay import TAXONOMY
+          root=Path(os.environ["RUNNER_TEMP"])/"taxverify"
+          meta=metadata(root)
+          listing=historical_listings(meta)
+          numeric=defaultdict(set)
+          existing=defaultdict(list)
+          for c in listing:numeric[c.split(".")[0]].add(c)
+          for key,rows in meta["industryIntervals"].items():
+              for r in rows:
+                  a,b=r.get("in_date"),r.get("out_date")
+                  if r.get("ts_code") and present(a) and (not b or present(b)):
+                      existing[lift(r["ts_code"])].append((a,b or "",key))
+          stat=json.loads((root/"metadata-status.json").read_text())
+          names=defaultdict(set)
+          for key,v in stat["industryIntervals"].items():
+              if key in meta["industryIntervals"]:names[v["name"]].add(key)
+          restore(root/"taxonomy-candidates.enc",root/"taxonomy.sqlite")
+          counts=Counter()
+          with sqlite3.connect(root/"taxonomy.sqlite") as src, sqlite3.connect(root/"identity.sqlite") as dst:
+              dst.execute("CREATE TABLE candidates(code TEXT,signal TEXT,detail TEXT,status TEXT,payload TEXT,PRIMARY KEY(code,signal))")
+              for c,d,detail,payload in src.execute("SELECT code,signal,detail,payload FROM candidates"):
+                  counts["reviewed"]+=1
+                  obj=json.loads(payload)
+                  raw=obj["rawCode"]
+                  active={k for k in numeric[raw] if active_listing_start(listing,k,d) is not None}
+                  old=TAXONOMY["old"].get(detail[:2])
+                  new=TAXONOMY["new"].get(detail[:2])
+                  original={key for a,b,key in existing[c] if a<=d and (not b or d<b)}
+                  if active!={c}:state="identity_not_verified"
+                  elif original:state="already_present_or_conflict"
+                  elif d>="20210730":state="transition_membership_evidence_required"
+                  elif len(names[old])==1:state="old_taxonomy_key_available_pending_policy"
+                  elif len(names[new])==1:state="new_taxonomy_only_requires_author_policy"
+                  else:state="target_taxonomy_unresolved"
+                  counts[state]+=1
+                  dst.execute("INSERT INTO candidates VALUES(?,?,?,?,?)",(c,d,detail,state,payload))
+          encrypt(root/"identity.sqlite",root/"identity-audit.enc")
+          out={"counts":dict(counts),"formal":False,"accepted_additional":0}
+          (root/"identity-summary.json").write_text(json.dumps(out,indent=2))
+          print(json.dumps(out),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-taxonomy-identity-audit
+          path: |
+            ${{ runner.temp }}/taxverify/identity-summary.json
+            ${{ runner.temp }}/taxverify/identity-audit.enc
+          if-no-files-found: error

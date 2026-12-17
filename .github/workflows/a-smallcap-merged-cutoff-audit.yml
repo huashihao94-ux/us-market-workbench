@@ -172,6 +172,32 @@ jobs:
                      fullPendingBuyDays=sum(full[i]["pendingBuy"]>1e-10 for i in idx),
                      fullPendingSellDays=sum(full[i]["pendingSell"]>1e-10 for i in idx))
               return result
+          def sell_audit(sessions,daily):
+              from collections import Counter
+              by_date={s.date:s for s in sessions}
+              report={}
+              for month in ("201702","201706","201707"):
+                  c=Counter()
+                  end_values=[]
+                  for row in (r for r in daily if r["date"].startswith(month)):
+                      flags=set()
+                      for code, amount in row["sellOrders"].items():
+                          if amount<=1e-10: continue
+                          mark=by_date[row["date"]].marks[code]
+                          if mark.can_sell:
+                              holding=row["holdings"].get(code,0.)
+                              reason="sellable_no_remaining_holding" if holding<=1e-10 else "sellable_remaining_holding"
+                          else:
+                              reason="no_sell_flat_both_blocked" if not mark.can_buy and abs(mark.gross_return-1.)<=1e-12 else "no_sell_sell_side_only" if mark.can_buy else "no_sell_both_nonflat"
+                          c[reason+"_order_days"]+=1
+                          flags.add(reason)
+                      c["sessions"]+=1
+                      c["sessions_with_pending"]+=bool(flags)
+                      for flag in flags: c[flag+"_sessions"]+=1
+                      end_values.append(row["pendingSell"]/row["nav"])
+                  assert c["sessions"] and len(end_values)==c["sessions"]
+                  report[month]=dict(counts=dict(c), lastPendingToNAV=end_values[-1], maxPendingToNAV=max(end_values))
+              return report
           audit={}
           def capture(sessions, plans):
               monthly, full, dynamic = original(sessions, plans)
@@ -180,6 +206,7 @@ jobs:
                   exposureAttribution=exposure_attribution(monthly,full,dynamic),
                   accountGap2017=account_gap(monthly,full,dynamic,sessions),
                   focus2017=focus_months(monthly,full,dynamic),
+                  pendingSell2017=sell_audit(sessions,dynamic),
                   jan2024={"target":jan["officialTarget"],"annualizedVolatility":jan["annualizedVolatility"]},
                   windows={end:{"full":window(full,end),"dynamic":window(dynamic,end)}
                            for end in ("20261127","20261130")})

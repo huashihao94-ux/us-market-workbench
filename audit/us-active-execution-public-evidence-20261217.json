@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-17",
+  "scope": "Public evidence only; no inferred fills or returns",
+  "sourceCollectionRun": 50007259048,
+  "records": [
+    {
+      "ticker": "TE",
+      "closingDate": "2016-07-01",
+      "cashPerCommonShare": 27.55,
+      "stubDividendDailyRate": 0.002527,
+      "stubAccrualFrom": "2016-05-16",
+      "stubAccrualThrough": "2016-06-30",
+      "recordDate": "2016-06-30",
+      "dividendPaid": "2016-07-12",
+      "dividendAggregateUSD": 26800000,
+      "preOpenCessationSource": "https://www.miaxglobal.com/sites/default/files/alert-files/TE_Merger_39254.pdf",
+      "sources": [
+        "https://www.sec.gov/Archives/edgar/data/96271/000119312516639262/d210786d8k.htm",
+        "https://www.sec.gov/Archives/edgar/data/96271/000156459016028016/te-10q_20160930.htm"
+      ],
+      "status": "public_terms_verified; archive reconciliation still required; no new scheduled entry after cessation"
+    },
+    {
+      "ticker": "PRE",
+      "closingDate": "2016-03-18",
+      "cashPerCommonShare": 137.5,
+      "specialDividendPerShare": 3,
+      "proRataDividendPerShare": 0.13,
+      "recordBasis": "Immediately prior to merger effective time",
+      "sources": [
+        "https://www.sec.gov/Archives/edgar/data/911421/000095010316011958/dp64290_ex9901.htm",
+        "https://www.sec.gov/Archives/edgar/data/911421/000091142116000117/q32016exhibit991-pressrele.htm"
+      ],
+      "status": "public entitlement verified; precise payment dates and archive reconciliation pending"
+    }
+  ],
+  "formalRepairs": 0,
+  "coverageChanged": false
+}

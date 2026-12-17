@@ -16,7 +16,11 @@ def download(name):
         raise ValueError("official download was not an Excel file")
     print(json.dumps({"officialSource":name,"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()}),flush=True)
     return pd.read_excel(io.BytesIO(b),dtype=str)
-df=download("StockClassifyUse_stock.xls")
+local=root/"source.xls"
+if local.is_file():
+    if hashlib.sha256(local.read_bytes()).hexdigest()!="15979d9cf8a3b83ccc8dadc967de52f35e667b4f4da5e4e3dd5a8bb1f17402": raise ValueError("user-provided source hash mismatch")
+    df=pd.read_excel(local,dtype=str)
+else: df=download("StockClassifyUse_stock.xls")
 cols=["股票代码","计入日期","行业代码","更新日期"]
 if not all(c in df for c in cols): raise ValueError("unexpected official source columns")
 hist=defaultdict(lambda:defaultdict(set)); counts=Counter()
@@ -39,7 +43,8 @@ with sqlite3.connect(dbpath) as db:
         stamp=days.get(raw,[])
         idx=bisect.bisect_right(stamp,day)-1
         value=None; data={}
-        if idx<0: status="noExactNumericCodeEffectiveDate"
+        if local.is_file() and day>"20220929": status="beyondLocalSourceSnapshot"
+        elif idx<0: status="noExactNumericCodeEffectiveDate"
         else:
             a=stamp[idx]; versions=hist[raw][a]
             choices={v[0] for v in versions}

@@ -1,0 +1,47 @@
+name: A-share V2 match user-provided official Shenwan archive against historical gaps
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-local-industry-overlay.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography requests xlrd openpyxl
+      - name: Decrypt exact archived source and match against issue ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49946257542/artifacts?per_page=100" --jq '.artifacts[]|select(.name=="sw-source-handoff-key" and .expired==false)|.id')
+          test -n "$id"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+          unzip -p "$root/input.zip" handoff-key.enc > "$root/handoff-key.enc"
+          python scripts/smallcap_v2_source_handoff_decrypt.py "$root"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/49930947800/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false) | [.name,.id] | @tsv' > "$root/audit"
+          for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+            id=$(awk -F '\t' -v name="final-source-issues-market-$part" '$1==name' "$root/audit" | cut -f2)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" audit.enc > "$root/issue-market-$part.enc"
+            test -s "$root/issue-market-$part.enc"
+          done
+          python -u scripts/smallcap_v2_official_industry.py "$root" evidence.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-local-shenwan-industry-candidates
+          path: evidence.enc
+          if-no-files-found: error

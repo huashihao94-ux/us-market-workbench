@@ -87,11 +87,31 @@ jobs:
                   if dd < worst["drawdown"]:
                       worst = {"drawdown": dd, "peak": peak["date"], "trough": r["date"]}
               return {"return": rows[-1]["nav"] / rows[0]["nav"] - 1.0, **worst}
+          def exposure_attribution(monthly, full, dynamic):
+              from statistics import mean
+              dates=("20161122","20161230","20171229","20181018")
+              fd={r["date"]:r for r in full}
+              dd={r["date"]:r for r in dynamic}
+              out=[]
+              for start,end in zip(dates,dates[1:]):
+                  rows=[v for d,v in dd.items() if start < d <= end]
+                  controls=[v for d,v in fd.items() if start < d <= end]
+                  targets=[r["officialTarget"] for r in monthly if start < r["execution"] <= end]
+                  out.append(dict(start=start,end=end,sessions=len(rows),
+                       dynamicReturn=dd[end]["nav"]/dd[start]["nav"]-1,
+                       fullReturn=fd[end]["nav"]/fd[start]["nav"]-1,
+                       meanDynamicStockWeight=mean(v["stockWeight"] for v in rows),
+                       meanFullStockWeight=mean(v["stockWeight"] for v in controls),
+                       rebalanceTargets={str(t):targets.count(t) for t in sorted(set(targets))},
+                       dynamicFeesAsShareOfDailyNav=sum(v["fees"]/v["nav"] for v in rows),
+                       fullFeesAsShareOfDailyNav=sum(v["fees"]/v["nav"] for v in controls)))
+              return out
           audit={}
           def capture(sessions, plans):
               monthly, full, dynamic = original(sessions, plans)
               jan = next(r for r in monthly if r["execution"].startswith("202401"))
               audit.update(formal=False, months=len(plans),
+                  exposureAttribution=exposure_attribution(monthly,full,dynamic),
                   jan2024={"target":jan["officialTarget"],"annualizedVolatility":jan["annualizedVolatility"]},
                   windows={end:{"full":window(full,end),"dynamic":window(dynamic,end)}
                            for end in ("20261127","20261130")})
@@ -105,6 +125,8 @@ jobs:
           for sleeve in ("full","dynamic"):
               assert math.isclose(expected[sleeve],audit["windows"]["20261130"][sleeve]["return"],
                                   rel_tol=1e-10,abs_tol=1e-10), "Nov30 NAV mismatch"
+          assert audit["windows"]["20261127"]["dynamic"]["peak"] == "20161122"
+          assert audit["windows"]["20261127"]["dynamic"]["trough"] == "20181018"
           audit["nov30ChecksPassed"]=True
           audit["archiveIdentityPinned"]=True
           audit["inputRun"]=49947105728

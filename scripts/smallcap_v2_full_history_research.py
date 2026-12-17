@@ -129,6 +129,20 @@ def replay(root,signal_dir):
             end=max(r["date"] for r in rows if r["date"].startswith(str(y)))
             result[str(y)]=period_stats(rows,base,end);base=end
         return result
+    if len(monthly)!=155 or len(risk)!=len(full) or len(full)!=1+sum(map(len,months)):
+        raise ValueError("incomplete account or duplicated signal")
+    def audit(rows):
+        import math
+        nav=1.;peak=1.;dd=0.;peakday=rows[0]["date"];span=None
+        for r in rows:
+            nav*=1+r["dailyReturn"]
+            if not math.isclose(nav,r["nav"],rel_tol=1e-9) or not math.isclose(r["cash"]+sum(r["holdings"].values()),nav,rel_tol=1e-9):
+                raise ValueError("NAV reconciliation failed")
+            if nav>peak: peak,peakday=nav,r["date"]
+            if nav/peak-1<dd: dd,span=nav/peak-1,[peakday,r["date"]]
+        return {"totalReturn":nav-1,"maxDrawdown":dd,"peakTrough":span,"sessions":len(rows)-1,
+                "nonRebalanceDaysWithFills":sum(bool(x["bought"] or x["sold"]) and x["date"] not in {p.execution for p in plans} for x in rows)}
+    print(json.dumps({"continuousAccountCheck":{"full":audit(full),"dynamic":audit(risk),"formal":False}}),flush=True)
     print(json.dumps({"fullV2ContinuousResearch":{"formal":False,"months":len(plans),
           "firstExecution":plans[0].execution,"lastSession":sessions[-1].date,
           "preheatMonths":12,"full":yearly(full),"dynamic":yearly(risk),

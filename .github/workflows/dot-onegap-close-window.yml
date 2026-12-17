@@ -1,0 +1,95 @@
+name: Read-only exact exit and market session audit
+on:
+  push:
+    branches: [dot/us-factor-successor-identity-audit]
+    paths: [.github/workflows/dot-onegap-close-window.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Verify the 13 near-exit archives without exporting records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          fetch() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            test "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion')" = success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          fetch 49364201139 factor-replay-identity-validation private-factor-replay.enc replay.enc
+          for t in stocks funds tickers; do
+            fetch 49108154412 "sharadar-encrypted-$t" "$t.enc" "$t.enc"
+          done
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import json,sys,duckdb
+          from pathlib import Path
+          from collections import Counter
+          from datetime import date
+          from sharadar_private_read import attach,restore
+          def run(root):
+              restore(root/'replay.enc',root/'replay.json')
+              data=json.loads((root/'replay.json').read_bytes())
+              rows=data['anomalyRecords']
+              assert len(rows)==41 and data['validMonths']==272 and data['expectedMonths']==312
+              monthly=Counter(str(r['exit_date'])[:7] for r in rows)
+              scope=[r for r in rows if monthly[str(r['exit_date'])[:7]]==1]
+              assert len(scope)==39
+              d=duckdb.connect()
+              d.execute("SET threads=2")
+              for table in ('stocks','funds','tickers'): attach(d,root,table)
+              counts=Counter()
+              for r in scope:
+                  if not r['entry_present']: counts['entryAlsoMissing']+=1; continue
+                  assert not r['exit_present']
+                  ids=sorted({str(x.get('permaticker')) for x in r.get('identities',[]) if x.get('permaticker')})
+                  if len(ids)!=1: counts['legacyIdentityNotUnique']+=1; continue
+                  aliases=[s for s, in d.execute("select distinct ticker from tickers where cast(permaticker as varchar)=? and ticker is not null",[ids[0]]).fetchall() if s]
+                  if not aliases: counts['noArchiveAliasForLegacyId']+=1; continue
+                  entry,out=str(r['entry_date']),str(r['exit_date'])
+                  q=d.execute("select count(distinct ticker),max(try_cast(date as date)) from stocks where ticker in (select unnest(?)) and date>=? and date<=? and try_cast(closeunadj as double)>0",[aliases,entry,out]).fetchone()
+                  if not q[1]: counts['noPositiveRawMarkInHoldingWindow']+=1; continue
+                  gap=(date.fromisoformat(out)-q[1]).days
+                  if not 1<=gap<=7: continue
+                  counts['scope']+=1
+                  counts['weekdayExit' if date.fromisoformat(out).weekday()<5 else 'weekendExit']+=1
+                  controls=d.execute("select count(distinct ticker) from stocks where ticker in ('AAPL','MSFT','IBM') and date=? and try_cast(closeunadj as double)>0",[out]).fetchone()[0]
+                  if controls:
+                      counts['observedRegularMarketSession']+=1
+                      first=d.execute("select min(try_cast(date as date)) from stocks where ticker in ('AAPL','MSFT','IBM') and date>=? and date<=? and try_cast(closeunadj as double)>0",[out[:7]+'-01',out]).fetchone()[0]
+                      if first and first.isoformat()==out: counts['observedFirstMarketSessionOfMonth']+=1
+                  elif date.fromisoformat(out).weekday()<5:
+                      counts['weekdayWithoutBenchmarkQuote']+=1
+                  elif controls: raise AssertionError()
+                  exact=d.execute("select count(distinct ticker),count(*) filter(where try_cast(closeunadj as double)>0),count(*) filter(where try_cast(close as double)>0) from stocks where ticker in (select unnest(?)) and date=?",[aliases,out]).fetchone()
+                  if exact[0]: counts['sameLegacyAliasAnyExactDayRow']+=1
+                  if exact[1]: counts['sameLegacyAliasRawCloseExactDay']+=1
+                  if exact[2]: counts['sameLegacyAliasAdjustedOnlyOrAlsoExactDay']+=1
+                  if all(d.execute("select count(distinct cast(permaticker as varchar)) from tickers where ticker=?",[a]).fetchone()[0]==1 for a in aliases):
+                      counts['allAliasesUniqueToLegacyIdAcrossArchive']+=1
+                  later=d.execute("select min(try_cast(date as date)) from stocks where ticker in (select unnest(?)) and date>? and date<=cast(? as date)+7 and try_cast(closeunadj as double)>0",[aliases,out,out]).fetchone()[0]
+                  if later: counts['legacyAliasQuoteWithinSevenDaysAfterExit']+=1
+              assert counts['scope']==13
+              return dict(counts=counts,scopeIsArchivedEvidenceNotExchangeCertification=True,acceptedRepairs=0)
+          try:
+              print(json.dumps({'strictNearExitSessionAudit':run(Path(sys.argv[1]))}))
+          except Exception:
+              raise SystemExit("Protected aggregate could not verify archive inputs") from None
+          PY

@@ -1,0 +1,55 @@
+name: A-share author rule final historical acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-author-rule-acceptance.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: yearly
+          merge-multiple: true
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: repaired
+          merge-multiple: true
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dividend-merge-continuous-comparison
+          path: compared
+          run-id: 50079087625
+          github-token: ${{ github.token }}
+      - name: Validate historical author rules and every monthly roster
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for year in 2017 2018 2024; do cp repaired/year-$year.enc yearly/year-$year.enc; done
+          python -u scripts/smallcap_v2_author_rule_acceptance.py yearly compared/dividend-merge-comparison.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: author-rule-historical-acceptance
+          path: |
+            author-rule-acceptance.json
+            author-historical-rosters.enc
+          if-no-files-found: error

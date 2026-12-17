@@ -1,4 +1,4 @@
-name: A-share V2 replay after verified industry and stock-only merge
+name: A-share V2 author-baseline replay (existing verified archives)
 on:
   workflow_dispatch:
   push:
@@ -47,40 +47,8 @@ jobs:
             dividend-evidence.enc
             stock-only-overlay.enc
           if-no-files-found: error
-  industry-merge:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: pip install pandas numpy scipy tushare six cryptography
-      - uses: actions/download-artifact@v4
-        with:
-          name: verified-local-shenwan-industry-candidates
-          run-id: 49946683306
-          github-token: ${{ github.token }}
-      - name: Accept only verified point-in-time industry membership and matching taxonomy
-        env:
-          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-        run: |
-          set -euo pipefail
-          umask 077
-          root=$(mktemp -d)
-          trap 'rm -rf "$root"' EXIT
-          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
-          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
-          git show FETCH_HEAD:tushare-pdf-metadata-status.json > "$root/metadata-status.json"
-          cp evidence.enc "$root/industry-candidates.enc"
-          python -u scripts/smallcap_v2_industry_overlay.py "$root" industry-overlay.enc
-      - uses: actions/upload-artifact@v4
-        with:
-          name: industry-overlay
-          path: industry-overlay.enc
-          if-no-files-found: error
   prepare:
-    needs: [seed, dividend-evidence, industry-merge]
+    needs: [seed, dividend-evidence]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -103,15 +71,12 @@ jobs:
         with:
           name: research-dividend-evidence
           path: inputs
-      - uses: actions/download-artifact@v4
-        with:
-          name: industry-overlay
-          path: inputs
-      - name: Recompute author ranks and IC using prior basis and two-axis dividend evidence
+      - name: Recompute author baseline ranks and IC using existing evidence and documented fallbacks
         env:
           GH_TOKEN: ${{ github.token }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
           YEAR: ${{ matrix.year }}
+          V2_AUTHOR_BASELINE: '1'
         run: |
           set -euo pipefail
           umask 077
@@ -134,9 +99,7 @@ jobs:
           test -s "$root/official-calendar.json"
           cp inputs/dividend-evidence.enc "$root/dividend-evidence.enc"
           cp inputs/stock-only-overlay.enc "$root/stock-only-overlay.enc"
-          cp inputs/industry-overlay.enc "$root/industry-overlay.enc"
           test -s "$root/stock-only-overlay.enc"
-          test -s "$root/industry-overlay.enc"
           test -s "$root/history-seeds.enc"
           test -s "$root/dividend-evidence.enc"
           python scripts/smallcap_v2_full_history_research.py inputs "$YEAR" > "$root/inputs"

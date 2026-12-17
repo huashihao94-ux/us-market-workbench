@@ -1,28 +1,28 @@
 {
   "state": "partial",
   "source": "Alpaca SIP all-adjusted / raw VWAP x volume; Tushare ETF catalog",
-  "checkedAt": "2026-12-16T20:46:35.788666+00:00",
+  "checkedAt": "2026-12-17T00:59:20.599284+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "ordersSubmitted": false,
   "errors": {},
   "catalogState": "fresh",
-  "freshQueueProducts": 0,
-  "repairEligibleProducts": 99,
-  "repairQueuedProducts": 99,
-  "repairAttemptedProducts": 99,
+  "freshQueueProducts": 3,
+  "repairEligibleProducts": 1711,
+  "repairQueuedProducts": 1711,
+  "repairAttemptedProducts": 1711,
   "turnoverRowsRecovered": 0,
-  "archivePriceRows": 5310108,
-  "activeCatalogPriceRows": 5290717,
-  "missingTurnoverRows": 174270,
-  "expectedProducts": 4038,
-  "collectedProducts": 4037,
-  "completeCalendarProducts": 2973,
-  "productsThroughLatest": 4034,
-  "priceRows": 5310108,
+  "archivePriceRows": 5310674,
+  "activeCatalogPriceRows": 5290486,
+  "missingTurnoverRows": 174358,
+  "expectedProducts": 4040,
+  "collectedProducts": 4039,
+  "completeCalendarProducts": 2977,
+  "productsThroughLatest": 4038,
+  "priceRows": 5310674,
   "latestExpectedSession": "2026-12-15",
   "calendarSessions": 2754,
-  "newlyPersistedProducts": 99,
+  "newlyPersistedProducts": 1714,
   "historyStart": "2016-01-01",
   "benchmarks": [
     {
@@ -53,5 +53,5 @@
       }
     }
   ],
-  "archiveId": "17045868189"
+  "archiveId": "17067593643"
 }

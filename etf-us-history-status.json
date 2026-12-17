@@ -1,36 +1,38 @@
 {
   "state": "partial",
   "source": "Alpaca SIP all-adjusted / raw VWAP x volume; Tushare ETF catalog",
-  "checkedAt": "2026-12-17T00:59:20.599284+00:00",
+  "checkedAt": "2026-12-17T04:50:12.297354+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "ordersSubmitted": false,
-  "errors": {},
+  "errors": {
+    "no_bars": 1
+  },
   "catalogState": "fresh",
-  "freshQueueProducts": 3,
-  "repairEligibleProducts": 1711,
-  "repairQueuedProducts": 1711,
-  "repairAttemptedProducts": 1711,
+  "freshQueueProducts": 4040,
+  "repairEligibleProducts": 0,
+  "repairQueuedProducts": 0,
+  "repairAttemptedProducts": 0,
   "turnoverRowsRecovered": 0,
-  "archivePriceRows": 5310674,
-  "activeCatalogPriceRows": 5290486,
-  "missingTurnoverRows": 174358,
+  "archivePriceRows": 5314713,
+  "activeCatalogPriceRows": 5294525,
+  "missingTurnoverRows": 174359,
   "expectedProducts": 4040,
   "collectedProducts": 4039,
   "completeCalendarProducts": 2977,
   "productsThroughLatest": 4038,
-  "priceRows": 5310674,
-  "latestExpectedSession": "2026-12-15",
-  "calendarSessions": 2754,
-  "newlyPersistedProducts": 1714,
+  "priceRows": 5314713,
+  "latestExpectedSession": "2026-12-16",
+  "calendarSessions": 2755,
+  "newlyPersistedProducts": 4039,
   "historyStart": "2016-01-01",
   "benchmarks": [
     {
       "code": "SPY",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-15",
-        "rows": 2754,
+        "last": "2026-12-16",
+        "rows": 2755,
         "state": "complete"
       }
     },
@@ -38,8 +40,8 @@
       "code": "BIL",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-15",
-        "rows": 2754,
+        "last": "2026-12-16",
+        "rows": 2755,
         "state": "complete"
       }
     },
@@ -47,11 +49,11 @@
       "code": "AGG",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-15",
-        "rows": 2754,
+        "last": "2026-12-16",
+        "rows": 2755,
         "state": "complete"
       }
     }
   ],
-  "archiveId": "17067593643"
+  "archiveId": "17082975878"
 }

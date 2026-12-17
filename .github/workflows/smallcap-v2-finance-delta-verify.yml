@@ -1,0 +1,54 @@
+name: A-share V2 financial direct evidence delta verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-finance-delta-verify.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - name: Compare distinct dated versions with the pinned previous archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          get_member() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" --jq ".artifacts[] | select(.name==\"$name\" and .expired==false) | .id")
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$dest"
+            test -s "$dest"
+            rm "$root/input.zip"
+          }
+          get_member 49934753373 targeted-evidence-finance evidence.enc "$root/direct.enc"
+          get_member 49935960781 prior-history-bases source-inventory.tsv "$root/inventory"
+          for part in 2002-2006 2007-2011 2012-2016 2017-2021 2022-2026; do
+            name="private-v2-bulk-finance-$part"
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/finance-$part.enc"
+            test -s "$root/finance-$part.enc"
+            rm "$root/input.zip"
+          done
+          python -u scripts/smallcap_v2_finance_delta.py "$root" finance-delta.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: financial-delta-candidates
+          path: finance-delta.enc
+          if-no-files-found: error

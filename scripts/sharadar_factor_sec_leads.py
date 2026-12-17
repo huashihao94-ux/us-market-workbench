@@ -123,9 +123,10 @@ def main(root):
     unresolved = {(row["ticker"], row["month"]) for row in anomalies}
     verified = {(row["ticker"], row["month"]) for row in settled}
     if (len(unresolved) != len(anomalies) or len(verified) != len(settled)
-            or unresolved & verified or len(unresolved) + len(verified) != 64):
+            or unresolved & verified or snapshot["expectedMonths"] != 312
+            or len({row["month"] for row in anomalies}) != snapshot["expectedMonths"]-snapshot["validMonths"]):
         raise ValueError("unexpected baseline anomaly reconciliation")
-    report = {"originalCases": 64, "remainingCases": len(anomalies), "filingCandidates": [], "secLookupUnavailable":0, "secErrorCounts":{},
+    report = {"originalCases": len(unresolved)+len(verified), "baselineValidMonths": snapshot["validMonths"], "remainingCases": len(anomalies), "filingCandidates": [], "secLookupUnavailable":0, "secErrorCounts":{},
               "publicIssuerLookup":None,
               "note": "Public SEC filings to review. No payout or case is certified by this scan."}
     db = duckdb.connect()
@@ -849,7 +850,7 @@ def main(root):
     report["unresolvedMonthsByRemainingTradeCount"]={str(n):v for n,v in sorted(frequencies.items())}
     report["fullyUnlockableWithOneRepair"] = frequencies.get(1,0)
     public_links = []
-    for _,event,cik in sorted(candidates, reverse=True)[:12]:
+    for _,event,cik in ([] if "--offline" in sys.argv else sorted(candidates, reverse=True)[:12]):
         try:
             filings = load(f"CIK{cik}.json")["filings"]
             matches = closing_filings(cik,event,filings["recent"])

@@ -1,0 +1,111 @@
+name: A-share author fixed versus dynamic weight attribution
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths:
+      - '.github/workflows/smallcap-v2-author-weight-attribution.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  attribution:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fixed, dynamic]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Wait for already-running targeted year artifacts to complete
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 100); do
+            result=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/50072617240" --jq '[.status,.conclusion] | @tsv')
+            if [[ "$result" == $'completed\tsuccess' ]]; then exit 0; fi
+            if [[ "$result" == completed* ]]; then echo "$result"; exit 1; fi
+            sleep 20
+          done
+          echo "Targeted year run has not completed"; exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          path: inputs
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: yearly
+          merge-multiple: true
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: repaired
+          merge-multiple: true
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+      - name: Merge all 14 years with three newly recomputed years
+        run: |
+          set -euo pipefail
+          for year in 2017 2018 2024; do
+            test -s repaired/year-$year.enc
+            cp repaired/year-$year.enc yearly/year-$year.enc
+          done
+          for year in $(seq 2013 2026); do test -s yearly/year-$year.enc; done
+      - name: Replay continuous full and dynamic accounts following author rules
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          cp inputs/source-inventory.tsv "$root/inventory"
+          for kind in market execution; do
+            for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+              if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+              restore_named "$kind" "$part"
+            done
+          done
+          python -u scripts/smallcap_v2_author_weight_attribution.py "${{ matrix.mode }}" "$root" yearly | tee "$root/replay.log"
+          python - "$root/replay.log" <<'PY'
+          import json,sys
+          keys={"authorExactWindow","continuousAccountCheck","fullV2ContinuousResearch","drawdownWindowAudit","authorWeightAttribution"}
+          out={"scope":"targeted 2017/2018/2024 dividend repair comparison, other years unchanged","formal":False,
+               "baseRun":50050342038,"repairRun":50072617240}
+          for line in open(sys.argv[1]):
+              try: obj=json.loads(line)
+              except ValueError: continue
+              for k in keys & obj.keys(): out[k]=obj[k]
+          assert keys <= out.keys() and out["fullV2ContinuousResearch"]["months"]==155
+          with open("dividend-merge-comparison.json","w") as f: json.dump(out,f,allow_nan=False)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: author-weight-attribution-${{ matrix.mode }}
+          path: dividend-merge-comparison.json
+          if-no-files-found: error

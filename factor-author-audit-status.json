@@ -270,5 +270,18 @@
     },
     "executionConvention": "first trading session adjusted close to next first session adjusted close",
     "fullReplayVerified": false
+  },
+  "activeExecutionDispositionAudit": {
+    "runId": 50036978516,
+    "jobId": 154249042890,
+    "caseCounts": {
+      "remaining_unresolved": 32,
+      "verified_no_market_fill": 7,
+      "economic_claim_reconciled_cash_availability_unverified": 1,
+      "contradictory_entry_quote_no_fill_review": 1
+    },
+    "noFillMonths": 7,
+    "formalExecutionRepairs": 0,
+    "notes": "7 cases verified untradeable before scheduled entry; BUD economic claim reconciled, cash availability not certified; 1 contradictory quote flagged; no new valid execution month or full-period return asserted."
   }
 }

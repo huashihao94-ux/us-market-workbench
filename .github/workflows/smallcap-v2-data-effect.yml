@@ -1,0 +1,43 @@
+name: V2 data effect comparison on cached ranks
+on:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-data-effect.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          run-id: 49947105728
+          github-token: ${{ github.token }}
+          path: baseline
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          run-id: 49993233813
+          github-token: ${{ github.token }}
+          path: dividend
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          run-id: 49995481907
+          github-token: ${{ github.token }}
+          path: financial
+          merge-multiple: true
+      - name: Compare anonymized ranks, IC, weights and overlap
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: python -u scripts/smallcap_v2_archive_rank_comparison.py baseline dividend financial

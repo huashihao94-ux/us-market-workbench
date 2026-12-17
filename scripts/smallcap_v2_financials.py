@@ -14,7 +14,7 @@ def versions(rows, signal, latest=False, extra=False):
     if extra: d=a
     else:
         b=pd.to_datetime(f.f_ann_date,format="%Y%m%d",errors="coerce")
-        d=pd.concat([a,b],axis=1).max(axis=1).where(b.notna()&a.notna())
+        d=pd.concat([a,b],axis=1).max(axis=1).where(b.notna())
     s=pd.Timestamp(signal)
     f["disclosed"]=d
     f=f[f.period.dt.is_quarter_end&(d>=f.period)&(d<s)]

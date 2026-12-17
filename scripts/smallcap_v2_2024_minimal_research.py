@@ -207,7 +207,7 @@ def active_listing_start(listing, raw, day):
     active=[a for a,b in listing.get(c,()) if a<=day and (not b or day<b)]
     return active[0] if len(active)==1 else None
 
-def panel(market,meta,low='20190901',high='20241129',seed=None):
+def panel(market,meta,low='20190901',high='20241129',seed=None,industry_overlay=None):
     listing=historical_listings(meta)
     prices={}; factors={}; cap_snapshots={}; seen={}
     if seed:
@@ -284,7 +284,7 @@ def panel(market,meta,low='20190901',high='20241129',seed=None):
             dt,mc=snapshots[d].get(c,("",None))
             ind={i for a0,b,i in industries[c] if a0<=d and (not b or d<b)}
             out.append(dict(code=c,MC=mc if dt>=a else None,
-                            industry=next(iter(ind)) if len(ind)==1 else None))
+                            industry=next(iter(ind)) if len(ind)==1 else ((industry_overlay or {}).get((c,d)) if not ind else None)))
         return split_market(pd.DataFrame(out))
 
     explain={}

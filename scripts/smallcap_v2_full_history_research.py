@@ -62,7 +62,9 @@ def prepare(root,year,out):
     seed_file=root/"history-seeds.enc"
     seed=unseal(seed_file)["years"][str(year)] if seed_file.is_file() else None
     meta=metadata(root)
-    members,explain,delists,daily=panel(market,meta,lo,hi,seed=seed)
+    from smallcap_v2_industry_overlay import load_verified_industry
+    industry_overlay=load_verified_industry(root)
+    members,explain,delists,daily=panel(market,meta,lo,hi,seed=seed,industry_overlay=industry_overlay)
     from smallcap_v2_dividend_certificate import certified_codes
     dividend_codes=certified_codes(root,meta) if (root/"dividend-evidence.enc").is_file() else set()
     from smallcap_v2_verified_stock_overlay import load_stock_only

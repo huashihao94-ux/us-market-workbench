@@ -1,4 +1,4 @@
-name: SSE Q3 EX period and version check
+name: SSE Q3 EX actual selector null tie
 on:
   push:
     branches: [dot/a-q3-sse-pilot]
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install cryptography pandas tushare six
+      - run: pip install cryptography pandas numpy scipy tushare six
       - env:
           GH_TOKEN: ${{ github.token }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
@@ -36,22 +36,36 @@ jobs:
           base=Path(os.environ['D'])
           db=base/'v.db'
           restore(base/'f.enc',db)
-          refs={'cumulative':'39662950.60','quarter':'17739268.36','cumulative_net_difference':'39662950.60','quarter_net_difference':'17739268.36'}
-          out={}
+          from collections import Counter
+          import math, pandas as pd
+          from smallcap_v2_offline_audit import candidate
+          from smallcap_v2_financials import versions
+          signal='2026-11-30'; ep='fina_indicator_vip'; key='20260930'
           with sqlite3.connect(db) as c:
-              record=c.execute("SELECT raw FROM source_data WHERE endpoint='fina_indicator_vip' AND query_key='20260930'").fetchone()
-              rows=[r for r in json.loads(record[0]) if r.get('ts_code')=='600996.SH' and r.get('end_date')=='20260930'] if record else []
-              dates=sorted({str(r.get('ann_date') or '') for r in rows if str(r.get('ann_date') or '')>='20260930'})
-              out['eligible_dates']=sum(d<'20261130' for d in dates)
-              out['later_dates']=sum(d>='20261130' for d in dates)
-              def date_checks(d):
-                  rr=[r for r in rows if r.get('ann_date')==d]
-                  vals=[Decimal(str(r['extra_item'])) for r in rr if r.get('extra_item') is not None]
-                  return dict(matches_SSE_date=d=='20261031',present=bool(vals),missing=bool(len(rr)-len(vals)), conflicting=len(set(vals))>1,
-                      matches={k:any(abs(v-Decimal(x))<=Decimal('.01') for v in vals) for k,x in refs.items() if not k.endswith('difference')})
-              good=[d for d in dates if d<'20261130']
-              out['earliest']=date_checks(good[0]) if good else None
-              out['latest']=date_checks(good[-1]) if good else None
-              out['any_date_matched']={k:any(date_checks(d)['matches'][k] for d in dates) for k in ('cumulative','quarter')}
-          print(json.dumps({'publicIssuerEXCheck':out}))
+              raw=c.execute("SELECT raw FROM source_data WHERE endpoint=? AND query_key=?",(ep,key)).fetchone()[0]
+          rows=[]
+          for v in json.loads(raw):
+              if v.get('ts_code')!='600996.SH': continue
+              ca=candidate(ep,v,key,Counter())
+              if ca:
+                  (_,p),(d,typ,vals)=ca
+                  if d.isoformat()<signal:
+                      rows.append(dict(EX=vals[0], period=p.strftime('%Y%m%d'), ann_date=d.strftime('%Y%m%d'), report_type=typ))
+          f=pd.DataFrame(rows); q=pd.Period('2026Q3')
+          def info(d, latest=False):
+              m=versions(d,signal,latest=latest,extra=True).get(q,{}).get('EX',float('nan'))
+              return dict(missing=math.isnan(m),matches_original=math.isfinite(m) and abs(Decimal(str(m))-Decimal('39662950.60'))<=Decimal('.01'))
+          authoritative=info(f); last=info(f,True)
+          reference=f[(f.ann_date=='20261031') & f.EX.notna()]
+          retain=reference[reference.EX.map(lambda x: abs(Decimal(str(x))-Decimal('39662950.60'))<=Decimal('.01'))]
+          # Pilot only: change no selection rule, show what an explicit issuer/date
+          # official-source cert would recover. Never suppress a conflicting value.
+          exact=bool(len(retain) and len(retain)==len(reference) and not f.ann_date.ne('20261031').any())
+          certified=info(retain) if exact else None
+          finite=f[f.EX.notna()]
+          if not finite.empty:
+              conflict=pd.concat([finite,finite.assign(EX=finite.EX+100)])
+              assert info(conflict)['missing']
+              assert info(f.assign(EX=None))['missing']
+          print(json.dumps({'actualEXSelector':dict(eligible_rows=len(f),same_day_count=int((f.ann_date=='20261031').sum()),original_rule=authoritative,latest_rule=last,official_single_sample=certified)}))
           PY

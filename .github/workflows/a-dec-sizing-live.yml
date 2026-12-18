@@ -1,0 +1,35 @@
+name: Verify deployed protected sizing bytes
+on:
+  push:
+    branches: [dot/a-dec-verified-sizing-release]
+    paths: ['.github/workflows/a-dec-sizing-live.yml']
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare Pages with exactly the browser-tested release files
+        run: |
+          set -euo pipefail
+          base="https://huashihao94-ux.github.io/us-market-workbench"
+          for i in $(seq 1 24); do
+            if curl -fsSL "$base/smallcap-observer.html?release=$GITHUB_RUN_ID-$i" -o "$RUNNER_TEMP/observer" &&
+               curl -fsSL "$base/private-smallcap-v2-target.enc.json?release=$GITHUB_RUN_ID-$i" -o "$RUNNER_TEMP/envelope" &&
+               cmp -s smallcap-observer.html "$RUNNER_TEMP/observer" &&
+               cmp -s private-smallcap-v2-target.enc.json "$RUNNER_TEMP/envelope"; then
+              python - <<'PY'
+          import json, pathlib
+          h=pathlib.Path("smallcap-observer.html").read_text()
+          e=json.loads(pathlib.Path("private-smallcap-v2-target.enc.json").read_text())
+          assert 'id="v2CurrentSizing" hidden' in h and 'id="v2CurrentTargets" hidden' in h
+          assert sorted(e)==["ciphertext","iterations","iv","salt","version"]
+          print(json.dumps({"liveMatchesTestedHtmlAndCiphertext":True,"defaultHidden":True}))
+          PY
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1

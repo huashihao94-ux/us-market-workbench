@@ -28,15 +28,15 @@
       ]
     },
     "A": {
-      "expectedProducts": 1751,
-      "collectedProducts": 1751,
+      "expectedProducts": 1750,
+      "collectedProducts": 1750,
       "latestExpectedSession": "20261217",
       "productsThroughLatest": 1748,
       "completeCalendarProducts": 1521,
       "priceRows": 2380679,
-      "activeCatalogPriceRows": 1454191,
+      "activeCatalogPriceRows": 1453756,
       "catalogScope": "guide_section_5_name_filter",
-      "unfilteredCatalogProducts": 2134,
+      "unfilteredCatalogProducts": 2133,
       "scopeExcludedProducts": 383,
       "calendarSessions": 2033,
       "verifiedBatchSessions": 2030,
@@ -90,9 +90,9 @@
       ]
     }
   },
-  "checkedAt": "2026-12-17T20:57:46.260560+00:00",
+  "checkedAt": "2026-12-18T01:25:18.817472+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "17162049657"
+  "archiveId": "17184725506"
 }

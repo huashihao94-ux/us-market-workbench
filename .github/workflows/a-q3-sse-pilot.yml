@@ -1,0 +1,57 @@
+name: SSE Q3 public issuer version pilot
+on:
+  push:
+    branches: [dot/a-q3-sse-pilot]
+    paths: ['.github/workflows/a-q3-sse-pilot.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install cryptography pandas tushare six
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          umask 077
+          D=$(mktemp -d)
+          trap 'rm -rf "$D"' EXIT
+          export D
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16624667247/zip" > "$D/a.zip"
+          unzip -p "$D/a.zip" v2-bulk.enc > "$D/f.enc"
+          python - <<'PY'
+          import json, os, sqlite3
+          from decimal import Decimal
+          from pathlib import Path
+          from smallcap_v2_bulk_collect import restore
+          base=Path(os.environ['D'])
+          db=base/'v.db'
+          restore(base/'f.enc',db)
+          refs={'income_vip':{'n_income_attr_p':'-794474808.50','revenue':'800959312.65'},'balancesheet_vip':{'total_assets':'14091311913.95','total_hldr_eqy_exc_min_int':'1040292605.28'},'cashflow_vip':{'n_cashflow_act':'107287746.61'},'fina_indicator_vip':{'extra_item':'39662950.60'}}
+          out={}
+          with sqlite3.connect(db) as c:
+              for ep, fields in refs.items():
+                  record=c.execute("SELECT raw FROM source_data WHERE endpoint=? AND query_key='20260930'",(ep,)).fetchone()
+                  rows=[r for r in json.loads(record[0]) if r.get('ts_code')=='600996.SH'] if record else []
+                  valid=[]
+                  for r in rows:
+                      a,b=str(r.get('ann_date') or ''),str(r.get('f_ann_date') or '')
+                      date=a if ep=='fina_indicator_vip' else max(a,b) if b else ''
+                      if '20260930'<=date<'20261130' and (ep=='fina_indicator_vip' or str(r.get('report_type')) in ('1','5')):
+                          valid.append((date,r))
+                  earliest=min((d for d,r in valid),default=None)
+                  chosen=[r for d,r in valid if d==earliest]
+                  def matched(k,v):
+                      return bool(chosen) and all(r.get(k) is not None and abs(Decimal(str(r[k]))-Decimal(v))<=Decimal('.01') for r in chosen)
+                  out[ep]=dict(rows=len(rows),eligible=len(valid), earliest_date_matches_SSE=earliest=='20261031',matches={k:matched(k,v) for k,v in fields.items()})
+          print(json.dumps({'publicIssuerPilot':out}))
+          PY

@@ -1,0 +1,105 @@
+name: US factor protected exit corporate actions
+on:
+  push:
+    branches: [dot/us-factor-actions-exits]
+    paths: [.github/workflows/us-factor-actions-exits.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Check exact uncovered sessions for unique historical identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          fetch() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            test "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion')" = success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          fetch 49364201139 factor-replay-identity-validation private-factor-replay.enc replay.enc
+          for t in actions tickers; do
+            fetch 49108154412 "sharadar-encrypted-$t" "$t.enc" "$t.enc"
+          done
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import json,sys,duckdb
+          from pathlib import Path
+          from collections import Counter
+          from datetime import date
+          from sharadar_private_read import attach,restore
+          stage='start'
+          def run(root):
+              global stage
+              stage='restore-replay'
+              restore(root/'replay.enc',root/'replay.json')
+              data=json.loads((root/'replay.json').read_bytes())
+              stage='verify-replay-shape'
+              rows=data['anomalyRecords']
+              assert len(rows)==41 and data['validMonths']==272 and data['expectedMonths']==312
+              monthly=Counter(str(r['exit_date'])[:7] for r in rows)
+              scope=[r for r in rows if monthly[str(r['exit_date'])[:7]]==1]
+              assert len(scope)==39
+              d=duckdb.connect()
+              d.execute("SET threads=2")
+              for table in ('actions','tickers'):
+                  stage='restore-'+table
+                  attach(d,root,table)
+              stage='classify-actions'
+              counts=Counter()
+              for r in scope:
+                  ids={str(x['permaticker']) for x in r.get('identities',[]) if x.get('permaticker')}
+                  if len(ids)!=1:
+                      counts['identity_unresolved']+=1
+                      continue
+                  aliases=[t for t, in d.execute("select ticker from tickers where ticker is not null group by ticker having count(distinct cast(permaticker as varchar))=1 and min(cast(permaticker as varchar))=?",[next(iter(ids))]).fetchall()]
+                  if not aliases:
+                      counts['identity_unresolved']+=1
+                      continue
+                  counts['identity_matched']+=1
+                  exit=date.fromisoformat(r['exit_date'])
+                  entry=date.fromisoformat(r['entry_date'])
+                  events=d.execute("""SELECT try_cast(date as date),lower(trim(action)) FROM actions
+                    WHERE ticker IN (SELECT unnest(?)) AND try_cast(date as date) BETWEEN ? AND ?
+                    AND (lower(trim(action)) LIKE 'acquisition%' OR lower(trim(action)) LIKE '%delist%')""",[aliases,entry,exit]).fetchall()
+                  if not events:
+                      counts['no_matching_terminal_action']+=1
+                      continue
+                  counts['terminal_action_candidate']+=1
+                  action_sets={}
+                  for day,action in events:
+                      action_sets.setdefault(day,set()).add(action)
+                  if len(action_sets)!=1:
+                      counts['multiple_candidate_dates']+=1
+                      continue
+                  day,types=next(iter(action_sets.items()))
+                  if day==exit: counts['exact_exit_session']+=1
+                  if day.strftime('%Y-%m')==exit.strftime('%Y-%m'): counts['same_exit_month']+=1
+                  if 'acquisitioncash' in types:
+                      counts['cash_component_candidates']+=1
+                      if day.month==exit.month and day.year==exit.year: counts['cash_candidate_exit_month']+=1
+                      if 'acquisitionstock' in types or any('elect' in t for t in types): counts['documented_mixed_or_elective']+=1
+                      else: counts['cash_component_no_stock_observed']+=1
+                  else: counts['noncash_or_unclassified']+=1
+              return dict(counts=counts,scope=len(scope),acceptedRepairs=0,paymentEvidenceVerified=0)
+          try:
+              print(json.dumps({'protectedExitActions':run(Path(sys.argv[1]))}))
+          except Exception as exc:
+              raise SystemExit("Protected aggregate failed at " + stage + " (" + type(exc).__name__ + ")") from None
+          PY

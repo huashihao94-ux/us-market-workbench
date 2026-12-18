@@ -1,4 +1,4 @@
-name: US factor protected exit corporate actions
+name: US factor six-case archive reconciliation
 on:
   push:
     branches: [dot/us-factor-actions-exits]
@@ -16,7 +16,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install 'duckdb>=1.3,<2' cryptography
-      - name: Check exact uncovered sessions for unique historical identities
+      - name: Recheck six unmatched cases with dated archive identities
         env:
           GH_TOKEN: ${{ github.token }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
@@ -80,6 +80,23 @@ jobs:
                     AND (lower(trim(action)) LIKE 'acquisition%' OR lower(trim(action)) LIKE '%delist%')""",[aliases,entry,exit]).fetchall()
                   if not events:
                       counts['no_matching_terminal_action']+=1
+                      target=next(iter(ids))
+                      pairs=d.execute("""WITH q AS (
+                        SELECT ticker,cast(permaticker as varchar) pid,
+                          try_cast(firstpricedate as date) f,try_cast(lastpricedate as date) l
+                        FROM tickers WHERE ticker IS NOT NULL
+                        ) SELECT ticker,max(l) FROM q WHERE pid=? AND f<=? GROUP BY ticker
+                        HAVING count(*) FILTER(WHERE l>=?)>0
+                          AND ticker NOT IN (SELECT ticker FROM q WHERE pid<>? AND (f IS NULL OR f<=?) AND (l IS NULL OR l>=?))
+                      """,[target,exit,entry,target,exit,entry]).fetchall()
+                      alt=[t for t,l in pairs if t not in aliases]
+                      if alt: counts['dated_alternate_identity']+=1
+                      if pairs and all(l<exit for t,l in pairs):
+                          counts['provider_prices_end_before_planned_exit']+=1
+                      if alt and d.execute("""SELECT count(*) FROM actions WHERE ticker IN (SELECT unnest(?))
+                        AND try_cast(date as date) BETWEEN ? AND ?
+                        AND (lower(trim(action)) LIKE 'acquisition%' OR lower(trim(action)) LIKE '%delist%')""",[alt,entry,exit]).fetchone()[0]:
+                          counts['alternate_identity_terminal_action']+=1
                       continue
                   counts['terminal_action_candidate']+=1
                   action_sets={}
@@ -97,7 +114,8 @@ jobs:
                       if 'acquisitionstock' in types or any('elect' in t for t in types): counts['documented_mixed_or_elective']+=1
                       else: counts['cash_component_no_stock_observed']+=1
                   else: counts['noncash_or_unclassified']+=1
-              return dict(counts=counts,scope=len(scope),acceptedRepairs=0,paymentEvidenceVerified=0)
+              assert counts['no_matching_terminal_action']==6
+              return dict(scope=6,datedAlternateIdentities=counts['dated_alternate_identity'],alternateIdentityTerminalActions=counts['alternate_identity_terminal_action'],providerPricesEndBeforePlannedExit=counts['provider_prices_end_before_planned_exit'],verifiedOfficialTerminations=0,acceptedRepairs=0)
           try:
               print(json.dumps({'protectedExitActions':run(Path(sys.argv[1]))}))
           except Exception as exc:

@@ -28,7 +28,7 @@ jobs:
           set -euo pipefail
           umask 077
           gh api repos/$GITHUB_REPOSITORY/actions/jobs/154898702439 > "$RUNNER_TEMP/job.json"
-          gh api repos/$GITHUB_REPOSITORY/actions/jobs/154898702439/logs > "$RUNNER_TEMP/proof.log"
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/154898702439/logs" > "$RUNNER_TEMP/proof.log"
           python - <<'PY'
           import base64 as b, json, math, os
           from pathlib import Path

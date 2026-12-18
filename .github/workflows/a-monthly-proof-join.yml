@@ -1,0 +1,104 @@
+name: Smallcap V2 protected same-month proof join
+on:
+  push:
+    branches: [dot/a-monthly-dry-run]
+    paths: ['.github/workflows/a-monthly-proof-join.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a1a19698b7f7641af362b9fe1bfad45ad1e0de5a
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test join before accessing protected inputs
+        run: |
+          cat > "$RUNNER_TEMP/join.py" <<'PY'
+          import math
+          from datetime import date
+          def check(s, w, d, signal, effective):
+              for x, mode in ((s,"author_v2_monthly_selection_proof"),(w,"author_v2_monthly_sizing_proof"),(d,"author_v2_monthly_targets_only")):
+                  if x["mode"] != mode or date.fromisoformat(x["signal"]) != signal or date.fromisoformat(x["execution"]) != effective:
+                      raise ValueError("date or type")
+              if (s["sourceRun"],s["sourceArtifact"],w["sourceRun"],w["sourceJob"],w["sourceSha"]) != (50196079975,17181672422,50212846337,154898702439,"f80bbc78ce7f61c3926e659c53cda40eaec41a02"):
+                  raise ValueError("proof provenance")
+              picks = s["stocks"]
+              if [v["rank"] for v in picks] != list(range(1,21)) or len({v["code"] for v in picks}) != 20 or picks != [{k:v[k] for k in ("rank","code","name")} for v in d["stocks"]]:
+                  raise ValueError("list order")
+              target=d["verifiedSizing"]
+              if target["sourceRun"] != w["sourceRun"] or target["fullChain"] is not True or target["checkpoints"] is not True or target["sessions"] != w["sessions"] or w["sessions"] != 60 or w["targetPercent"] != 50 or target["targetPercent"] != w["targetPercent"] or not math.isclose(target["vol"], w["vol"]):
+                  raise ValueError("sizing proof")
+          if __name__ == "__main__":
+              import copy
+              p=dict(signal="2026-11-30",execution="2026-12-01")
+              names=[dict(rank=i,code=str(i),name=str(i)) for i in range(1,21)]
+              s=dict(p,mode="author_v2_monthly_selection_proof",sourceRun=50196079975,sourceArtifact=17181672422,stocks=names)
+              w=dict(p,mode="author_v2_monthly_sizing_proof",sourceRun=50212846337,sourceJob=154898702439,sourceSha="f80bbc78ce7f61c3926e659c53cda40eaec41a02",sessions=60,targetPercent=50,vol=.32)
+              d=dict(p,mode="author_v2_monthly_targets_only",stocks=names,verifiedSizing=dict(w,fullChain=True,checkpoints=True))
+              dates=(date(2026,11,30),date(2026,12,1))
+              check(s,w,d,*dates)
+              for delta in ({"execution":"2027-01-04"},{"mode":"unknown"},{"sourceJob":0},{"sessions":59},{"targetPercent":60}):
+                  try: check(s,dict(w,**delta),d,*dates)
+                  except (ValueError,KeyError): continue
+                  raise RuntimeError("invalid input accepted")
+              for bad in ({},dict(s,stocks=list(reversed(names)))):
+                  try: check(bad,w,d,*dates)
+                  except (ValueError,KeyError): continue
+                  raise RuntimeError("invalid selection accepted")
+              print("8 offline join fixtures passed")
+          PY
+          python "$RUNNER_TEMP/join.py"
+      - run: pip install cryptography
+      - name: Validate both encrypted proofs and accepted snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          for run in 50279619981 50288957302; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > "$run.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" > "$run-artifacts.json"
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          for (run,sha,id,kind) in [
+            (50279619981,"4e2e8dc84e2413f81759b7b5859292b60a3008d7",17218274164,"selection"),
+            (50288957302,"f7c7bd683576bff8e701e08881c826f750cf894d",17222799669,"sizing")]:
+              r=json.loads(Path(f"{run}.json").read_text())
+              assert r["id"]==run and r["head_sha"]==sha and r["conclusion"]=="success" and r["path"]==f".github/workflows/a-monthly-{kind}-proof.yml"
+              a=json.loads(Path(f"{run}-artifacts.json").read_text())["artifacts"]
+              assert len([x for x in a if x["id"]==id and x["name"]==f"smallcap-v2-{kind}-2026-12" and not x["expired"] and x["size_in_bytes"]>0])==1
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17218274164/zip" > selection.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17222799669/zip" > sizing.zip
+          python - <<'PY'
+          import base64 as b, json, os
+          from datetime import date
+          from hashlib import pbkdf2_hmac
+          from pathlib import Path
+          from zipfile import ZipFile
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from join import check
+          def read(raw):
+              e=json.loads(raw)
+              assert e["version"]==1 and e["iterations"]==600000
+              k=pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),b.b64decode(e["salt"]),600000,32)
+              return json.loads(AESGCM(k).decrypt(b.b64decode(e["iv"]),b.b64decode(e["ciphertext"]),None))
+          def artifact(name):
+              with ZipFile(name+".zip") as z:
+                  return read(z.read(f"smallcap-v2-{name}-2026-12.enc.json"))
+          try:
+              check(artifact("selection"),artifact("sizing"),read((Path(os.environ["GITHUB_WORKSPACE"])/"private-smallcap-v2-target.enc.json").read_bytes()),date(2026,11,30),date(2026,12,1))
+          except Exception:
+              raise SystemExit("protected joins did not validate") from None
+          print(json.dumps(dict(month="2026-12",matchedOrder=True,matchedSizing=True,publish=False)))
+          PY

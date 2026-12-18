@@ -9,7 +9,7 @@ import numpy as np
 from smallcap_v2_full_history_research import required,unseal
 from smallcap_v2_2024_minimal_research import shard
 from smallcap_v2_offline_audit import candidate,METRICS
-from smallcap_v2_financials import versions
+from smallcap_v2_financials import versions,financial_features
 from smallcap_v2_factors import FIVE
 from tushare_data_center import query
 LABELS={"income_vip":["NI","REV","TR","COST"],"balancesheet_vip":["ASSET","EQUITY"],"cashflow_vip":["OCF"],"fina_indicator_vip":["EX"]}
@@ -52,10 +52,28 @@ def main(root,year,rosters,year_artifact):
     output=[]
     for month,signal,group,code in work:
         totals=Counter(); fields=Counter()
+        low=(pd.Timestamp(signal)-pd.DateOffset(years=4,months=3)).strftime("%Y%m%d")
+        def same_window(rows):
+            return [x for x in rows if low<=x["period"]<signal]
+        tables=[{},{}]
+        for ep in sorted(METRICS):
+            key={"income_vip":"income","balancesheet_vip":"balance","cashflow_vip":"cash","fina_indicator_vip":"extra"}[ep]
+            for i,src in enumerate((batch,direct)):
+                tables[i][key]=pd.DataFrame(same_window(src.get((code,ep),[])),columns=[*LABELS[ep],"period","ann_date","f_ann_date","report_type"])
+        features={}
+        if all((code,ep) in direct for ep in METRICS):
+            a,b=[financial_features(t,signal,1e9) for t in tables]
+            for k in a:
+                if k=="BADsync":
+                    if a[k]!=b[k]:features[k]="changed_boolean"
+                elif np.isfinite(a[k]) and np.isfinite(b[k]):
+                    if not np.isclose(a[k],b[k],rtol=1e-10,atol=1e-10):features[k]="different_finite_value"
+                elif np.isfinite(a[k])!=np.isfinite(b[k]):features[k]="direct_only" if np.isfinite(b[k]) else "batch_only"
+            totals["actualFinancialFeaturesCompared"]=len(a)
         for ep in sorted(METRICS):
             if (code,ep) not in direct:continue
             for latest in (False,True):
-                a,b=[versions(pd.DataFrame(v),signal,latest,ep=="fina_indicator_vip") for v in (batch[(code,ep)],direct[(code,ep)])]
+                a,b=[versions(pd.DataFrame(same_window(v)),signal,latest,ep=="fina_indicator_vip") for v in (batch[(code,ep)],direct[(code,ep)])]
                 totals["endpointVersionComparisons"]+=1
                 for q in a.keys()|b.keys():
                     for field in set(a.get(q,{}))|set(b.get(q,{})):
@@ -67,9 +85,9 @@ def main(root,year,rosters,year_artifact):
                         elif np.isfinite(x)!=np.isfinite(y):
                             totals["directOnlyFinite" if np.isfinite(y) else "batchOnlyFinite"]+=1
                             fields[field]+=1
-        output.append({"month":month,"group":group,**dict(totals),"affectedFields":dict(fields)})
+        output.append({"month":month,"group":group,**dict(totals),"affectedFields":dict(fields),"actualFinancialFeatureDifferences":features})
     out={"year":year,"sampleIssuerMonths":len(work),"uniqueIssuerCount":len(names),"apiRequests":attempts,"successfulResponses":len(direct),"errors":dict(fail),"results":output,
-        "scope":"small selected and borderline as-of source comparison; no substitution or proof of author source equivalence"}
+        "scope":"same report-period window used by production; compare author financial feature inputs with the same positive capitalization scale; no substitution or source-equivalence claim"}
     Path(f"issuer-version-probe-{year}.json").write_text(json.dumps(out,allow_nan=False))
     print(json.dumps(out,allow_nan=False),flush=True)
     if not direct:raise RuntimeError("No successful issuer endpoint responses")

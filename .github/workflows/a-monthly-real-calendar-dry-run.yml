@@ -32,9 +32,9 @@ jobs:
           gh api repos/$GITHUB_REPOSITORY/actions/runs/50196079975/artifacts > "$RUNNER_TEMP/selection-artifacts.json"
           gh api repos/$GITHUB_REPOSITORY/actions/artifacts/17181672422/zip > "$RUNNER_TEMP/selection.zip"
           gh api repos/$GITHUB_REPOSITORY/actions/jobs/154898702439 > "$RUNNER_TEMP/sizing-job.json"
-          gh api repos/$GITHUB_REPOSITORY/actions/jobs/154898702439/logs > "$RUNNER_TEMP/sizing.log"
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/154898702439/logs" -o "$RUNNER_TEMP/sizing.log"
           python - <<'PY'
-          import base64 as b, json, os, math
+          import base64 as b, json, os, math, re
           from datetime import date, timedelta
           from pathlib import Path
           from hashlib import pbkdf2_hmac, sha256
@@ -80,7 +80,7 @@ jobs:
           j=json.loads((temp/"sizing-job.json").read_text())
           assert j["run_id"]==50212846337 and j["conclusion"]=="success"
           prefix='Z {"decemberFrozenFullAccountSizing":'
-          rows=[json.loads(l.split("Z ",1)[1])["decemberFrozenFullAccountSizing"] for l in (temp/"sizing.log").read_text().splitlines() if prefix in l]
+          rows=[json.loads(l.split("Z ",1)[1])["decemberFrozenFullAccountSizing"] for l in re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", (temp/"sizing.log").read_text()).splitlines() if prefix in l]
           assert len(rows)==1
           p=rows[0]
           assert p["signal"]==p["lastReturnClose"]==q["signal"] and p["sessions"]==60 and p["postSection32FullChainRecomputed"] is True and p["bothCheckpointNAVsMatch"] is True

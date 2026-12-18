@@ -1,0 +1,48 @@
+name: Verify December V2 deployed page while locked
+on:
+  push:
+    branches: [dot/a-dec-browser-current-main]
+    paths: ['.github/workflows/a-dec-production-locked-verify.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save playwright && npx playwright install chromium
+      - name: Check published page and encrypted envelope without credentials
+        run: |
+          set -eu
+          node - <<'JS'
+          const {chromium}=require("playwright");
+          const base="https://huashihao94-ux.github.io/us-market-workbench/";
+          (async()=>{
+            let response=[];
+            for(let i=0;i<30;i++){
+              try {
+                response=await Promise.all([
+                  fetch(base+"smallcap-observer.html?verified-deploy=96a80d61-"+i,{cache:"no-store",signal:AbortSignal.timeout(8000)}),
+                  fetch(base+"private-smallcap-v2-target.enc.json?verified-deploy=96a80d61-"+i,{cache:"no-store",signal:AbortSignal.timeout(8000)})
+                ]);
+                if(response.every(r=>r.ok)&&(await response[0].text()).includes('id="v2CurrentPublicStatus"'))break;
+              }catch{}
+              await new Promise(r=>setTimeout(r,7000));
+            }
+            if(!response.every(r=>r.ok))throw Error("Production responses unavailable");
+            const env=await response[1].json();
+            if(Object.keys(env).sort().join(",")!=="ciphertext,iterations,iv,salt,version"||env.iterations!==600000||!env.ciphertext)throw Error("Production snapshot schema mismatch");
+            const b=await chromium.launch({headless:true});
+            try {
+              const p=await b.newPage();
+              await p.goto(base+"smallcap-observer.html?verify-current-locked", {waitUntil:"domcontentloaded"});
+              const status=await p.locator("#v2CurrentPublicStatus").textContent({timeout:12000});
+              if(!status.includes("2026-11-30")||!status.includes("2026-12-01")||!status.includes("20 只目标股"))throw Error("Production dates or count mismatch");
+              if(await p.locator("#v2CurrentTargets").isVisible()||await p.locator("#v2CurrentList > li").count())throw Error("Locked DOM exposed names");
+              console.log(JSON.stringify({livePublicDatesVerified:true,livePublicCount:20,liveEnvelopeEncrypted:true,liveBrowserLocked:true}));
+            } finally {await b.close();}
+          })().catch(()=>{console.error("Production proof failed without disclosing any private outputs");process.exitCode=1;});
+          JS

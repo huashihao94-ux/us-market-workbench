@@ -1,0 +1,95 @@
+name: Smallcap V2 dated sizing proof regression
+on:
+  push:
+    branches: [dot/a-monthly-dry-run]
+    paths: ['.github/workflows/a-monthly-sizing-proof.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: a1a19698b7f7641af362b9fe1bfad45ad1e0de5a
+          path: tested-snapshot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: PYTHONPATH=scripts python -m unittest discover -s scripts -p test_smallcap_v2_dated_sizing.py -v
+      - run: pip install tushare cryptography six
+      - name: Check historical dates and protected snapshot without publishing
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/50212846337 > "$RUNNER_TEMP/sizing-run.json"
+          gh api repos/$GITHUB_REPOSITORY/actions/jobs/154898702439 > "$RUNNER_TEMP/sizing-job.json"
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/154898702439/logs" -o "$RUNNER_TEMP/sizing.log"
+          python - <<'PY'
+          import base64 as b, json, os, math, re
+          from datetime import date, timedelta
+          from pathlib import Path
+          from hashlib import pbkdf2_hmac, sha256
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          import tushare as ts
+          from smallcap_v2_monthly_guard import eligible_pair, check_candidate
+          from smallcap_v2_dated_sizing import build
+          f=date.fromisoformat
+          lo,hi=f("2026-10-30"),f("2026-12-01")
+          days=[lo+timedelta(days=i) for i in range((hi-lo).days+1)]
+          def compact(d): return d.strftime("%Y%m%d")
+          cal=ts.pro_api(os.environ["TUSHARE_TOKEN"]).trade_cal(exchange="SSE",start_date=compact(lo),end_date=compact(hi),fields="exchange,cal_date,is_open")
+          assert sorted(cal.cal_date.astype(str))==sorted(map(compact,days))
+          assert set(cal.exchange)=={"SSE"} and set(cal.is_open.astype(str))=={"0","1"}
+          sessions=[d for d in days if compact(d) in set(cal.loc[cal.is_open.astype(str)=="1","cal_date"].astype(str))]
+          e=json.loads(Path("tested-snapshot/private-smallcap-v2-target.enc.json").read_text())
+          assert e["version"]==1 and e["iterations"]==600000
+          key=pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),b.b64decode(e["salt"]),600000,32)
+          d=json.loads(AESGCM(key).decrypt(b.b64decode(e["iv"]),b.b64decode(e["ciphertext"]),None))
+          assert d["mode"]=="author_v2_monthly_targets_only"
+          s=d["verifiedSizing"]
+          assert s["version"]==1 and s["sourceRun"]==50212846337 and s["fullChain"] is True and s["checkpoints"] is True and s["sessions"]==60
+          assert math.isfinite(s["vol"]) and s["vol"]>0 and s["targetPercent"]==math.floor(max(.2,min(1,.15/s["vol"]))*10+.5)*10
+          def iso(x): return f(x).isoformat()
+          assert s["signal"]==d["signal"]==s["lastReturnClose"] and s["execution"]==d["execution"]
+          signal=f(d["signal"])
+          pair=eligible_pair(sessions,lo,hi,signal,hi,lo)
+          assert pair=={"signal":"2026-11-30","effective":"2026-12-01"}
+          assert check_candidate(pair,{"signal":iso(d["signal"]),"execution":iso(d["execution"]),"list_verified":len(d["stocks"])==len({x["code"] for x in d["stocks"]})==20,"target_verified":True,"names_count":len(d["stocks"]),"source_cutoff":iso(s["lastReturnClose"])})
+          assert eligible_pair(sessions,lo,hi,signal,hi,signal) is None
+          temp=Path(os.environ["RUNNER_TEMP"])
+          password=os.environ["WORKBENCH_DATA_KEY"].encode()
+          run=json.loads((temp/"sizing-run.json").read_text())
+          j=json.loads((temp/"sizing-job.json").read_text())
+          assert j["run_id"]==50212846337 and j["conclusion"]=="success"
+          prefix='Z {"decemberFrozenFullAccountSizing":'
+          rows=[json.loads(l.split("Z ",1)[1])["decemberFrozenFullAccountSizing"] for l in re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", (temp/"sizing.log").read_text()).splitlines() if prefix in l]
+          assert len(rows)==1
+          staged=build(pair,run,j,rows[0],(50212846337,"f80bbc78ce7f61c3926e659c53cda40eaec41a02",".github/workflows/smallcap-v2-dec-sizing-full-chain.yml",154898702439))
+          assert staged["targetPercent"]==s["targetPercent"] and math.isclose(staged["vol"],s["vol"])
+          salt,iv=os.urandom(16),os.urandom(12)
+          cipher=AESGCM(pbkdf2_hmac("sha256",password,salt,600000,32))
+          raw=json.dumps(staged,allow_nan=False,ensure_ascii=False).encode()
+          enc=lambda v:b.b64encode(v).decode()
+          out=dict(version=1,iterations=600000,salt=enc(salt),iv=enc(iv),ciphertext=enc(cipher.encrypt(iv,raw,None)))
+          target_file=temp/"smallcap-v2-sizing-2026-12.enc.json"
+          target_file.write_text(json.dumps(out))
+          restored=json.loads(target_file.read_text())
+          assert json.loads(cipher.decrypt(b.b64decode(restored["iv"]),b.b64decode(restored["ciphertext"]),None))==staged
+          print(json.dumps({"stagedEncrypted":True,"sizingProofMatched":True,"signal":pair["signal"],"effective":pair["effective"],"publish":False}))
+          print(json.dumps({"calendarSource":"Tushare trade_cal SSE","calendarDays":len(days),"pair":pair,"existingEncryptedSnapshotVerified":True,"sameSnapshotRepublishBlocked":True,"publish":False}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smallcap-v2-sizing-2026-12
+          path: ${{ runner.temp }}/smallcap-v2-sizing-2026-12.enc.json
+          if-no-files-found: error
+          retention-days: 3

@@ -1,0 +1,80 @@
+name: CIN protected planned-session relation
+on:
+  push:
+    branches: [dot/us-factor-cin-date]
+    paths:
+      - '.github/workflows/cin-planned-relation.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  review:
+    if: github.ref == 'refs/heads/dot/us-factor-cin-date'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - run: python -m unittest discover -s scripts -p 'test_sharadar_factor*.py'
+      - name: Restore the private replay and ticker archives already collected
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/factor-sec"
+          mkdir -p "$root"
+          restore_input() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion' | grep -Fx success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          restore_input 49364201139 factor-replay-identity-validation private-factor-replay.enc replay.enc
+          restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
+      - name: Count protected date relation only
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          umask 077
+          python - <<'PY'
+          import pathlib,os,datetime,json,re,duckdb
+          from sharadar_factor_sec_leads import cik_from_sec_url
+          from sharadar_private_read import restore,attach
+          try:
+              root=pathlib.Path(os.environ["RUNNER_TEMP"])/"factor-sec"
+              restore(root/"replay.enc",root/"replay.json")
+              rows=json.loads((root/"replay.json").read_text())["anomalyRecords"]
+              assert len(rows)==41 and sum(not r["entry_present"] for r in rows)==7
+              db=duckdb.connect()
+              attach(db,root,"tickers")
+              matches=[]
+              for r in rows:
+                  if r["entry_present"] or not re.fullmatch(r"CIN[0-9]*",r["ticker"]):
+                      continue
+                  ids={str(v.get("permaticker") or "").strip() for v in r["identities"]}-{""}
+                  if len(ids)!=1:
+                      continue
+                  meta=db.execute("""SELECT DISTINCT secfilings,try_cast(lastpricedate AS DATE) FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep') AND trim(permaticker)=? AND trim(ticker)=?""",[next(iter(ids)),r["ticker"]]).fetchall()
+                  ends={d for _,d in meta}
+                  if {cik_from_sec_url(u) for u,_ in meta}!={"0000899652"} or len(ends)!=1 or None in ends:
+                      continue
+                  matches.append(datetime.date.fromisoformat(r["entry_date"]))
+              assert len(matches)==1
+              e=matches[0]
+              close=datetime.date(2006,4,3)
+              suspension=datetime.date(2006,4,4)
+              print(json.dumps({"cinMatched":1,"plannedVsLegalClosure":"before" if e<close else "equal" if e==close else "after","plannedOnOrAfterReportedPHSuspension":e>=suspension,"acceptedRepairs":0}))
+          except Exception:
+              raise SystemExit("Protected CIN relation not verified") from None
+          PY
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/factor-sec"

@@ -1,0 +1,74 @@
+name: December V2 actual encrypted artifact current-page smoke
+on:
+  push:
+    branches: [dot/a-dec-browser-current-main]
+    paths: ['.github/workflows/a-dec-current-main-browser-smoke.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install cryptography
+      - run: npm install --no-save playwright && npx playwright install chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-existing-password-december-targets
+          run-id: 50186208186
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/input
+      - name: Encrypt model-output-only browser snapshot and run Chromium smoke
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cp "$RUNNER_TEMP/input/private-smallcap-v2-target.enc.json" .
+          python -m http.server 8765 --bind 127.0.0.1 > "$RUNNER_TEMP/browser-smoke-server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          sleep 1
+          node - <<'JS'
+          const {chromium}=require("playwright");
+          (async()=>{
+           const browser=await chromium.launch({headless:true});
+           try {
+             const page=await browser.newPage();
+             await page.goto("http://127.0.0.1:8765/smallcap-observer.html",{waitUntil:"domcontentloaded"});
+             const panel=page.locator("#v2CurrentTargets");
+             const n=()=>page.locator("#v2CurrentList > li").count();
+             if(await panel.isVisible()||await n())throw Error("locked content exposed");
+             if(!(await page.locator("#v2CurrentPublicStatus").textContent()).includes("20 只目标股"))throw Error("missing locked public status");
+             await page.locator("#password").fill(process.env.WORKBENCH_DATA_KEY);
+             await page.locator("#unlock").click();
+             await panel.waitFor({state:"visible"});
+             if(await n()!==20||!await page.locator("#listPanel").isVisible())throw Error("normal unlock broke new targets or observation");
+             await page.evaluate(()=>showV2Targets("invalid-smoke-key"));
+             await page.evaluate(()=>showV2Targets("invalid-test-password"));
+             if(await panel.isVisible()||await n())throw Error("wrong password revealed content");
+             await page.evaluate(p=>showV2Targets(p),process.env.WORKBENCH_DATA_KEY);
+             if(!await panel.isVisible()||await n()!==20)throw Error("valid password did not unlock 20 targets");
+             await page.evaluate(()=>showV2Targets("invalid-test-password"));
+             if(await panel.isVisible()||await n())throw Error("failed unlock retained prior content");
+             await page.route("**/private-smallcap-v2-target.enc.json", route=>route.fulfill({status:404,body:""}));
+             await page.evaluate(p=>showV2Targets(p),process.env.WORKBENCH_DATA_KEY);
+             if(await panel.isVisible()||await n())throw Error("missing snapshot populated names");
+             console.log(JSON.stringify({browserSmokePassed:7,secretPrinted:false}));
+           } finally { await browser.close(); }
+          })().catch(()=>{console.error("Fail-closed browser smoke did not pass");process.exitCode=1;});
+          JS
+          echo "ENCRYPTED_BROWSER_ENVELOPE=$(cat private-smallcap-v2-target.enc.json)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-existing-password-december-targets
+          path: private-smallcap-v2-target.enc.json
+          if-no-files-found: error

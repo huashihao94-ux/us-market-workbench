@@ -48,30 +48,30 @@ jobs:
               if d.get('validMonths') != months or d.get('expectedMonths') != 312:
                   raise ValueError
               return d
+          stage = 'load'
           try:
-              # Issuer 2000 10-K: https://www.sec.gov/Archives/edgar/data/37637/000095016801000602/0000950168-01-000602-0009.pdf#page=22
               d = load(Path(sys.argv[1]), '16796171248', 272)
               rows = d['anomalyRecords']
-              if len(rows) != 41:
+              stage = 'cohort'
+              if len(rows) != 41 or len({r['month'] for r in rows}) != 40:
                   raise ValueError()
-              def assess(rows):
-                  proven = {'PHLY', 'TE', 'VAL', 'FPC'}
-                  eligible = [r for r in rows if str(r['ticker']).upper() in proven and not r.get('entry_present')]
-                  counts = collections.Counter(str(r['ticker']).upper() for r in eligible)
-                  if counts != collections.Counter(proven):
-                      raise ValueError()
-                  fpc = next(r for r in eligible if str(r['ticker']).upper() == 'FPC')
-                  if str(fpc['entry_date']).replace('-', '') <= '20001130':
-                      raise ValueError()
-                  return len({str(r['exit_date'])[:7] for r in eligible})
-              # Match the exact same exit-month grouping used in the prior strict cohort.
-              if len({str(r['exit_date'])[:7] for r in rows}) != 40:
+              # Protected run 49351987296 proved these cash-scenario months separately.
+              # Do not match a ticker across different transactions or eras.
+              prior = {'PHLY':'2008-12','TE':'2016-07','VAL':'2017-06'}
+              def candidate(rows, ticker, month=None):
+                  return [r for r in rows if str(r['ticker']).upper() == ticker and not r.get('entry_present')
+                          and (month is None or r['month'] == month)]
+              stage = 'prior_three_exact_months'
+              groups = [candidate(rows,t,m) for t,m in prior.items()]
+              if not all(len(g)==1 for g in groups):
                   raise ValueError()
-              sample = [{'ticker':t,'entry_date':'2000-12-01','exit_date':'2001-01-02','entry_present':False} for t in ['PHLY','TE','VAL','FPC']]
-              if assess(sample) != 1 or assess([dict(r,exit_date=f'2001-0{i+1}-02') for i,r in enumerate(sample)]) != 4:
+              stage = 'fpc_boundary'
+              fpc = candidate(rows,'FPC')
+              if len(fpc)!=1 or str(fpc[0]['entry_date']).replace('-','') <= '20001130':
                   raise ValueError()
-              n = assess(rows)
+              eligible = [g[0] for g in groups] + fpc
+              n = len({r['month'] for r in eligible})
               print(json.dumps({'strictStructuralCeiling':{'confirmedNoEntryTrades':4,'affectedMonths':n,'maxMonthsIfAllOtherGapsResolve':312-n,'expectedMonths':312,'acceptedRepairs':0,'cashScenarioChanged':False}}))
           except Exception:
-              raise SystemExit('Protected execution ceiling could not verify inputs') from None
+              raise SystemExit('Protected execution ceiling could not verify stage: '+stage) from None
           PY

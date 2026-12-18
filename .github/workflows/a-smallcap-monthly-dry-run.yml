@@ -1,0 +1,13 @@
+name: Smallcap V2 monthly guard dry run
+on:
+  push:
+    branches: [dot/a-monthly-dry-run]
+    paths: ['.github/workflows/a-smallcap-monthly-dry-run.yml','scripts/smallcap_v2_monthly_guard.py']
+permissions:
+  contents: read
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python scripts/smallcap_v2_monthly_guard.py

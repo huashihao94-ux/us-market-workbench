@@ -51,6 +51,9 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <table><thead><tr><th>方案</th><th>年化收益</th><th>最大回撤</th><th>夏普</th></tr></thead><tbody><tr><th>连续满仓</th><td>28.83%</td><td>-49.38%</td><td>1.077</td></tr><tr><th>动态权重与仓位</th><td>22.58%</td><td>-35.49%</td><td>1.247</td></tr></tbody></table>
 <p>历史作者规则计算验收通过；核心代码及历史上市数量口径修正已合并主分支。作者原始供应商数据、逐月原始名单仍未能逐条证明一致，12月正式名单和仓位尚未验收，以上不代表实盘收益。</p>
 <p>与作者公布值对照：连续满仓年化 32.9%、最大回撤 -49.1%；动态方案年化 26.1%、最大回撤 -27.3%、夏普 1.38。当前动态方案年化低约3.52个百分点，最大回撤深约8.19个百分点。不能因历史规则验收通过而宣称差异已经消除。</p>
+<h3>当前合并回测的重点年份（区别于下方早期留档）</h3>
+<div style="overflow:auto"><table><thead><tr><th>年份</th><th>满仓收益</th><th>满仓最大回撤</th><th>动态仓位收益</th><th>动态仓位最大回撤</th></tr></thead><tbody><tr><th>2017</th><td>-8.43%</td><td>-21.63%</td><td>-11.28%</td><td>-20.28%</td></tr><tr><th>2018</th><td>-13.99%</td><td>-29.83%</td><td>-10.26%</td><td>-24.71%</td></tr><tr><th>2024</th><td>4.79%</td><td>-36.37%</td><td>16.21%</td><td>-15.55%</td></tr></tbody></table></div>
+<p>2024年1月目标仓位30%。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50079087625">同一合并连续账户逐年结果</a>。以上三年为完整自然年结果；全期指标采用作者结束日2026-11-27，不混用11-30。</p>
 <details open><summary>2017—2018年差异定位：四项定向核查</summary>
 <div style="overflow:auto"><table><thead><tr><th>方向及作者依据</th><th>实际核查结果</th><th>结论</th></tr></thead><tbody>
 <tr><th>股票池（§3.2）</th><td>历史上市数量包含市值缺失证券的分母修正已合并；2016—2018年36个月名单复算零变化。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50186250901">核验</a></td><td>已修复程序问题；不是这36个月名单差异的原因。</td></tr>

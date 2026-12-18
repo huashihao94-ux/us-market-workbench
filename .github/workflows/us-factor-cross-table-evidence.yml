@@ -1,0 +1,95 @@
+name: US factor cross-table exact session evidence
+on:
+  push:
+    branches: [dot/us-factor-cross-table-evidence]
+    paths: [.github/workflows/us-factor-cross-table-evidence.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'duckdb>=1.3,<2' cryptography
+      - name: Check exact uncovered sessions for unique historical identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          fetch() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            test "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion')" = success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          fetch 49364201139 factor-replay-identity-validation private-factor-replay.enc replay.enc
+          for t in stocks funds tickers; do
+            fetch 49108154412 "sharadar-encrypted-$t" "$t.enc" "$t.enc"
+          done
+          PYTHONPATH=scripts python - "$root" <<'PY'
+          import json,sys,duckdb
+          from pathlib import Path
+          from collections import Counter
+          from datetime import date
+          from sharadar_private_read import attach,restore
+          stage='start'
+          def run(root):
+              global stage
+              stage='restore-replay'
+              restore(root/'replay.enc',root/'replay.json')
+              data=json.loads((root/'replay.json').read_bytes())
+              stage='verify-replay-shape'
+              rows=data['anomalyRecords']
+              assert len(rows)==41 and data['validMonths']==272 and data['expectedMonths']==312
+              monthly=Counter(str(r['exit_date'])[:7] for r in rows)
+              scope=[r for r in rows if monthly[str(r['exit_date'])[:7]]==1]
+              assert len(scope)==39
+              d=duckdb.connect()
+              d.execute("SET threads=2")
+              for table in ('stocks','funds','tickers'):
+                  stage='restore-'+table
+                  attach(d,root,table)
+              counts=Counter()
+              d.execute("create temp table targets (rid int, ticker varchar, session date, leg varchar)")
+              todo=[]
+              for i,r in enumerate(scope):
+                  ids={str(x['permaticker']) for x in r.get('identities',[]) if x.get('permaticker')}
+                  if len(ids)!=1:
+                      counts['identityNotUnique']+=1
+                      continue
+                  pid=next(iter(ids))
+                  aliases=d.execute("select ticker from tickers where ticker is not null group by ticker having count(distinct cast(permaticker as varchar))=1 and min(cast(permaticker as varchar))=?",[pid]).fetchall()
+                  if not aliases:
+                      counts['noUniqueArchiveAlias']+=1
+                      continue
+                  for leg in ('entry','exit'):
+                      if r.get(leg+'_present'): continue
+                      day=date.fromisoformat(r[leg+'_date'])
+                      todo.extend((i,t,day,leg) for t, in aliases)
+                      counts['checked_'+leg]+=1
+              if not todo: raise ValueError()
+              d.executemany("insert into targets values (?,?,?,?)",todo)
+              for table in ('stocks','funds'):
+                  stage='query-'+table
+                  for leg,n in d.execute(f"""select leg,count(distinct rid) from targets p join {table} s
+                      on p.ticker=s.ticker and p.session=try_cast(s.date as date)
+                      where try_cast(s.closeunadj as double)>0 group by leg""").fetchall():
+                      counts[table+'_exact_positive_'+leg]=n
+              return dict(counts=counts,scope=len(scope),acceptedRepairs=0)
+          try:
+              print(json.dumps({'strictCrossTableExactSessions':run(Path(sys.argv[1]))}))
+          except Exception as exc:
+              raise SystemExit("Protected aggregate failed at " + stage + " (" + type(exc).__name__ + ")") from None
+          PY

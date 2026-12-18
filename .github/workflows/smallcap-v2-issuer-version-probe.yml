@@ -39,7 +39,7 @@ jobs:
           path: repaired
           run-id: 50072617240
           github-token: ${{ github.token }}
-      - name: Probe selected issuer actual reports via existing Tushare access
+      - name: Compare same-window actual financial features via existing Tushare access
         env:
           GH_TOKEN: ${{ github.token }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}

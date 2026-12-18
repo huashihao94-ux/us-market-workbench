@@ -1,0 +1,104 @@
+name: Smallcap V2 dated selection proof regression
+on:
+  push:
+    branches: [dot/a-monthly-dry-run]
+    paths: ['.github/workflows/a-monthly-selection-proof.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: a1a19698b7f7641af362b9fe1bfad45ad1e0de5a
+          path: tested-snapshot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install tushare cryptography six
+      - name: Check historical dates and protected snapshot without publishing
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          SIGNAL: '2026-11-30'
+          EFFECTIVE: '2026-12-01'
+          PYTHONPATH: scripts
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/50196079975/artifacts > "$RUNNER_TEMP/selection-artifacts.json"
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/17181672422/zip > "$RUNNER_TEMP/selection.zip"
+          python - <<'PY'
+          import base64 as b, json, os, math, re
+          from datetime import date, timedelta
+          from pathlib import Path
+          from hashlib import pbkdf2_hmac, sha256
+          from zipfile import ZipFile
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          import tushare as ts
+          from smallcap_v2_monthly_guard import eligible_pair, check_candidate
+          f=date.fromisoformat
+          signal,hi=f(os.environ["SIGNAL"]),f(os.environ["EFFECTIVE"])
+          assert signal < hi and (hi-signal).days <= 15 and signal.month != hi.month
+          month=hi.strftime("%Y-%m")
+          lo=signal-timedelta(days=31)
+          days=[lo+timedelta(days=i) for i in range((hi-lo).days+1)]
+          def compact(d): return d.strftime("%Y%m%d")
+          cal=ts.pro_api(os.environ["TUSHARE_TOKEN"]).trade_cal(exchange="SSE",start_date=compact(lo),end_date=compact(hi),fields="exchange,cal_date,is_open")
+          assert sorted(cal.cal_date.astype(str))==sorted(map(compact,days))
+          assert set(cal.exchange)=={"SSE"} and set(cal.is_open.astype(str))=={"0","1"}
+          sessions=[d for d in days if compact(d) in set(cal.loc[cal.is_open.astype(str)=="1","cal_date"].astype(str))]
+          e=json.loads(Path("tested-snapshot/private-smallcap-v2-target.enc.json").read_text())
+          assert e["version"]==1 and e["iterations"]==600000
+          key=pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),b.b64decode(e["salt"]),600000,32)
+          d=json.loads(AESGCM(key).decrypt(b.b64decode(e["iv"]),b.b64decode(e["ciphertext"]),None))
+          assert d["mode"]=="author_v2_monthly_targets_only"
+          pair=eligible_pair(sessions,lo,hi,signal,hi,lo)
+          assert pair=={"signal":signal.isoformat(),"effective":hi.isoformat()}
+          assert d["signal"]==pair["signal"] and d["execution"]==pair["effective"]
+          assert eligible_pair(sessions,lo,hi,signal,hi,signal) is None
+          temp=Path(os.environ["RUNNER_TEMP"])
+          a=[x for x in json.loads((temp/"selection-artifacts.json").read_text())["artifacts"] if x["id"]==17181672422 and x["name"]=="encrypted-december-2026-author-v2-target" and not x["expired"]]
+          assert len(a)==1
+          with ZipFile(temp/"selection.zip") as z:
+              blob=z.read("dec2026-author-v2-target.enc")
+          password=os.environ["WORKBENCH_DATA_KEY"].encode()
+          q=json.loads(AESGCM(sha256(password).digest()).decrypt(blob[:12],blob[12:],b"v2-year-signal-v1"))
+          assert q["mode"]=="author_v2_monthly_target_preview" and q["previousTargetsSameOrder"] is True and q["icMonths"]==12 and q["usedAuthorFallback"] is False
+          assert q["signal"]==d["signal"] and q["execution"]==d["execution"]
+          picks=[dict(rank=v["rank"],code=v["code"],name=v["name"]) for v in q["stocks"]]
+          assert [v["rank"] for v in picks]==list(range(1,21))
+          assert picks==[{k:v[k] for k in ("rank","code","name")} for v in d["stocks"]]
+          assert j["run_id"]==50212846337 and j["conclusion"]=="success"
+          prefix='Z {"decemberFrozenFullAccountSizing":'
+          rows=[json.loads(l.split("Z ",1)[1])["decemberFrozenFullAccountSizing"] for l in re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", (temp/"sizing.log").read_text()).splitlines() if prefix in l]
+          assert len(rows)==1
+          p=rows[0]
+          assert p["signal"]==p["lastReturnClose"]==q["signal"] and p["sessions"]==60 and p["postSection32FullChainRecomputed"] is True and p["bothCheckpointNAVsMatch"] is True
+          vol=p["annualizedVolatility"]
+          assert math.isfinite(vol) and vol>0
+          target=math.floor(max(.2,min(1,.15/vol))*10+.5)*10
+          assert target==s["targetPercent"] and math.isclose(vol,s["vol"]) and math.isclose(target,p["target"]*100)
+          staged=dict(mode="author_v2_monthly_targets_only",signal=q["signal"],execution=q["execution"],stocks=picks,verifiedSizing=dict(version=1,sourceRun=j["run_id"],signal=q["signal"],execution=q["execution"],lastReturnClose=p["lastReturnClose"],sessions=60,fullChain=True,checkpoints=True,vol=vol,targetPercent=target))
+          salt,iv=os.urandom(16),os.urandom(12)
+          cipher=AESGCM(pbkdf2_hmac("sha256",password,salt,600000,32))
+          raw=json.dumps(staged,allow_nan=False,ensure_ascii=False).encode()
+          enc=lambda v:b.b64encode(v).decode()
+          out=dict(version=1,iterations=600000,salt=enc(salt),iv=enc(iv),ciphertext=enc(cipher.encrypt(iv,raw,None)))
+          target_file=temp/("smallcap-v2-selection-"+month+".enc.json")
+          target_file.write_text(json.dumps(out))
+          restored=json.loads(target_file.read_text())
+          assert json.loads(cipher.decrypt(b.b64decode(restored["iv"]),b.b64decode(restored["ciphertext"]),None))==staged
+          print(json.dumps({"month":month,"selectionProofMatched":True,"same20AndOrder":True,"encryptedRoundTrip":True,"publish":False}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smallcap-v2-selection-2026-12
+          path: ${{ runner.temp }}/smallcap-v2-selection-2026-12.enc.json
+          if-no-files-found: error
+          retention-days: 3

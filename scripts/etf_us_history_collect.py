@@ -28,9 +28,9 @@ def get(s,url,p):
             if i==3:raise DataError("network_retry_exhausted")
             time.sleep(5*(i+1))
     raise DataError("retry_exhausted")
-def bars(s,syms,end,adj):
+def bars(s,syms,end,adj,start=START):
     result={t:{} for t in syms}
-    p=dict(symbols=",".join(syms),timeframe="1Day",start=START,
+    p=dict(symbols=",".join(syms),timeframe="1Day",start=start,
            end=min(dt.datetime.combine(dt.date.fromisoformat(end),dt.time(23,59,59),NY),dt.datetime.now(NY)-dt.timedelta(minutes=30)).isoformat(),
            feed="sip",adjustment=adj,limit=10000,sort="asc")
     seen=set()
@@ -40,13 +40,13 @@ def bars(s,syms,end,adj):
             if t not in result:raise DataError("unexpected_symbol")
             for b in items:
                 day=dt.datetime.fromisoformat(b["t"].replace("Z","+00:00")).astimezone(NY).date().isoformat()
-                if day in result[t] or not START<=day<=end or not positive(b["c"]):raise DataError("invalid_bar")
+                if day in result[t] or not start<=day<=end or not positive(b["c"]):raise DataError("invalid_bar")
                 if adj=="raw":
-                    # A valid close may coexist with an unavailable VWAP. Preserve
-                    # the price, record unknown turnover as NULL (not zero).
+                    # Guide §2/3: unadjusted closing price times traded shares.
+                    # Do not mix the legacy VWAP-based amount with this series.
                     try:
-                        v=float(b["v"]);vw=float(b["vw"])
-                        amount=v*vw if math.isfinite(v) and v>=0 and positive(vw) else None
+                        v=float(b["v"]);close=float(b["c"])
+                        amount=v*close if math.isfinite(v) and v>=0 and positive(close) else None
                     except (ValueError,TypeError,KeyError):amount=None
                     result[t][day]=(float(b["c"]),amount)
                 else:result[t][day]=float(b["c"])
@@ -64,8 +64,10 @@ CREATE TABLE IF NOT EXISTS calendar(d TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS coverage(t TEXT PRIMARY KEY,first TEXT,last TEXT,rows INTEGER,state TEXT,checked TEXT);
 CREATE TABLE IF NOT EXISTS attempts(t TEXT PRIMARY KEY,day TEXT,state TEXT);
 CREATE TABLE IF NOT EXISTS repair_attempts(t TEXT PRIMARY KEY,attempted_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS author_turnover(t TEXT,d TEXT,amount REAL,PRIMARY KEY(t,d));
+CREATE TABLE IF NOT EXISTS author_turnover_checks(t TEXT PRIMARY KEY,day TEXT NOT NULL);
 """)
-    rep=dict(state="partial",source="Alpaca SIP all-adjusted / raw VWAP x volume; Tushare ETF catalog",checkedAt=dt.datetime.now(dt.timezone.utc).isoformat(),rawDataPublished=False,dashboardReady=False,ordersSubmitted=False,errors={})
+    rep=dict(state="partial",source="Alpaca SIP all-adjusted; separate author raw close x volume; Tushare ETF catalog",checkedAt=dt.datetime.now(dt.timezone.utc).isoformat(),rawDataPublished=False,dashboardReady=False,ordersSubmitted=False,errors={})
     syms={}
     dates=[]
     n=0
@@ -96,7 +98,7 @@ CREATE TABLE IF NOT EXISTS repair_attempts(t TEXT PRIMARY KEY,attempted_at TEXT 
                 if not re.fullmatch(r"\d{8}",listed):continue
                 listed=dt.datetime.strptime(listed,"%Y%m%d").date().isoformat()
                 if listed<=end:found[t]=(listed,json.dumps(r,ensure_ascii=False,default=str))
-            if not set(BASE).issubset(found) or len(found)<1000:raise DataError("catalog_baseline_missing")
+            if not {"SPY","BIL"}.issubset(found) or len(found)<1000:raise DataError("catalog_baseline_missing")
             with db:
                 db.execute("DELETE FROM catalog")
                 db.executemany("INSERT INTO catalog VALUES(?,?,?)",[(t,*v) for t,v in found.items()])
@@ -104,31 +106,47 @@ CREATE TABLE IF NOT EXISTS repair_attempts(t TEXT PRIMARY KEY,attempted_at TEXT 
         except Exception as e:
             rep["catalogState"]="cached";rep["catalogError"]=safe(e)
         syms=dict(db.execute("SELECT t,listed FROM catalog"))
-        if not set(BASE).issubset(syms):raise DataError("no_valid_catalog")
+        if not {"SPY","BIL"}.issubset(syms):raise DataError("no_valid_catalog")
         with db:
             db.execute("DELETE FROM calendar")
             db.executemany("INSERT INTO calendar VALUES(?)",[(d,) for d in dates])
         cov={t:(last,state) for t,last,state in db.execute("SELECT t,last,state FROM coverage")}
         attempted={t:day for t,day in db.execute("SELECT t,day FROM attempts")}
-        # First fill new symbols, then refresh oldest complete histories. Skip
-        # repeated failures on the same date only, so one missing symbol cannot block.
-        todo=[t for t in syms if attempted.get(t)!=end and (t not in cov or cov[t][0]!=end or cov[t][1]!="complete")]
-        todo.sort(key=lambda t:(0 if t in BASE else 1,0 if t not in cov else 1,cov.get(t,("",))[0],t))
-        # A failed or gapped symbol must not be frozen until the next market session.
-        # Allow a bounded repair batch per run, at most once per symbol per 24h.
-        # Also revisit known missing turnover even when its price calendar is complete.
-        retry_cutoff=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=24)).isoformat()
-        repair_at=dict(db.execute("SELECT t,attempted_at FROM repair_attempts"))
-        missing_amount={t:n for t,n in db.execute("SELECT t,COUNT(*) FROM daily WHERE amount IS NULL GROUP BY t")}
-        fresh=set(todo)
-        retry=[t for t in syms if t not in fresh and (t not in cov or cov[t][0]!=end or cov[t][1]!="complete" or missing_amount.get(t,0)>0) and repair_at.get(t,"")<retry_cutoff]
-        retry.sort(key=lambda t:(0 if t not in cov else 1 if cov[t][1]!="complete" else 2,repair_at.get(t,""),-missing_amount.get(t,0),t))
-        # Only use spare capacity; no impact on new-symbol or new-session collection.
-        repair=retry[:max(0,BATCH*GROUPS-len(todo))]
-        todo.extend(repair)
-        repair_set=set(repair)
-        rep.update(freshQueueProducts=len(fresh),repairEligibleProducts=len(retry),repairQueuedProducts=len(repair),repairAttemptedProducts=0,turnoverRowsRecovered=0)
-        print("US queues: fresh",len(fresh),"repair eligible",len(retry),"repair queued",len(repair),flush=True)
+        # Original §3: still-active ETF, earliest price at least three calendar
+        # years before T, recent liquidity only. Listing date is used only to
+        # safely skip products listed later; actual first-price is audited below.
+        td=dt.date.fromisoformat(end)
+        try: minimum=td.replace(year=td.year-3).isoformat()
+        except ValueError: minimum=td.replace(year=td.year-3,day=28).isoformat()
+        scope=[t for t in syms if t in BASE or syms[t]<=minimum]
+        recent_start=(td-dt.timedelta(days=91)).isoformat()
+        checked=dict(db.execute("SELECT t,day FROM author_turnover_checks"))
+        recent=[t for t in scope if checked.get(t)!=end]
+        recent.sort(key=lambda t:(t not in BASE,t))
+        rep.update(liquidityScopeProducts=len(scope),liquidityRefreshQueued=len(recent),liquidityRefreshAttempted=0)
+        for j in range(0,len(recent),BATCH):
+            group=recent[j:j+BATCH]
+            try: current=bars(sess,group,end,"raw",recent_start)
+            except Exception as e:
+                cat=safe(e);rep["errors"][cat]=rep["errors"].get(cat,0)+1
+                print("Author 91-day turnover request interrupted:",cat,flush=True);break
+            with db:
+                for t in group:
+                    db.executemany("INSERT OR REPLACE INTO author_turnover VALUES(?,?,?)",[(t,d,v[1]) for d,v in current[t].items()])
+                    # A successful empty response means no actual observations;
+                    # report it, never invent a value or repeatedly re-fetch history.
+                    db.execute("INSERT OR REPLACE INTO author_turnover_checks VALUES(?,?)",(t,end))
+            rep["liquidityRefreshAttempted"]+=len(group)
+        # Only refresh missing/stale prices for the relevant universe; an old
+        # calendar gap is not a failed author window and never triggers a blind retry.
+        liquidity=dict(db.execute("SELECT t,AVG(amount) FROM author_turnover WHERE d>? GROUP BY t",(recent_start,)))
+        checked=dict(db.execute("SELECT t,day FROM author_turnover_checks"))
+        scope=[t for t in scope if t in BASE or checked.get(t)==end and (liquidity.get(t) or 0)>=1000000]
+        stale_cut=(td-dt.timedelta(days=5)).isoformat()
+        todo=[t for t in scope if attempted.get(t)!=end and (t not in cov or not cov[t][0] or cov[t][0]<(end if t in BASE else stale_cut))]
+        todo.sort(key=lambda t:(t not in BASE,t in cov,cov.get(t,("",))[0] or "",t))
+        repair_set=set()
+        rep.update(freshQueueProducts=len(todo),repairEligibleProducts=0,repairQueuedProducts=0,repairAttemptedProducts=0,turnoverRowsRecovered=0)
         for i in range(0,min(len(todo),BATCH*GROUPS),BATCH):
             group=todo[i:i+BATCH]
             retrying=[t for t in group if t in repair_set]
@@ -153,6 +171,9 @@ CREATE TABLE IF NOT EXISTS repair_attempts(t TEXT PRIMARY KEY,attempted_at TEXT 
                     with db:db.execute("INSERT OR REPLACE INTO attempts VALUES(?,?,?)",(t,end,state))
                     continue
                 state="complete" if set(r)==expected else "gaps"
+                with db:
+                    db.executemany("INSERT OR REPLACE INTO author_turnover VALUES(?,?,?)",[(t,d,v[1]) for d,v in r.items() if d>recent_start])
+
                 # Preserve an already authenticated turnover value if the new
                 # response omits it and the raw close is unchanged. Never infer
                 # missing amounts from adjacent dates or an adjusted price.
@@ -181,8 +202,11 @@ CREATE TABLE IF NOT EXISTS repair_attempts(t TEXT PRIMARY KEY,attempted_at TEXT 
         rep["activeCatalogPriceRows"]=sum(r[3] for r in rows)
         rep["missingTurnoverRows"]=db.execute("SELECT COUNT(*) FROM daily WHERE amount IS NULL").fetchone()[0]
         rep.update(expectedProducts=len(syms),collectedProducts=len(rows),completeCalendarProducts=sum(r[4]=="complete" and r[2]==latest for r in rows),productsThroughLatest=sum(r[2]==latest for r in rows),priceRows=rep["archivePriceRows"],latestExpectedSession=latest,calendarSessions=len(dates),newlyPersistedProducts=n,historyStart=START,benchmarks=[{"code":t,"status":next((dict(first=r[1],last=r[2],rows=r[3],state=r[4]) for r in rows if r[0]==t),None)} for t in BASE])
-        if syms and rep["completeCalendarProducts"]==len(syms):rep["state"]="history_complete"
+        rep["authorLiquidityChecksAtLatest"]=db.execute("SELECT COUNT(*) FROM author_turnover_checks WHERE day=?",(latest,)).fetchone()[0] if latest else 0
+        rep["authorTurnoverRowsRecent"]=db.execute("SELECT COUNT(*) FROM author_turnover WHERE d>? AND amount IS NOT NULL",((dt.date.fromisoformat(latest)-dt.timedelta(days=91)).isoformat(),)).fetchone()[0] if latest else 0
+        rep["state"]="archive_acquired_not_author_window_validated"
         db.commit();db.close()
         (ROOT/"etf-us-history-status.json").write_text(json.dumps(rep,indent=2,ensure_ascii=False))
         print("US coverage:",rep["collectedProducts"],"/",rep["expectedProducts"],"records:",rep["priceRows"],flush=True)
 if __name__=="__main__":main()
+

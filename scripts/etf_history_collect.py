@@ -100,7 +100,12 @@ def a_batch(start="20180801",limit=6000):
     now=dt.datetime.now(ZoneInfo("Asia/Shanghai"))
     cutoff=(now.date() if (now.hour,now.minute)>=(20,42) else now.date()-dt.timedelta(days=1)).strftime("%Y%m%d")
     fields="ts_code,csname,extname,cname,index_code,index_name,list_date,list_status,exchange"
-    info=query("etf_basic",fields,list_status="L")
+    try:
+        # Classification uses manager and fund category, as specified in §5.
+        info=query("etf_basic",fields+",mgr_name,etf_type",list_status="L")
+        info["fund_type"]=info["etf_type"]
+    except Exception:
+        info=query("etf_basic",fields,list_status="L")
     if info.empty or len(info)>=5000 or info.ts_code.duplicated().any():raise ValueError("catalog")
     info=info[info.exchange.isin(["SH","SZ"]) & (info.list_status.astype(str)=="L") & (info.list_date.astype(str)<=cutoff)]
     # Original AETF guide section 5: names must denote ETFs, not LOFs or feeder funds.
@@ -132,7 +137,15 @@ def a_batch(start="20180801",limit=6000):
     # Reserve half the batch for oldest unresolved dates, avoiding repeated recent-date starvation.
     ranked=sorted(pending,key=lambda d:(retries.get(d,0),d))
     recent=sorted(pending,key=lambda d:(retries.get(d,0),-int(d)))
-    queue=list(dict.fromkeys(ranked[:max(1,limit//2)]+recent+ranked)) if pending else list(reversed(days[-5:]))
+    # Author §7: historical per-product holes are isolated by the continuous
+    # suffix. Revisit new dates plus the recent correction window, not old
+    # failed sessions forever. Protect the fixed reference's required 1-year tail.
+    recent_cut=(dt.datetime.strptime(end,"%Y%m%d").date()-dt.timedelta(days=14)).strftime("%Y%m%d")
+    base_cut=(dt.datetime.strptime(end,"%Y%m%d").date()-dt.timedelta(days=367)).strftime("%Y%m%d")
+    base_days={d for d, in db.execute("SELECT d FROM daily WHERE m='A' AND t='512890.SH' AND close>0 AND factor>0")}
+    need_base={d for d in days if d>=base_cut and d not in base_days}
+    queue=list(dict.fromkeys([end]+[d for d in recent if d>=recent_cut or d in need_base or retries.get(d,0)==0]))
+    if not pending:queue=list(reversed(days[-5:]))
     db.executescript("""
     CREATE TABLE IF NOT EXISTS etf_pending_factor(t TEXT,d TEXT,close REAL,amount REAL,PRIMARY KEY(t,d));
     CREATE TABLE IF NOT EXISTS etf_factor_cache(t TEXT,d TEXT,factor REAL,PRIMARY KEY(t,d));
@@ -148,7 +161,8 @@ def a_batch(start="20180801",limit=6000):
     repair_queue=list(db.execute("""SELECT p.t,COUNT(*) FROM etf_pending_factor p
         LEFT JOIN etf_factor_retry r ON p.t=r.t
         WHERE EXISTS (SELECT 1 FROM catalog c WHERE c.m='A' AND c.t=p.t)
-        GROUP BY p.t ORDER BY COALESCE(MAX(r.attempted),''),COUNT(*) DESC LIMIT 100"""))
+          AND (p.d>=? OR (p.t='512890.SH' AND p.d>=?))
+        GROUP BY p.t ORDER BY COALESCE(MAX(r.attempted),''),COUNT(*) DESC LIMIT 100""",(recent_cut,base_cut)))
     for code,_ in repair_queue:
         if time.monotonic()-started>550:break
         try:
@@ -219,32 +233,38 @@ def a_batch(start="20180801",limit=6000):
             # Reject missing adjustments for in-scope products. Non-ETF rows
             # returned by the general fund endpoint must not block ETF ingestion.
             relevant=j[j.ts_code.isin(codes)]
-            valid=(j.close>0)&(j.adj_factor>0)&(j.amount>=0)&j[["close","amount","adj_factor"]].apply(lambda x:x.map(math.isfinite)).all(axis=1)
+            # Missing amount is permitted by §7: skip it in recent liquidity.
+            # Missing price/factor is *not* filled; retain it as a catalog gap.
+            j.loc[~((j.amount>=0)&j.amount.map(math.isfinite)),"amount"]=float("nan")
+            valid=(j.close>0)&(j.adj_factor>0)&j[["close","adj_factor"]].apply(lambda x:x.map(math.isfinite)).all(axis=1)
+            def amount_yuan(x):
+                return float(x)*1000 if pd.notna(x) else None
             # Preserve all validated rows before enforcing whole-session completeness.
             # Persist raw observations with missing exact factors in a separate queue.
             bad=relevant[~valid.loc[relevant.index]]
-            raw_ok=(bad.close>0)&(bad.amount>=0)&bad[["close","amount"]].apply(lambda x:x.map(math.isfinite)).all(axis=1)
+            raw_ok=(bad.close>0)&bad.close.map(math.isfinite)
             pending=bad[raw_ok&~((bad.adj_factor>0)&bad.adj_factor.map(math.isfinite))]
             accepted=j[valid]
             with db:
-                db.executemany("INSERT OR REPLACE INTO daily VALUES(?,?,?,?,?,?)",[("A",str(x.ts_code),day,float(x.close),float(x.amount)*1000,float(x.adj_factor)) for x in accepted.itertuples()])
-                db.executemany("INSERT OR REPLACE INTO etf_pending_factor VALUES(?,?,?,?)",[(str(x.ts_code),day,float(x.close),float(x.amount)*1000) for x in pending.itertuples()])
+                db.executemany("INSERT INTO daily VALUES(?,?,?,?,?,?) ON CONFLICT(m,t,d) DO UPDATE SET close=excluded.close,factor=excluded.factor,amount=CASE WHEN excluded.amount IS NULL AND excluded.close=daily.close THEN daily.amount ELSE excluded.amount END",[("A",str(x.ts_code),day,float(x.close),amount_yuan(x.amount),float(x.adj_factor)) for x in accepted.itertuples()])
+                db.executemany("INSERT OR REPLACE INTO etf_pending_factor VALUES(?,?,?,?)",[(str(x.ts_code),day,float(x.close),amount_yuan(x.amount)) for x in pending.itertuples()])
                 db.executemany("DELETE FROM etf_pending_factor WHERE t=? AND d=?",[(str(x.ts_code),day) for x in accepted.itertuples()])
             if not bad.empty:
                 partial_days+=1
                 print("A ETF partial session saved:",day,"valid",len(accepted),"invalid",len(bad),"queued factor rows",len(pending),flush=True)
-                raise ValueError("missing ETF adjustment")
+                # Per-product gaps are permitted. The successful, non-truncated
+                # batch is distinct from whether each product has a valid price.
             j=accepted
             if j.empty:raise ValueError("empty valid join")
             have=set(j.ts_code.astype(str))
-            if not {c for c in required if listed[c]<=day}.issubset(have):raise ValueError("missing baseline")
+            if listed["512890.SH"]<=day and "512890.SH" not in have:raise ValueError("missing baseline")
             # Guard against a silently partial provider result by comparing with
             # every previously saved in-scope row for the same session.
             previous={t for (t,) in db.execute("SELECT t FROM daily WHERE m='A' AND d=?",(day,))}
             if (previous&codes)-have:raise ValueError("regression")
-            data=[("A",str(r.ts_code),day,float(r.close),float(r.amount)*1000,float(r.adj_factor)) for r in j.itertuples()]
+            data=[("A",str(r.ts_code),day,float(r.close),amount_yuan(r.amount),float(r.adj_factor)) for r in j.itertuples()]
             with db:
-                db.executemany("INSERT OR REPLACE INTO daily VALUES(?,?,?,?,?,?)",data)
+                db.executemany("INSERT INTO daily VALUES(?,?,?,?,?,?) ON CONFLICT(m,t,d) DO UPDATE SET close=excluded.close,factor=excluded.factor,amount=CASE WHEN excluded.amount IS NULL AND excluded.close=daily.close THEN daily.amount ELSE excluded.amount END",data)
                 db.execute("INSERT OR REPLACE INTO etf_batch_dates VALUES('A',?,?,?)",(day,len(data),dt.datetime.now(dt.timezone.utc).isoformat()))
             with db:
                 db.execute("DELETE FROM etf_batch_retry WHERE d=?",(day,))
@@ -305,3 +325,4 @@ try:
 finally:
     db.commit();db.close()
     (root/"etf-history-status.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+

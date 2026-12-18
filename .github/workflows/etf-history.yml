@@ -6,6 +6,9 @@ on:
     paths:
       - 'scripts/etf_history_collect.py'
       - '.github/workflows/etf-history.yml'
+      - 'scripts/etf_author_windows.py'
+      - 'scripts/etf_us_classification.py'
+      - 'scripts/test_etf_author_windows.py'
   schedule:
     - cron: '23 0,4,8,12,16,20 * * *' # six batches daily, including weekends
 permissions:
@@ -24,6 +27,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install tushare six pandas numpy cryptography
+      - name: Verify author-window rules
+        run: python scripts/test_etf_author_windows.py
       - name: Restore last authenticated encrypted ETF archive
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,6 +57,8 @@ jobs:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           ETF_BATCH_DAYS: '6000'
         run: python -u scripts/etf_history_collect.py
+      - name: Build actual author-defined ETF windows inside private archive
+        run: python -u scripts/etf_author_windows.py A "$RUNNER_TEMP/etf-history.sqlite" "$RUNNER_TEMP/etf-history-status.json"
       - name: Encrypt private database before upload
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
@@ -108,3 +115,4 @@ jobs:
       - name: Remove plaintext files
         if: always()
         run: rm -f "$RUNNER_TEMP"/etf-history.sqlite*
+

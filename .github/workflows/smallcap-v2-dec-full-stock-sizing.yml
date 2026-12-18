@@ -1,0 +1,110 @@
+name: December 2026 frozen full account sizing audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-dec-full-stock-sizing]
+    paths:
+      - '.github/workflows/smallcap-v2-dec-full-stock-sizing.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  continuous:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - name: Wait for already-running targeted year artifacts to complete
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 100); do
+            result=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/50072617240" --jq '[.status,.conclusion] | @tsv')
+            if [[ "$result" == $'completed\tsuccess' ]]; then exit 0; fi
+            if [[ "$result" == completed* ]]; then echo "$result"; exit 1; fi
+            sleep 20
+          done
+          echo "Targeted year run has not completed"; exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          path: inputs
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: yearly
+          merge-multiple: true
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: repaired
+          merge-multiple: true
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+      - name: Merge all 14 years with three newly recomputed years
+        run: |
+          set -euo pipefail
+          for year in 2017 2018 2024; do
+            test -s repaired/year-$year.enc
+            cp repaired/year-$year.enc yearly/year-$year.enc
+          done
+          for year in $(seq 2013 2026); do test -s yearly/year-$year.enc; done
+      - name: Replay only frozen full-stock account to December signal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          cp inputs/source-inventory.tsv "$root/inventory"
+          for kind in market execution; do
+            for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+              if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+              restore_named "$kind" "$part"
+            done
+          done
+          PYTHONPATH=scripts python -u - "$root" <<'PY'
+          import json,sys,math
+          from pathlib import Path
+          from smallcap_v2_account import replay_full_stock,target_exposure
+          import smallcap_v2_full_history_research as h
+          def only_full(sessions,plans):
+              _,full=replay_full_stock(sessions,plans)
+              assert full[-1]["date"]=="20261130" and len(full)==3139
+              assert all(a["date"]<b["date"] for a,b in zip(full,full[1:]))
+              assert math.isclose(full[-1]["nav"]/full[0]["nav"]-1,26.121167751019133,abs_tol=1e-9)
+              assert math.isclose(full[-2]["nav"]/full[0]["nav"]-1,25.280300946107754,abs_tol=1e-9)
+              tail=full[-60:]
+              returns=[r["dailyReturn"] for r in tail]
+              assert len(returns)==60 and all(math.isfinite(r) for r in returns)
+              assert all(math.isclose(r,full[i]["nav"]/full[i-1]["nav"]-1,abs_tol=1e-12) for i,r in enumerate(returns,len(full)-60))
+              target,vol=target_exposure(returns)
+              print(json.dumps({"decemberFrozenFullAccountSizing":{"signal":"20261130","firstReturnClose":tail[0]["date"],"lastReturnClose":tail[-1]["date"],"sessions":len(tail),"annualizedVolatility":vol,"target":target,"bothCheckpointNAVsMatch":True,"frozenPriorAcceptanceSource":50079087625,"postSection32FullChainEquivalenceVerified":False,"productionChanged":False}},allow_nan=False),flush=True)
+              raise SystemExit(0)
+          h.replay_both=only_full
+          h.replay(Path(sys.argv[1]),Path("yearly"))
+          raise RuntimeError("sizing proof not reached")
+          PY

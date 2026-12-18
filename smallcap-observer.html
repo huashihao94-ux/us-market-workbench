@@ -49,14 +49,23 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <section class="panel" id="v2-author-acceptance-20261218"><h2>V2 作者规则 · 历史验收通过（2026-12-18）</h2>
 <p>2014-01-02 至 2026-11-27：155个月、3,137个交易日；155个月的动态权重20股名单均通过核验，17项程序测试通过。作者允许的缺失处理不作为失败，不另设全库100%门槛。</p>
 <table><thead><tr><th>方案</th><th>年化收益</th><th>最大回撤</th><th>夏普</th></tr></thead><tbody><tr><th>连续满仓</th><td>28.83%</td><td>-49.38%</td><td>1.077</td></tr><tr><th>动态权重与仓位</th><td>22.58%</td><td>-35.49%</td><td>1.247</td></tr></tbody></table>
-<p>历史验收已通过，但作者原始数据及名单未能逐条证明一致，生产选股代码整合与12月实时名单仍待核验。本结果不代表实盘收益。</p>
+<p>历史作者规则计算验收通过；核心代码及历史上市数量口径修正已合并主分支。作者原始供应商数据、逐月原始名单仍未能逐条证明一致，12月正式名单和仓位尚未验收，以上不代表实盘收益。</p>
+<p>与作者公布值对照：连续满仓年化 32.9%、最大回撤 -49.1%；动态方案年化 26.1%、最大回撤 -27.3%、夏普 1.38。当前动态方案年化低约3.52个百分点，最大回撤深约8.19个百分点。不能因历史规则验收通过而宣称差异已经消除。</p>
+<details open><summary>2017—2018年差异定位：四项定向核查</summary>
+<div style="overflow:auto"><table><thead><tr><th>方向及作者依据</th><th>实际核查结果</th><th>结论</th></tr></thead><tbody>
+<tr><th>股票池（§3.2）</th><td>历史上市数量包含市值缺失证券的分母修正已合并；2016—2018年36个月名单复算零变化。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50186250901">核验</a></td><td>已修复程序问题；不是这36个月名单差异的原因。</td></tr>
+<tr><th>残差动量、IC权重（§8—9）</th><td>36个月修正对照未见名单变化；仓位计算27个月独立核对。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50180950932">核验</a></td><td>定向测试完成；作者原始行情、行业因子与逐月权重缺少逐条对照证据。</td></tr>
+<tr><th>真实成交及回撤（§12.4）</th><td>461交易日，1,318笔动态成交按记录交易限制核对；该区间动态回撤 -34.87%，作者 -27.3%，相差7.57个百分点。费用贡献约 -1.47个百分点，市值变动约 -33.39个百分点；未完成卖单195日。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50194804935">归因核验</a></td><td>实际账本可对账，原文允许月内重试未成交订单，不新增日度选股；缺乏作者逐笔账本，未证明其价格和执行数据一致。</td></tr>
+<tr><th>财报因子（§4、6）</th><td>相同报告期窗口，2017和2018各6个股票月份；48次接口请求全部成功，144项实际财务因子比较未发现差异。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50197172544">核验</a></td><td>抽样直接接口与批量输入一致；不能据此宣称历史所有原始版本完整或与作者供应商一致。</td></tr>
+</tbody></table></div>
+<p>不以作者未规定的全库完整率为门槛，不因回撤差异而修改作者规则。作者原始逐月名单、原始数据和账本缺乏可验证对照时，保留差异与来源限制，不将其伪装成已解决。</p></details>
 <p><a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50173341226">最终验收日志</a> · <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50173341226/artifacts/17172165865">验收工件</a></p></section>
 <section class="panel" id="v2-research-20261217"><h2>中小盘多因子 V2 · 早期成交修正对照（历史留档）</h2>
 <p>2014年1月2日至2026年11月30日，共155个月。使用原月度选股名单，核对限价、停牌及交易费用。此组结果未计入本轮新增送转证据，供研究核对。</p>
 <p>满仓年化 30.91%，全期最大回撤 -48.72%。动态仓位年化 23.32%，全期最大回撤 -37.54%。</p>
 <details><summary>逐年收益与年内最大回撤（2026年截至11月底）</summary><div style="overflow:auto"><table><thead><tr><th>年份</th><th>满仓收益</th><th>满仓回撤</th><th>动态收益</th><th>动态回撤</th></tr></thead><tbody><tr><th>2014</th><td>62.55%</td><td>-11.92%</td><td>61.54%</td><td>-8.56%</td></tr><tr><th>2015</th><td>109.14%</td><td>-48.72%</td><td>55.95%</td><td>-23.58%</td></tr><tr><th>2016</th><td>20.84%</td><td>-27.42%</td><td>15.59%</td><td>-11.12%</td></tr><tr><th>2017</th><td>-10.85%</td><td>-22.00%</td><td>-13.64%</td><td>-21.28%</td></tr><tr><th>2018</th><td>-19.17%</td><td>-31.06%</td><td>-14.51%</td><td>-26.43%</td></tr><tr><th>2019</th><td>43.59%</td><td>-20.06%</td><td>34.69%</td><td>-12.75%</td></tr><tr><th>2020</th><td>36.58%</td><td>-13.62%</td><td>26.32%</td><td>-13.73%</td></tr><tr><th>2021</th><td>48.66%</td><td>-10.05%</td><td>42.05%</td><td>-9.09%</td></tr><tr><th>2022</th><td>16.20%</td><td>-23.03%</td><td>6.90%</td><td>-11.62%</td></tr><tr><th>2023</th><td>93.31%</td><td>-16.43%</td><td>73.52%</td><td>-15.34%</td></tr><tr><th>2024</th><td>17.50%</td><td>-34.15%</td><td>16.84%</td><td>-13.78%</td></tr><tr><th>2025</th><td>62.16%</td><td>-12.53%</td><td>39.63%</td><td>-8.72%</td></tr><tr><th>2026</th><td>-12.35%</td><td>-31.57%</td><td>-4.78%</td><td>-21.68%</td></tr></tbody></table></div></details>
 <p><a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/49993485237">查看成交修正对照日志</a> · <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/49993233813">查看送转证据重算进度</a></p></section>
-<section class="panel"><h2>正式 V2 修复验收</h2><p id="v2Validation">读取算法与真实数据验收结果…</p><p id="v2Remeasurement">读取真实行情重算结果…</p><p id="v2BulkProgress">读取批量历史数据采集进度…</p><a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-bulk.yml" target="_blank" rel="noopener">查看历史数据批量采集</a><ul id="v2Blockers"></ul><button type="button" id="reloadV2">刷新验收状态</button> <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-validation.yml" target="_blank" rel="noopener">查看实际运行记录</a></section>
+<section class="panel"><h2>接口样本与历史数据维护（独立于上方连续回测验收）</h2><p id="v2Validation">读取算法与真实数据验收结果…</p><p id="v2Remeasurement">读取真实行情重算结果…</p><p id="v2BulkProgress">读取批量历史数据采集进度…</p><a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-bulk.yml" target="_blank" rel="noopener">查看历史数据批量采集</a><ul id="v2Blockers"></ul><button type="button" id="reloadV2">刷新验收状态</button> <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-validation.yml" target="_blank" rel="noopener">查看实际运行记录</a></section>
 </main>
 <script>
 "use strict";
@@ -154,9 +163,9 @@ async function loadV2Validation(){
  try{
    const v=await fetchJson("smallcap-v2-validation-status.json");
    const probes=Object.values(v.endpointProbes||{});
-   el.textContent="算法样例测试："+(v.algorithmTestsPassed?"通过":"未通过")+" · 接口样本："+probes.filter(p=>p.ok).length+"/"+probes.length+" · 正式历史复现："+(v.fullV2Verified?"已验收":"未验收")+" · 更新时间："+(v.generatedAt||"未知");
-   byId("v2Blockers").replaceChildren(...Object.entries(v.endpointProbes||{}).map(([k,p])=>node("li",k+"："+(p.ok?"样本可读（"+p.rows+"行）":"样本未通过"))),...(v.blockers||[]).map(x=>node("li",x)));
- }catch(e){el.textContent="尚未发布本次正式 V2 验收结果；观察版名单不代表正式 V2。";}
+   el.textContent="算法样例测试："+(v.algorithmTestsPassed?"通过":"未通过")+" · 接口样本："+probes.filter(p=>p.ok).length+"/"+probes.length+" · 本任务仅核对接口样本，不判定连续回测验收 · 更新时间："+(v.generatedAt||"未知");
+   byId("v2Blockers").replaceChildren(...Object.entries(v.endpointProbes||{}).map(([k,p])=>node("li",k+"："+(p.ok?"样本可读（"+p.rows+"行）":"样本未通过"))),node("li","接口样本不能证明全部财务历史版本或来源一致。连续历史验收、差异定位和实时名单状态见上方。"));
+ }catch(e){el.textContent="尚未读取接口样本测试；不影响上方已独立核验的历史结果。";}
 }
 async function loadV2Progress(){
  const rem=byId("v2Remeasurement"),bulk=byId("v2BulkProgress");

@@ -1,7 +1,7 @@
-name: US factor FPC exact planned-session boundary
+name: US factor Athene common-share planned-session boundary
 on:
   push:
-    branches: [dot/us-factor-fpc-boundary]
+    branches: [dot/us-factor-ath-boundary]
     paths: ['.github/workflows/us-factor-fpc-boundary.yml']
 permissions:
   actions: read
@@ -49,16 +49,18 @@ jobs:
                   raise ValueError
               return d
           try:
-              # Issuer 2000 10-K: https://www.sec.gov/Archives/edgar/data/37637/000095016801000602/0000950168-01-000602-0009.pdf#page=22
+              # Issuer 8-K: https://www.sec.gov/Archives/edgar/data/1527469/000152746922000003/ahl-20211231.htm
               d = load(Path(sys.argv[1]), '16796171248', 272)
               rows = d['anomalyRecords']
               if len(rows) != 41:
                   raise ValueError()
-              targeted = [r for r in rows if str(r['ticker']).upper() == 'FPC' and not r.get('entry_present')]
-              public_last_session = '20001130'
+              targeted = [r for r in rows if str(r['ticker']).upper() == 'AHL' and not r.get('entry_present')]
+              public_last_session = '20211231'
+              if any(str(r.get('entry_date','')).replace('-','')[:4] not in ('2021','2022') for r in targeted):
+                  raise ValueError()
               entry_dates = [str(r['entry_date']).replace('-', '') for r in targeted]
-              print(json.dumps({'fpcBoundary':{
-                  'publicLastTradingSession':public_last_session,
+              print(json.dumps({'atheneCommonTickerBoundary':{
+                  'publicMergerEffectiveDate':'20220101','comparisonBoundaryBeforeMerger':public_last_session,
                   'strictMissingEntryMatches':len(targeted),
                   'plannedEntryMatchesPublicSession':sum(e==public_last_session for e in entry_dates),
                   'plannedEntryAfterPublicSession':sum(e>public_last_session for e in entry_dates),
@@ -66,5 +68,5 @@ jobs:
                   'acceptedRepairs':0
               }}))
           except Exception:
-              raise SystemExit('Protected FPC gate could not verify inputs') from None
+              raise SystemExit('Protected Athene gate could not verify inputs') from None
           PY

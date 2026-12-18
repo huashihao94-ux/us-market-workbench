@@ -60,7 +60,7 @@ jobs:
           assert d["mode"]=="author_v2_monthly_targets_only"
           pair=eligible_pair(sessions,lo,hi,signal,hi,lo)
           assert pair=={"signal":signal.isoformat(),"effective":hi.isoformat()}
-          assert d["signal"]==pair["signal"] and d["execution"]==pair["effective"]
+          assert f(d["signal"]).isoformat()==pair["signal"] and f(d["execution"]).isoformat()==pair["effective"]
           assert eligible_pair(sessions,lo,hi,signal,hi,signal) is None
           temp=Path(os.environ["RUNNER_TEMP"])
           a=[x for x in json.loads((temp/"selection-artifacts.json").read_text())["artifacts"] if x["id"]==17181672422 and x["name"]=="encrypted-december-2026-author-v2-target" and not x["expired"]]
@@ -70,7 +70,7 @@ jobs:
           password=os.environ["WORKBENCH_DATA_KEY"].encode()
           q=json.loads(AESGCM(sha256(password).digest()).decrypt(blob[:12],blob[12:],b"v2-year-signal-v1"))
           assert q["mode"]=="author_v2_monthly_target_preview" and q["previousTargetsSameOrder"] is True and q["icMonths"]==12 and q["usedAuthorFallback"] is False
-          assert q["signal"]==d["signal"] and q["execution"]==d["execution"]
+          assert f(q["signal"])==signal and f(q["execution"])==hi
           picks=[dict(rank=v["rank"],code=v["code"],name=v["name"]) for v in q["stocks"]]
           assert [v["rank"] for v in picks]==list(range(1,21))
           assert picks==[{k:v[k] for k in ("rank","code","name")} for v in d["stocks"]]

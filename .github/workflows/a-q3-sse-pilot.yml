@@ -1,4 +1,4 @@
-name: SSE Q3 public issuer version pilot
+name: SSE Q3 EX period and version check
 on:
   push:
     branches: [dot/a-q3-sse-pilot]
@@ -36,22 +36,22 @@ jobs:
           base=Path(os.environ['D'])
           db=base/'v.db'
           restore(base/'f.enc',db)
-          refs={'income_vip':{'n_income_attr_p':'-794474808.50','revenue':'800959312.65'},'balancesheet_vip':{'total_assets':'14091311913.95','total_hldr_eqy_exc_min_int':'1040292605.28'},'cashflow_vip':{'n_cashflow_act':'107287746.61'},'fina_indicator_vip':{'extra_item':'39662950.60'}}
+          refs={'cumulative':'39662950.60','quarter':'17739268.36','cumulative_net_difference':'39662950.60','quarter_net_difference':'17739268.36'}
           out={}
           with sqlite3.connect(db) as c:
-              for ep, fields in refs.items():
-                  record=c.execute("SELECT raw FROM source_data WHERE endpoint=? AND query_key='20260930'",(ep,)).fetchone()
-                  rows=[r for r in json.loads(record[0]) if r.get('ts_code')=='600996.SH'] if record else []
-                  valid=[]
-                  for r in rows:
-                      a,b=str(r.get('ann_date') or ''),str(r.get('f_ann_date') or '')
-                      date=a if ep=='fina_indicator_vip' else max(a,b) if b else ''
-                      if '20260930'<=date<'20261130' and (ep=='fina_indicator_vip' or str(r.get('report_type')) in ('1','5')):
-                          valid.append((date,r))
-                  earliest=min((d for d,r in valid),default=None)
-                  chosen=[r for d,r in valid if d==earliest]
-                  def matched(k,v):
-                      return bool(chosen) and all(r.get(k) is not None and abs(Decimal(str(r[k]))-Decimal(v))<=Decimal('.01') for r in chosen)
-                  out[ep]=dict(rows=len(rows),eligible=len(valid), earliest_date_matches_SSE=earliest=='20261031',matches={k:matched(k,v) for k,v in fields.items()})
-          print(json.dumps({'publicIssuerPilot':out}))
+              record=c.execute("SELECT raw FROM source_data WHERE endpoint='fina_indicator_vip' AND query_key='20260930'").fetchone()
+              rows=[r for r in json.loads(record[0]) if r.get('ts_code')=='600996.SH' and r.get('end_date')=='20260930'] if record else []
+              dates=sorted({str(r.get('ann_date') or '') for r in rows if str(r.get('ann_date') or '')>='20260930'})
+              out['eligible_dates']=sum(d<'20261130' for d in dates)
+              out['later_dates']=sum(d>='20261130' for d in dates)
+              def date_checks(d):
+                  rr=[r for r in rows if r.get('ann_date')==d]
+                  vals=[Decimal(str(r['extra_item'])) for r in rr if r.get('extra_item') is not None]
+                  return dict(matches_SSE_date=d=='20261031',present=bool(vals),missing=bool(len(rr)-len(vals)), conflicting=len(set(vals))>1,
+                      matches={k:any(abs(v-Decimal(x))<=Decimal('.01') for v in vals) for k,x in refs.items() if not k.endswith('difference')})
+              good=[d for d in dates if d<'20261130']
+              out['earliest']=date_checks(good[0]) if good else None
+              out['latest']=date_checks(good[-1]) if good else None
+              out['any_date_matched']={k:any(date_checks(d)['matches'][k] for d in dates) for k in ('cumulative','quarter')}
+          print(json.dumps({'publicIssuerEXCheck':out}))
           PY

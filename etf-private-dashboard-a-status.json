@@ -1,0 +1,25 @@
+{
+  "market": "A",
+  "browserSmokePassed": true,
+  "checks": [
+    "overview_renders",
+    "actual_date",
+    "non_synthetic",
+    "window_data",
+    "reference_does_not_change_fixed_metrics",
+    "search",
+    "portfolio_nav",
+    "fees",
+    "save",
+    "compare",
+    "no_browser_script_errors"
+  ],
+  "asof": "2026-12-17",
+  "sourceArchiveId": "17191866067",
+  "artifactId": "17196062248",
+  "runId": "50227868321",
+  "checkedAt": "2026-12-18T04:53:17.077056+00:00",
+  "localPrivateDashboardReady": true,
+  "publicDashboardReady": false,
+  "fullAuthorUIAcceptance": false
+}

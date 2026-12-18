@@ -119,25 +119,38 @@ def us_metrics(p,w,spy,bil,t0,n,jump):
     return [round(float(e.mean()/sd*np.sqrt(52)),3),round(float(corr),3),round(m,4),round(c,4),round(float(v*np.sqrt(52)),4)],None
 def us_build(db):
     cat={t:(listed,json.loads(info)) for t,listed,info in db.execute("SELECT t,listed,info FROM catalog")}
-    spy_rows=list(db.execute("SELECT d,adj_close FROM daily WHERE t='SPY' AND adj_close>0 ORDER BY d"))
+    early_exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='author_early_daily'").fetchone()
+    early_meta=None
+    db.execute("DROP VIEW IF EXISTS temp.author_price")
+    if early_exists:
+        db.execute("""CREATE TEMP VIEW author_price AS
+            SELECT t,d,adj_close FROM daily
+            UNION ALL
+            SELECT e.t,e.d,e.relative_price*a.adj_close FROM author_early_daily e
+            JOIN daily a ON a.t=e.t AND a.d=e.anchor_d
+            WHERE a.adj_close>0 AND NOT EXISTS(SELECT 1 FROM daily d WHERE d.t=e.t AND d.d=e.d)""")
+        meta=db.execute("SELECT value FROM author_early_meta WHERE key='report'").fetchone()
+        early_meta=json.loads(meta[0]) if meta else None
+    else:db.execute("CREATE TEMP VIEW author_price AS SELECT t,d,adj_close FROM daily")
+    spy_rows=list(db.execute("SELECT d,adj_close FROM author_price WHERE t='SPY' AND adj_close>0 ORDER BY d"))
     if not spy_rows:raise ValueError("US_SPY_missing")
     day=pd.DatetimeIndex([pd.Timestamp(d) for d,p in spy_rows if finite(p)])
     T=day[-1];start3=T-pd.DateOffset(years=3);cut=iso(T-pd.Timedelta(days=91))
     liquidity=dict(db.execute("SELECT t,AVG(amount) FROM author_turnover WHERE d>? GROUP BY t",(cut,)))
     checked=dict(db.execute("SELECT t,day FROM author_turnover_checks"))
     # Guide uses earliest *price*, not listing date. Listing only decides collection.
-    dates={t:(pd.Timestamp(f),pd.Timestamp(l),n) for t,f,l,n in db.execute("SELECT t,MIN(d),MAX(d),COUNT(*) FROM daily WHERE adj_close>0 GROUP BY t")}
+    dates={t:(pd.Timestamp(f),pd.Timestamp(l),n) for t,f,l,n in db.execute("SELECT t,MIN(d),MAX(d),COUNT(*) FROM author_price WHERE adj_close>0 GROUP BY t")}
     base={"SPY","BIL","AGG"}
     scope=[t for t in cat if t in base or (t in dates and dates[t][0]<=start3 and dates[t][1]>=T-pd.Timedelta(days=5) and (liquidity.get(t) or 0)>=1e6 and checked.get(t,"")>=iso(T) and dates[t][2]>400)]
     q=",".join("?" for _ in scope)
-    px=index_prices(db.execute(f"SELECT t,d,adj_close FROM daily WHERE adj_close>0 AND t IN ({q})",scope),day)
+    px=index_prices(db.execute(f"SELECT t,d,adj_close FROM author_price WHERE adj_close>0 AND t IN ({q})",scope),day)
     if not {"SPY","BIL"}.issubset(px):raise ValueError("US_SPY_or_BIL_missing")
     px=px.loc[:,px.notna().sum()>400]
     if not {"SPY","BIL"}.issubset(px):raise ValueError("US_SPY_or_BIL_insufficient")
     weekly=weekly_price(px);weekly=weekly.loc[:T+pd.Timedelta(days=6)]
     wr=weekly.pct_change(fill_method=None)
     rawr=px.pct_change(fill_method=None)
-    pack=dict(asof=iso(T),bench="SPY",rf="BIL",ruleVersion="2026-12-09",weeks=[iso(d) for d in weekly.index],rfw=[round(float(x),6) for x in wr.BIL.fillna(0)],winStart={str(n):iso(T-pd.DateOffset(years=n)) for n in (3,5,10)},classes=CLASS_ORDER,etfs={},synthetic=False,warnings=["早期现金利率未接入；BIL缺失周组合现金按0回退","本包只使用当前经验证来源；尚未合入1990年以来Sharadar早期历史"],issues=[])
+    pack=dict(asof=iso(T),bench="SPY",rf="BIL",ruleVersion="2026-12-09",weeks=[iso(d) for d in weekly.index],rfw=[round(float(x),6) for x in wr.BIL.fillna(0)],winStart={str(n):iso(T-pd.DateOffset(years=n)) for n in (3,5,10)},classes=CLASS_ORDER,etfs={},synthetic=False,warnings=["早期现金利率未接入；BIL缺失周组合现金按0回退","已扫描既有Sharadar自1990年可用记录，仅使用身份与重叠价格核验通过的早期数据" if early_meta else "尚未合入1990年以来Sharadar早期历史"],issues=[])
     counts=Counter();fail=Counter();base_metrics={}
     for t in px:
         info=cat[t][1];name=str(info.get("enname") or t);category=classify_us(t,name)
@@ -164,7 +177,7 @@ def us_build(db):
     pack["universeCount"]=len(scope);pack["zeroCashFill"]=int(wr.BIL.isna().sum())
     # AGG can be absent in front-end data if it lacks its own valid windows;
     # this only suppresses 60/40, not the other products.
-    status=dict(ruleVersion=pack["ruleVersion"],market="US",asof=pack["asof"],catalogProducts=len(cat),scopeProducts=len(scope),windowProducts=dict(counts),windowRejected=dict(fail),benchmarkWindows=base_metrics,windowDataReady="5" in base_metrics.get("SPY",[]),defaultWindow="5",fullCalendarCompletionRequired=False,earliestSPYPrice=iso(day[0]),historyScopeNeeds1990Source=day[0]>pd.Timestamp("1990-01-01"),recentLiquidityChecked=sum(checked.get(t,"")>=iso(T) for t in cat),classificationProducts=len(pack["etfs"]),cashFallbackWeeks=pack["zeroCashFill"])
+    status=dict(ruleVersion=pack["ruleVersion"],market="US",asof=pack["asof"],catalogProducts=len(cat),scopeProducts=len(scope),windowProducts=dict(counts),windowRejected=dict(fail),benchmarkWindows=base_metrics,windowDataReady="5" in base_metrics.get("SPY",[]),defaultWindow="5",fullCalendarCompletionRequired=False,earliestSPYPrice=iso(day[0]),historyScopeNeeds1990Source=not bool(early_meta) or not early_meta.get("SPYExtended"),earlySourceAudit=early_meta,recentLiquidityChecked=sum(checked.get(t,"")>=iso(T) for t in cat),classificationProducts=len(pack["etfs"]),cashFallbackWeeks=pack["zeroCashFill"])
     return pack,status
 
 def persist(db,market,pack,status):

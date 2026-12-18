@@ -71,7 +71,7 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <section class="panel"><h2>接口样本与历史数据维护（独立于上方连续回测验收）</h2><p id="v2Validation">读取算法与真实数据验收结果…</p><p id="v2Remeasurement">读取真实行情重算结果…</p><p id="v2BulkProgress">读取批量历史数据采集进度…</p><a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-bulk.yml" target="_blank" rel="noopener">查看历史数据批量采集</a><ul id="v2Blockers"></ul><button type="button" id="reloadV2">刷新验收状态</button> <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-validation.yml" target="_blank" rel="noopener">查看实际运行记录</a></section>
 </main>
 <p id="v2CurrentPublicStatus">作者 V2：2026-11-30 信号对应 2026-12-01 的 20 只目标股已核验；名单需解锁，正式总仓位及实际成交不在此项核验范围。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50196079975">核验记录</a></p>
-<section class="panel" id="v2CurrentTargets" hidden><h2>作者 V2 · 12 月目标选股</h2><p id="v2CurrentDates"></p><p>本名单不含正式总仓位，也不是实际成交记录。</p><ol id="v2CurrentList"></ol></section>
+<section class="panel" id="v2CurrentTargets" hidden><h2>作者 V2 · 12 月目标选股</h2><p id="v2CurrentDates"></p><p id="v2CurrentSizing" hidden></p><p>此为模型目标，不是实际成交记录。</p><ol id="v2CurrentList"></ol></section>
 <script>
 "use strict";
 const byId=id=>document.getElementById(id);
@@ -143,6 +143,9 @@ function render(){
 async function showV2Targets(password){
   const panel=byId("v2CurrentTargets");
   panel.hidden=true;
+  const sizing=byId("v2CurrentSizing");
+  sizing.hidden=true;
+  sizing.textContent="";
   byId("v2CurrentList").replaceChildren();
   try{
     const d=await decrypt(await fetchJson("private-smallcap-v2-target.enc.json"),password,"author_v2_monthly_targets_only");
@@ -150,6 +153,14 @@ async function showV2Targets(password){
       ||d.stocks.some((s,i)=>s.rank!==i+1||typeof s.code!=="string")||d.signal!=="20261130"||d.execution!=="20261201")return;
     byId("v2CurrentDates").textContent="信号日 2026-11-30 · 计划调仓日 2026-12-01 · 20 只";
     byId("v2CurrentList").replaceChildren(...d.stocks.map(s=>node("li",((s.name||"")+" "+s.code).trim())));
+    const a=d.verifiedSizing;
+    if(a?.version===1&&a.sourceRun===50212846337&&a.signal===d.signal&&a.execution===d.execution
+      &&a.lastReturnClose===d.signal&&a.sessions===60&&a.fullChain===true&&a.checkpoints===true
+      &&Number.isFinite(a.vol)&&a.vol>0&&Number.isInteger(a.targetPercent)
+      &&a.targetPercent===Math.round(Math.max(0.2,Math.min(1,0.15/a.vol))*10)*10){
+      sizing.textContent="模型总目标仓位 "+a.targetPercent+"% · 60 日年化波动率 "+(a.vol*100).toFixed(2)+"%";
+      sizing.hidden=false;
+    }
     panel.hidden=false;
   }catch{}
 }

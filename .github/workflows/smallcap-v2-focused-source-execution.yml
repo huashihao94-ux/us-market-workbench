@@ -1,0 +1,136 @@
+name: A-share focused source values and execution attribution
+on:
+  workflow_dispatch:
+  push:
+    branches: [audit/a-smallcap-v2-strict-20261216]
+    paths: ['.github/workflows/smallcap-v2-focused-source-execution.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  source-financial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [2017, 2018]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          path: inputs
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: author-rule-historical-acceptance
+          path: roster
+          run-id: 50173341226
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: v2-year-${{ matrix.year }}
+          path: repaired
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+      - name: Audit selected and boundary stocks actual disclosure versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          YEAR: ${{ matrix.year }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          cp inputs/source-inventory.tsv "$root/inventory"
+          python scripts/smallcap_v2_full_history_research.py inputs "$YEAR" > "$root/inputs"
+          while read -r kind part; do
+            if [ "$kind" = finance ]; then restore_named "$kind" "$part"; fi
+          done < "$root/inputs"
+          python -u scripts/smallcap_v2_selected_financial_attribution.py "$root" "$YEAR" roster/author-historical-rosters.enc "repaired/year-$YEAR.enc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selected-financial-${{ matrix.year }}
+          path: selected-financial-${{ matrix.year }}.json
+          if-no-files-found: error
+  execution-drawdown:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          path: inputs
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: yearly
+          merge-multiple: true
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          path: repaired
+          merge-multiple: true
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+      - name: Reconcile daily drawdown source values and fill constraints
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          cp inputs/source-inventory.tsv "$root/inventory"
+          for kind in market execution; do
+            for part in 2007-2013 2014-2016 2017-2021; do
+              if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+              restore_named "$kind" "$part"
+            done
+          done
+          for year in 2017 2018; do cp "repaired/year-$year.enc" "yearly/year-$year.enc"; done
+          python -u scripts/smallcap_v2_drawdown_execution_attribution.py "$root" yearly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drawdown-execution-attribution
+          path: drawdown-execution-attribution.json
+          if-no-files-found: error

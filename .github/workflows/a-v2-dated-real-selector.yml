@@ -1,0 +1,227 @@
+name: V2 real selector dated frozen-source regression
+on:
+  push:
+    branches: [dot/a-dated-real-selector]
+    paths: ['.github/workflows/a-v2-dated-real-selector.yml']
+  workflow_dispatch:
+    inputs:
+      signal:
+        description: 'Completed SSE month-end YYYY-MM-DD'
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  target:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate selector source horizon before restoring archives
+        env:
+          REQUESTED_SIGNAL: ${{ inputs.signal || '2026-11-30' }}
+        run: |
+          python - <<'PY' >> "$GITHUB_ENV"
+          import os
+          from datetime import date, datetime, time
+          from zoneinfo import ZoneInfo
+          raw=os.environ["REQUESTED_SIGNAL"]
+          day=date.fromisoformat(raw)
+          if raw!=day.isoformat() or datetime.combine(day,time(15),ZoneInfo("Asia/Shanghai"))>=datetime.now(ZoneInfo("Asia/Shanghai")):
+              raise SystemExit("signal close unavailable")
+          # This isolated regression has only a pinned certified source bundle.
+          if day!=date(2026,11,30):
+              raise SystemExit("no certified source bundle for requested signal; no archive restore")
+          print(f"SELECTOR_SIGNAL={day:%Y%m%d}")
+          print(f"SELECTOR_YEAR={day.year}")
+          PY
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-dividend-evidence
+          run-id: 50072617240
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/inputs
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-202[56]
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/annual
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: encrypted-december-2026-author-v2-target
+          run-id: 50176292565
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/previous
+      - name: Compare exact rule dependencies, then verify December candidates only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          PYTHONPATH: scripts
+          V2_AUTHOR_BASELINE: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          ROOT=$(mktemp -d)
+          export ROOT
+          trap 'rm -rf "$ROOT"' EXIT
+          cp "$RUNNER_TEMP/inputs/"* "$ROOT"
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$ROOT/metadata.enc.json"
+          python scripts/smallcap_v2_full_history_research.py inputs "$SELECTOR_YEAR" > "$ROOT/restore-list"
+          while read -r kind part; do
+            id=$(awk -F '\t' -v name="private-v2-bulk-$kind-$part" '$1==name' "$ROOT/source-inventory.tsv" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$ROOT/input.zip"
+            unzip -p "$ROOT/input.zip" v2-bulk.enc > "$ROOT/$kind-$part.enc"
+            rm "$ROOT/input.zip"
+          done < "$ROOT/restore-list"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          import numpy as np
+          import pandas as pd
+          import smallcap_v2_2024_minimal_research as eng
+          from smallcap_v2_full_history_research import calendar,required,unseal,seal,window,query
+          from smallcap_v2_dividend_certificate import certified_codes
+          from smallcap_v2_verified_stock_overlay import load_stock_only
+          from smallcap_v2_factors import FIVE,dynamic_weights,select,explanation
+          root=Path(os.environ["ROOT"])
+          sig=os.environ["SELECTOR_SIGNAL"]
+          yr=int(sig[:4])
+          lo,bundle_hi=window(yr)
+          assert sig<=bundle_hi
+          hi=sig
+          month=pd.Period(sig[:6],freq="M")
+          p=required(yr)
+          market=eng.shard(root,"market",p["market"])
+          fin=eng.shard(root,"finance",p["finance"])
+          div=eng.shard(root,"dividend",p["dividend"])
+          groups=calendar(market,lo,hi,root)
+          assert groups[sig[:6]][-1]==sig
+          spec=json.loads((root/"official-calendar.json").read_text())
+          next_days=sorted(d for d in spec["dates"] if d>sig)
+          if next_days:
+              execution=next_days[0]
+              calendar_origin="existing SSE calendar"
+          else:
+              n=query(os.environ["TUSHARE_TOKEN"],"trade_cal",exchange="SSE",
+                      start_date=(pd.Timestamp(sig)+pd.Timedelta(days=1)).strftime("%Y%m%d"),end_date=(pd.Timestamp(sig)+pd.Timedelta(days=12)).strftime("%Y%m%d"),is_open="1",fields="cal_date,is_open")
+              assert len(n) and n.is_open.astype(str).eq("1").all()
+              execution=min(n.cal_date.astype(str))
+              calendar_origin="SSE 3-day calendar query"
+          assert pd.Period(execution[:6],freq="M")==month+1
+          meta=eng.metadata(root)
+          seed=unseal(root/"history-seeds.enc")["years"][str(yr)]
+          members,explain,_,daily=eng.panel(market,meta,lo,hi,seed=seed)
+          prev=unseal(Path(os.environ["RUNNER_TEMP"])/"previous"/"dec2026-author-v2-target.enc")
+          assert prev["signal"]==sig and prev["execution"]==execution and len(prev["stocks"])==20
+          
+          def previous_split(f):
+              f=f.sort_values(["MC","code"],na_position="last").copy()
+              n=int(f.MC.notna().sum())
+              lo=(n+50)//100
+              f["old_group"]="missing_cap"
+              f.iloc[:n,f.columns.get_loc("old_group")]="large"
+              f.iloc[:lo,f.columns.get_loc("old_group")]="micro"
+              f.iloc[lo:n//2,f.columns.get_loc("old_group")]="small"
+              return f
+          def compare_peer(a,b):
+              a=a.dropna().sort_index()
+              b=b.dropna().sort_index()
+              return a.index.equals(b.index) and np.allclose(a,b,rtol=0,atol=1e-15)
+          
+          forming=pd.period_range(month-12,month,freq="M")
+          change_formation=set()
+          change_explain=set()
+          changed_refs=0
+          dates_with_missing_cap=0
+          reference_months=pd.period_range(month-47,month,freq="M")
+          for m in pd.period_range(month-48,month,freq="M"):
+              curr=members(groups[m.strftime("%Y%m")][-1])
+              if curr.MC.isna().any():dates_with_missing_cap+=1
+              old=previous_split(curr)
+              if m in forming:
+                  if set(old.loc[old.old_group.eq("small"),"code"])!=set(curr.loc[curr.size_group.eq("small"),"code"]):
+                      change_formation.add(m)
+              if m+1 in reference_months:
+                  if m+1 not in explain:raise ValueError("Missing required explanatory month")
+                  a,b,peer,own=explain[m+1]
+                  old=old.drop(columns="size_group").rename(columns={"old_group":"size_group"})
+                  ao,bo,p0=explanation(old,own)
+                  if not np.allclose([a,b],[ao,bo],rtol=0,atol=1e-15,equal_nan=True) or not compare_peer(peer,p0):
+                      change_explain.add(m+1)
+          affected_ic=[]
+          for ic_month in pd.period_range(month-11,month,freq="M"):
+              s=ic_month-1
+              if s in change_formation or any(s-35<=m<=s for m in change_explain):
+                  affected_ic.append(ic_month.strftime("%Y%m"))
+          dec_affected=(month in change_formation or
+              any(month-35<=m<=month for m in change_explain))
+          audit=dict(membershipMonthsChecked=49,explanationMonthsChecked=len(reference_months),
+            formationMonthsChecked=len(forming),missingCapMonths=dates_with_missing_cap,
+            changedFormationMonths=[x.strftime("%Y%m") for x in sorted(change_formation)],
+            changedExplanatoryMonths=[x.strftime("%Y%m") for x in sorted(change_explain)],
+            affectedFrozenICMonths=affected_ic,decemberDirectInputsChanged=bool(dec_affected))
+          print(json.dumps({"dec2026CorrectedRuleDependencies":audit}),flush=True)
+          if affected_ic:
+              Path("dec2026-author-v2-target-public.json").write_text(json.dumps(dict(**audit,status="hold for only affected IC months")),encoding="utf-8")
+              raise SystemExit(0)
+          codes=certified_codes(root,meta)
+          stock=load_stock_only(root,div)
+          ranks,complete,_=eng.scores(market,fin,div,members,explain,sig,daily=daily,
+              certified_dividend_codes=codes,certified_stock_only=stock,author_baseline=True)
+          expected=pd.period_range(month-11,month,freq="M")
+          ic={}
+          for year in sorted(set(m.year for m in expected)):
+              a=unseal(Path(os.environ["RUNNER_TEMP"])/"annual"/f"year-{year}.enc")
+              for rec in a["records"]:
+                  m=pd.Period(rec["month"],freq="M")
+                  if m in expected:
+                      assert m not in ic and all(d<=sig for d in rec["days"])
+                      ic[m]=rec["ic"]
+          assert set(ic)==set(expected)
+          hist=pd.DataFrame.from_dict(ic,orient="index").reindex(index=expected,columns=FIVE)
+          weights,details=dynamic_weights(hist,expected[-1])
+          picked=select(ranks,weights)
+          assert len(picked)==len(set(picked.code))==20 and np.isclose(weights.sum(),1)
+          names={r["ts_code"]:r.get("name") for r in meta["listing"]}
+          as_json=[]
+          for step,row in enumerate(picked.itertuples(),1):
+              as_json.append(dict(rank=step,code=row.code,name=names.get(row.code),score=float(row.score),stockSleeveWeight=1/20))
+          overlap=len(set(picked.code)&{x["code"] for x in prev["stocks"]})
+          same_order=list(picked.code)==[x["code"] for x in prev["stocks"]]
+          assert same_order and overlap==20
+          assert all(abs(details["finalWeights"][k]-prev["weights"][k])<1e-10 for k in FIVE)
+          summary=dict(previousTargetsOverlap=overlap,previousTargetsSameOrder=same_order,correctedRuleDependencies=audit,mode="author_v2_monthly_target_preview",signal=sig,execution=execution,calendarOrigin=calendar_origin,
+              holdingMonth=str(month+1),rule="author V2 percentile ranks, dynamic five-factor weights, industry size one-sixth",
+              icMonths=12,usedAuthorFallback=bool(details["fallback"]),candidates=len(ranks),complete=len(complete),
+              monthlyStockCount=len(as_json),uniqueStockCount=len(set(x["code"] for x in as_json)),
+              totalPortfolioTarget=None,portfolioTargetScope="selection verified; optional-looking number not imputed: V2 60-day full-account sizing not measured by this job",
+              actualTradeCertification=False,productionIntegrated=False)
+          snapshot=dict(**summary,stocks=as_json,weights={k:float(v) for k,v in details["finalWeights"].items()})
+          seal(Path("dec2026-author-v2-target.enc"),snapshot)
+          assert unseal(Path("dec2026-author-v2-target.enc"))==snapshot
+          Path("dec2026-author-v2-target-public.json").write_text(json.dumps(summary,allow_nan=False),encoding="utf-8")
+          print(json.dumps({"dec2026AuthorV2Target":summary},allow_nan=False),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-dated-v2-real-selection-${{ env.SELECTOR_SIGNAL }}
+          path: |
+            dec2026-author-v2-target.enc
+            dec2026-author-v2-target-public.json
+          if-no-files-found: error

@@ -1,0 +1,32 @@
+/* Shared investment navigation — isolated styles, no data or strategy changes. */
+#iw-shell.iw-shell{box-sizing:border-box;display:block;position:relative;top:auto;z-index:25;padding:0!important;margin:0!important;width:100%;max-width:none;background:#101d2c!important;color:#dbe7f1!important;border:0!important;border-bottom:1px solid #304256!important;box-shadow:0 2px 10px #0002;backdrop-filter:none!important;font:14px/1.4 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+#iw-shell *,.iw-mobile *{box-sizing:border-box}#iw-shell .iw-top{max-width:1450px;margin:auto;display:flex;align-items:center;gap:24px;min-height:63px;padding:8px 24px}
+#iw-shell .iw-brand{font-size:19px;font-weight:750;letter-spacing:.02em;color:#f1f7fc!important;white-space:nowrap;text-decoration:none!important}
+#iw-shell .iw-primary,#iw-shell .iw-secondary{display:flex!important;gap:6px;align-items:center;flex-wrap:nowrap;margin:0!important;padding:0;min-width:0;border:0;background:transparent}
+#iw-shell .iw-primary a,#iw-shell .iw-secondary a,#iw-shell .iw-secondary button,.iw-mobile a{display:flex;justify-content:center;align-items:center;background:transparent!important;color:#b6c7d8!important;text-decoration:none!important;white-space:nowrap;border:1px solid transparent!important;border-radius:8px;padding:10px 17px;font:600 14px/1.25 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;box-shadow:none!important;cursor:pointer}
+#iw-shell .iw-primary a:hover,#iw-shell .iw-secondary a:hover,#iw-shell .iw-secondary button:hover,.iw-mobile a:hover{background:#24384d!important;color:#fff!important}
+#iw-shell .iw-primary a.current,.iw-mobile a.current{color:#081923!important;background:#83d8e0!important;font-weight:750!important}
+#iw-shell .iw-secondary{max-width:1450px;margin:0 auto!important;padding:8px 24px 11px!important;border-top:1px solid #304256!important;overflow:auto;scrollbar-width:thin}
+#iw-shell .iw-secondary a,#iw-shell .iw-secondary button{font-size:13px;padding:9px 13px}
+#iw-shell .iw-secondary a.current,#iw-shell .iw-secondary button.active{color:#9de6ed!important;border-color:#436a7b!important;background:#1b3444!important;font-weight:750!important}
+#iw-shell .iw-actions{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+#iw-shell .iw-actions:empty{display:none}#iw-shell .iw-actions button{font-size:13px;white-space:nowrap}
+#iw-shell .iw-actions .pill{color:#b6c7d8!important;border-color:#436075}
+#iw-shell a:focus-visible,#iw-shell button:focus-visible,.iw-mobile a:focus-visible{outline:2px solid #f0c77b;outline-offset:2px}
+.iw-mobile{display:none!important}
+.iw-detail-note{margin:0 0 14px;border:1px solid #53657b;border-radius:9px;padding:10px 14px}
+.iw-detail-note summary{cursor:pointer;font-weight:650}
+.iw-detail-note[open] summary{margin-bottom:10px}
+.iw-detail-note .notice{margin:8px 0 0}
+@media(max-width:760px){
+body{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))!important}
+#iw-shell .iw-top{padding:10px 14px;min-height:50px;gap:12px;flex-wrap:wrap}
+#iw-shell .iw-brand{font-size:17px}
+#iw-shell .iw-primary{display:none!important}
+#iw-shell .iw-actions{margin-left:auto;max-width:100%;justify-content:flex-start}
+#iw-shell .iw-actions button{padding:7px 9px!important;font-size:12px!important}
+#iw-shell .iw-secondary{padding:7px 12px 9px!important;gap:3px}
+#iw-shell .iw-secondary a,#iw-shell .iw-secondary button{padding:9px 11px;font-size:12px}
+.iw-mobile{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));position:fixed;bottom:0;left:0;right:0;z-index:1000;width:100%;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));gap:5px;background:#101d2c!important;border-top:1px solid #385066!important;margin:0!important;box-shadow:0 -3px 15px #0003}
+.iw-mobile a{font-size:12px;padding:11px 3px;min-height:42px}
+}

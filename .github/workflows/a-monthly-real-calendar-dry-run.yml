@@ -1,0 +1,60 @@
+name: Smallcap V2 December protected calendar dry run
+on:
+  push:
+    branches: [dot/a-monthly-dry-run]
+    paths: ['.github/workflows/a-monthly-real-calendar-dry-run.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: a1a19698b7f7641af362b9fe1bfad45ad1e0de5a
+          path: tested-snapshot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install tushare cryptography
+      - name: Check historical dates and protected snapshot without publishing
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          python - <<'PY'
+          import base64 as b, json, os, math
+          from datetime import date, timedelta
+          from pathlib import Path
+          from hashlib import pbkdf2_hmac
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          import tushare as ts
+          from smallcap_v2_monthly_guard import eligible_pair, check_candidate
+          f=date.fromisoformat
+          lo,hi=f("2026-10-30"),f("2026-12-01")
+          days=[lo+timedelta(days=i) for i in range((hi-lo).days+1)]
+          def compact(d): return d.strftime("%Y%m%d")
+          cal=ts.pro_api(os.environ["TUSHARE_TOKEN"]).trade_cal(exchange="SSE",start_date=compact(lo),end_date=compact(hi),fields="exchange,cal_date,is_open")
+          assert sorted(cal.cal_date.astype(str))==sorted(map(compact,days))
+          assert set(cal.exchange)=={"SSE"} and set(cal.is_open.astype(str))=={"0","1"}
+          sessions=[d for d in days if compact(d) in set(cal.loc[cal.is_open.astype(str)=="1","cal_date"].astype(str))]
+          e=json.loads(Path("tested-snapshot/private-smallcap-v2-target.enc.json").read_text())
+          assert e["version"]==1 and e["iterations"]==600000
+          key=pbkdf2_hmac("sha256",os.environ["WORKBENCH_DATA_KEY"].encode(),b.b64decode(e["salt"]),600000,32)
+          d=json.loads(AESGCM(key).decrypt(b.b64decode(e["iv"]),b.b64decode(e["ciphertext"]),None))
+          assert d["mode"]=="author_v2_monthly_targets_only"
+          s=d["verifiedSizing"]
+          assert s["version"]==1 and s["sourceRun"]==50212846337 and s["fullChain"] is True and s["checkpoints"] is True and s["sessions"]==60
+          assert math.isfinite(s["vol"]) and s["vol"]>0 and s["targetPercent"]==math.floor(max(.2,min(1,.15/s["vol"]))*10+.5)*10
+          def iso(x): return f(x).isoformat()
+          assert s["signal"]==d["signal"]==s["lastReturnClose"] and s["execution"]==d["execution"]
+          signal=f(d["signal"])
+          pair=eligible_pair(sessions,lo,hi,signal,hi,lo)
+          assert pair=={"signal":"2026-11-30","effective":"2026-12-01"}
+          assert check_candidate(pair,{"signal":iso(d["signal"]),"execution":iso(d["execution"]),"list_verified":len(d["stocks"])==len({x["code"] for x in d["stocks"]})==20,"target_verified":True,"names_count":len(d["stocks"]),"source_cutoff":iso(s["lastReturnClose"])})
+          assert eligible_pair(sessions,lo,hi,signal,hi,signal) is None
+          print(json.dumps({"calendarSource":"Tushare trade_cal SSE","calendarDays":len(days),"pair":pair,"existingEncryptedSnapshotVerified":True,"sameSnapshotRepublishBlocked":True,"publish":False}))
+          PY

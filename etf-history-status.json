@@ -41,15 +41,13 @@
       "calendarSessions": 2033,
       "verifiedBatchSessions": 2030,
       "remainingBatchSessions": 3,
-      "newlyVerifiedSessions": 0,
+      "newlyVerifiedSessions": 1,
       "partiallySavedSessionsThisRun": 0,
       "repairedFactorRowsThisRun": 0,
       "pendingFactorRows": 0,
       "archivedPendingFactorRows": 1268,
       "mode": "by_trade_date_partial_repair",
-      "errors": {
-        "missing_or_invalid_data": 3
-      },
+      "errors": {},
       "benchmarks": [
         {
           "code": "512890.SH",
@@ -90,9 +88,55 @@
       ]
     }
   },
-  "checkedAt": "2026-12-18T01:25:18.817472+00:00",
+  "checkedAt": "2026-12-18T03:21:47.262170+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
-  "archiveId": "17184725506"
+  "authorWindows": {
+    "ruleVersion": "2026-12-09 R2",
+    "asof": "2026-12-17",
+    "market": "A",
+    "catalogProducts": 1750,
+    "windowProducts": {
+      "1": 1297,
+      "3": 737,
+      "5": 453,
+      "all": 422
+    },
+    "benchmarkWindows": {
+      "512890.SH": [
+        "1",
+        "3",
+        "5",
+        "all"
+      ],
+      "510300.SH": [
+        "1",
+        "3",
+        "5",
+        "all"
+      ],
+      "510210.SH": [
+        "1",
+        "3",
+        "5",
+        "all"
+      ],
+      "159915.SZ": [
+        "1",
+        "3",
+        "5",
+        "all"
+      ]
+    },
+    "windowDataReady": true,
+    "fullCalendarCompletionRequired": false,
+    "metadataWithFundType": 1750,
+    "metadataWithManager": 1750,
+    "defaultWindow": "3",
+    "defaultWindowAvailable": true,
+    "privatePackWritten": true,
+    "dashboardReady": false
+  },
+  "archiveId": "17191866067"
 }

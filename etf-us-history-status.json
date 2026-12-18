@@ -1,7 +1,7 @@
 {
   "state": "archive_acquired_not_author_window_validated",
   "source": "Alpaca SIP all-adjusted; separate author raw close x volume; Tushare ETF catalog",
-  "checkedAt": "2026-12-18T05:11:28.018478+00:00",
+  "checkedAt": "2026-12-18T08:54:10.612321+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "ordersSubmitted": false,
@@ -67,10 +67,10 @@
     "windowProducts": {
       "3": 1415,
       "5": 1154,
-      "10": 845
+      "10": 839
     },
     "windowRejected": {
-      "10:start_or_jump": 572,
+      "10:start_or_jump": 578,
       "5:start_or_jump": 263,
       "3:statistics": 1,
       "5:statistics": 1,
@@ -93,26 +93,14 @@
     "windowDataReady": true,
     "defaultWindow": "5",
     "fullCalendarCompletionRequired": false,
-    "earliestSPYPrice": "1997-12-31",
-    "historyScopeNeeds1990Source": false,
-    "earlySourceAudit": {
-      "source": "existing Sharadar SFP snapshot",
-      "scanStart": "1990-01-01",
-      "eligible": 986,
-      "productsWithEarlierPrice": 968,
-      "earlierRows": 1681443,
-      "earliestObserved": "1997-12-31",
-      "rejections": {
-        "overlap_raw_close_not_matched": 13
-      },
-      "SPYExtended": true
-    },
+    "earliestSPYPrice": "2016-01-04",
+    "historyScopeNeeds1990Source": true,
+    "earlySourceAudit": null,
     "recentLiquidityChecked": 2156,
     "classificationProducts": 1415,
-    "cashFallbackWeeks": 492,
+    "cashFallbackWeeks": 1,
     "privatePackWritten": true,
     "dashboardReady": false
   },
-  "archiveId": "17196044986",
-  "earlySourceRunId": "50229790955"
+  "archiveId": "17210571803"
 }

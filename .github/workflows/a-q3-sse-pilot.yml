@@ -1,4 +1,4 @@
-name: SSE Q3 EX actual selector null tie
+name: EX same-day null tie archive scope
 on:
   push:
     branches: [dot/a-q3-sse-pilot]
@@ -26,46 +26,69 @@ jobs:
           D=$(mktemp -d)
           trap 'rm -rf "$D"' EXIT
           export D
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16624667247/zip" > "$D/a.zip"
-          unzip -p "$D/a.zip" v2-bulk.enc > "$D/f.enc"
+          for id in 16625594631 16624944985 16624667247; do
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$D/$id.zip"
+            unzip -p "$D/$id.zip" v2-bulk.enc > "$D/$id.enc"
+            rm "$D/$id.zip"
+          done
           python - <<'PY'
-          import json, os, sqlite3
-          from decimal import Decimal
+          import json,os,sqlite3,math
           from pathlib import Path
+          from collections import Counter,defaultdict
+          import pandas as pd
           from smallcap_v2_bulk_collect import restore
-          base=Path(os.environ['D'])
-          db=base/'v.db'
-          restore(base/'f.enc',db)
-          from collections import Counter
-          import math, pandas as pd
           from smallcap_v2_offline_audit import candidate
           from smallcap_v2_financials import versions
-          signal='2026-11-30'; ep='fina_indicator_vip'; key='20260930'
-          with sqlite3.connect(db) as c:
-              raw=c.execute("SELECT raw FROM source_data WHERE endpoint=? AND query_key=?",(ep,key)).fetchone()[0]
-          rows=[]
-          for v in json.loads(raw):
-              if v.get('ts_code')!='600996.SH': continue
-              ca=candidate(ep,v,key,Counter())
-              if ca:
-                  (_,p),(d,typ,vals)=ca
-                  if d.isoformat()<signal:
-                      rows.append(dict(EX=vals[0], period=p.strftime('%Y%m%d'), ann_date=d.strftime('%Y%m%d'), report_type=typ))
-          f=pd.DataFrame(rows); q=pd.Period('2026Q3')
-          def info(d, latest=False):
-              m=versions(d,signal,latest=latest,extra=True).get(q,{}).get('EX',float('nan'))
-              return dict(missing=math.isnan(m),matches_original=math.isfinite(m) and abs(Decimal(str(m))-Decimal('39662950.60'))<=Decimal('.01'))
-          authoritative=info(f); last=info(f,True)
-          reference=f[(f.ann_date=='20261031') & f.EX.notna()]
-          retain=reference[reference.EX.map(lambda x: abs(Decimal(str(x))-Decimal('39662950.60'))<=Decimal('.01'))]
-          # Pilot only: change no selection rule, show what an explicit issuer/date
-          # official-source cert would recover. Never suppress a conflicting value.
-          exact=bool(len(retain) and len(retain)==len(reference) and not f.ann_date.ne('20261031').any())
-          certified=info(retain) if exact else None
-          finite=f[f.EX.notna()]
-          if not finite.empty:
-              conflict=pd.concat([finite,finite.assign(EX=finite.EX+100)])
-              assert info(conflict)['missing']
-              assert info(f.assign(EX=None))['missing']
-          print(json.dumps({'actualEXSelector':dict(eligible_rows=len(f),same_day_count=int((f.ann_date=='20261031').sum()),original_rule=authoritative,latest_rule=last,official_single_sample=certified)}))
+          base=Path(os.environ['D']); ep='fina_indicator_vip'
+          groups=defaultdict(lambda:defaultdict(list))
+          for id in ('16625594631','16624944985','16624667247'):
+              db=base/(id+'.db')
+              restore(base/(id+'.enc'),db)
+              with sqlite3.connect(db) as c:
+                  for key,raw in c.execute('SELECT query_key,raw FROM source_data WHERE endpoint=?',(ep,)):
+                      if not ('20120822'<=key<='20180930' or '20220830'<=key<='20260930'):
+                          continue
+                      for v in json.loads(raw):
+                          ca=candidate(ep,v,key,Counter())
+                          if ca:
+                              (code,p),(d,_,vals)=ca
+                              groups[(code,key)][d.strftime('%Y%m%d')].append(vals[0])
+              db.unlink()
+          def check(s):
+              limit=(pd.Timestamp(s)-pd.DateOffset(years=4,months=3)).strftime('%Y%m%d')
+              hits=set(); denom=0; unique_codes=set(); samples=Counter()
+              for (code,k), dates in groups.items():
+                  if not limit<=k<s:
+                      continue
+                  d=min(dates)
+                  if d>=s:
+                      continue
+                  denom+=1
+                  values=dates[d]
+                  nulls=sum(v is None for v in values)
+                  try:
+                      numbers={float(v) for v in values if v is not None}
+                  except (ValueError,TypeError):
+                      continue
+                  if nulls and len(numbers)==1 and all(map(math.isfinite,numbers)):
+                      hits.add((code,k));unique_codes.add(code)
+                      if samples['selector_confirmations']<8:
+                          f=pd.DataFrame(dict(period=[k]*len(values),ann_date=[d]*len(values),EX=values))
+                          val=next(iter(versions(f,pd.Timestamp(s),extra=True).values()))['EX']
+                          assert math.isnan(val)
+                          samples['selector_confirmations']+=1
+              return hits,dict(issuer_periods_with_eligible_EX_rows=denom,issuer_period_ties=len(hits),issuers_with_ties=len(unique_codes),**samples)
+          # Month-end calendar labels are diagnostic cutoff dates, not order dates.
+          # Historical dates use prior signal, boundary and final prior month-end.
+          historical=['20161031','20161122','20161130','20161230','20170126','20170228','20170331','20170428','20170531','20170630','20170731','20170831','20170929','20171031','20171130','20171229','20180131','20180228','20180330','20180427','20180531','20180629','20180731','20180831','20180928','20181018']
+          union=set()
+          aggregate=Counter()
+          for s in historical:
+              found,counts=check(s);union|=found
+              aggregate['sum_signal_issuer_period_ties']+=len(found)
+              aggregate['sum_signal_eligible_issuer_periods']+=counts['issuer_periods_with_eligible_EX_rows']
+              aggregate['signal_dates_with_ties']+=bool(found)
+              aggregate['peak_signal_ties']=max(aggregate['peak_signal_ties'],len(found))
+          _, recent=check('20261130')
+          print(json.dumps({'EXScope':{'historical':dict(aggregate, signal_dates=len(historical), unique_issuer_period_ties=len(union),unique_issuers=len({c for c,_ in union})), 'nov2026':recent, 'officially_corroborated_here':0,'selection_or_returns_replayed':False}}))
           PY

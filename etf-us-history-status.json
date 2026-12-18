@@ -1,7 +1,7 @@
 {
   "state": "archive_acquired_not_author_window_validated",
   "source": "Alpaca SIP all-adjusted; separate author raw close x volume; Tushare ETF catalog",
-  "checkedAt": "2026-12-18T16:41:43.671010+00:00",
+  "checkedAt": "2026-12-18T20:40:32.808707+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "ordersSubmitted": false,
@@ -102,5 +102,5 @@
     "privatePackWritten": true,
     "dashboardReady": false
   },
-  "archiveId": "17245713289"
+  "archiveId": "17265004663"
 }

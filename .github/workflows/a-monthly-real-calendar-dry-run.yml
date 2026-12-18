@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install tushare cryptography
+      - run: pip install tushare cryptography six
       - name: Check historical dates and protected snapshot without publishing
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}

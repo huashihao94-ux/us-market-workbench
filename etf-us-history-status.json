@@ -1,16 +1,16 @@
 {
   "state": "archive_acquired_not_author_window_validated",
   "source": "Alpaca SIP all-adjusted; separate author raw close x volume; Tushare ETF catalog",
-  "checkedAt": "2026-12-18T03:22:20.985865+00:00",
+  "checkedAt": "2026-12-18T04:51:37.739624+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "ordersSubmitted": false,
   "errors": {},
   "catalogState": "fresh",
   "liquidityScopeProducts": 2156,
-  "liquidityRefreshQueued": 2156,
-  "liquidityRefreshAttempted": 2156,
-  "freshQueueProducts": 3,
+  "liquidityRefreshQueued": 0,
+  "liquidityRefreshAttempted": 0,
+  "freshQueueProducts": 0,
   "repairEligibleProducts": 0,
   "repairQueuedProducts": 0,
   "repairAttemptedProducts": 0,
@@ -25,7 +25,7 @@
   "priceRows": 5314720,
   "latestExpectedSession": "2026-12-17",
   "calendarSessions": 2756,
-  "newlyPersistedProducts": 3,
+  "newlyPersistedProducts": 0,
   "historyStart": "2016-01-01",
   "benchmarks": [
     {
@@ -101,5 +101,5 @@
     "privatePackWritten": true,
     "dashboardReady": false
   },
-  "archiveId": "17191128922"
+  "archiveId": "17196657085"
 }

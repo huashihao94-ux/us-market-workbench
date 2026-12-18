@@ -1,0 +1,97 @@
+name: ETF author private dashboard validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/etf_render_private.py'
+      - 'scripts/test_etf_private_browser.py'
+      - '.github/workflows/etf-private-dashboard.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: etf-author-private-dashboard
+  cancel-in-progress: false
+jobs:
+  render:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {market: A, suffix: a, status: etf-history-status.json, archive: private-etf-history.enc}
+          - {market: US, suffix: us, status: etf-us-history-status.json, archive: private-etf-us-history.enc}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install private render and browser test dependencies
+        run: |
+          python -m pip install cryptography playwright
+          python -m playwright install --with-deps chromium
+      - name: Restore existing verified encrypted author data pack (no new acquisition)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          SOURCE_STATUS: ${{ matrix.status }}
+          SOURCE_ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          umask 077
+          id=$(python -c 'import os,json;d=json.load(open(os.environ["SOURCE_STATUS"]));assert d["authorWindows"]["privatePackWritten"];print(d["archiveId"])')
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/source.zip"
+          unzip -p "$RUNNER_TEMP/source.zip" "$SOURCE_ARCHIVE" > "$RUNNER_TEMP/source.enc"
+          python scripts/private_history_store.py decrypt "$RUNNER_TEMP/source.enc" "$RUNNER_TEMP/local.sqlite"
+      - name: Generate local HTML and verify author data in real browser
+        env:
+          MARKET: ${{ matrix.market }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python scripts/etf_render_private.py "$MARKET" "$RUNNER_TEMP/local.sqlite" "$RUNNER_TEMP/local.html"
+          python scripts/test_etf_private_browser.py "$MARKET" "$RUNNER_TEMP/local.html" "$RUNNER_TEMP/browser-status.json"
+      - name: Encrypt validated HTML and source data, never upload plaintext
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: python scripts/private_history_store.py encrypt "$RUNNER_TEMP/local.sqlite" "$RUNNER_TEMP/private-dashboard.enc"
+      - uses: actions/upload-artifact@v4
+        id: archive
+        with:
+          name: private-etf-dashboard-${{ matrix.suffix }}
+          path: ${{ runner.temp }}/private-dashboard.enc
+          retention-days: 30
+          if-no-files-found: error
+          compression-level: 0
+      - name: Publish acceptance metadata only
+        env:
+          ARTIFACT_ID: ${{ steps.archive.outputs.artifact-id }}
+          SOURCE_STATUS: ${{ matrix.status }}
+          MARKET_SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import pathlib,os,json,datetime
+          d=json.load(open(os.environ["SOURCE_STATUS"]))
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])
+          s=json.loads((p/"browser-status.json").read_text())
+          s.update(asof=d["authorWindows"]["asof"],sourceArchiveId=d["archiveId"],artifactId=os.environ["ARTIFACT_ID"],runId=os.environ["GITHUB_RUN_ID"],checkedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),localPrivateDashboardReady=True,publicDashboardReady=False,fullAuthorUIAcceptance=False)
+          (p/"dashboard-status.json").write_text(json.dumps(s,ensure_ascii=False,indent=2))
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          file="etf-private-dashboard-${MARKET_SUFFIX}-status.json"
+          for n in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            cp "$RUNNER_TEMP/dashboard-status.json" "$file"
+            git add "$file"
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "Verify private ETF dashboard ${MARKET_SUFFIX} with real author-window data"
+            if git push origin HEAD:main; then exit 0; fi
+          done
+          exit 1
+      - if: always()
+        run: rm -f "$RUNNER_TEMP"/source.zip "$RUNNER_TEMP"/source.enc "$RUNNER_TEMP"/local.sqlite* "$RUNNER_TEMP"/local.html "$RUNNER_TEMP"/private-dashboard.enc

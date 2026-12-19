@@ -1,0 +1,32 @@
+name: CNINFO one-page public quarterly filings
+on:
+  push:
+    branches: [dot/a-dec-ex-eligibility]
+    paths: ['.github/workflows/a-ex-cninfo-day.yml']
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python - <<'PY'
+          import urllib.request, urllib.error, urllib.parse, json
+          params={'pageNum':1,'pageSize':10,'column':'szse','tabName':'fulltext','category':'category_sjdbg_szsh','seDate':'2026-10-30~2026-10-31','isHLtitle':'true'}
+          url='https://www.cninfo.com.cn/new/hisAnnouncement/query'
+          req=urllib.request.Request(url,data=urllib.parse.urlencode(params).encode(),headers={'Accept':'application/json','Content-Type':'application/x-www-form-urlencoded','Referer':'https://www.cninfo.com.cn/new/disclosure/stock?plate=szse','User-Agent':'Mozilla/5.0'})
+          try:
+              with urllib.request.urlopen(req,timeout=12) as f:
+                  out={'status':f.status}
+                  j=json.loads(f.read(300000))
+              rows=j.get('announcements') or []
+              out.update(returned=len(rows),total=j.get('totalAnnouncement'),quarter=sum('第三季度报告' in str(x.get('announcementTitle','')) for x in rows),hasDocumentPath=sum(bool(x.get('adjunctUrl')) for x in rows))
+          except urllib.error.HTTPError as e:
+              out={'HTTPError':e.code}
+          except Exception as e:
+              out={'failureType':type(e).__name__}
+          print(json.dumps({'CNINFOPublicDateProbe':out}))
+          PY

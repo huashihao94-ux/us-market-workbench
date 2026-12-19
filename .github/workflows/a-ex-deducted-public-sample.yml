@@ -1,0 +1,45 @@
+name: Public filing deducted-net-profit source check
+on:
+  push:
+    branches: [dot/a-dec-ex-eligibility]
+    paths: ['.github/workflows/a-ex-deducted-public-sample.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install tushare
+      - env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          python - <<'PY'
+          from decimal import Decimal as D
+          import json,os
+          import tushare as ts
+          import pandas as pd
+          # Independent public control, not drawn from the selection;
+          # SSE 600996_20261031_XDEJ.pdf page 1, cumulative and standalone Q3.
+          expected_cum=D('-834137759.10')
+          expected_q=D('-264817088.78')
+          expected_ni=D('-794474808.50')
+          expected_ex=expected_ni-expected_cum
+          api=ts.pro_api(os.environ['TUSHARE_TOKEN'])
+          try:
+              f=api.fina_indicator(ts_code='600996.SH',period='20260930',fields='ts_code,ann_date,end_date,extra_item,profit_dedt,q_dtprofit')
+          except Exception as exc:
+              print(json.dumps({'deductedSourceStatus':type(exc).__name__}))
+              raise SystemExit(2) from None
+          f=f[(f.ann_date.astype(str)=='20261031')&(f.end_date.astype(str)=='20260930')]
+          match=lambda v,target: pd.notna(v) and abs(D(str(v))-target)<=D('.01')
+          report={"sameFilingDateRows":len(f),"deductedMatchesCumulative":sum(match(v,expected_cum) for v in f.profit_dedt),
+              "deductedMatchesStandalone":sum(match(v,expected_q) for v in f.profit_dedt),
+              "quarterFieldMatchesStandalone":sum(match(v,expected_q) for v in f.q_dtprofit),
+              "originalEXMissingButDeductedMatches":sum(pd.isna(x) and match(y,expected_cum) for x,y in zip(f.extra_item,f.profit_dedt)),
+              "cumulativeDeductedMatchesAndEXMatches":sum(match(x,expected_ex) and match(y,expected_cum) for x,y in zip(f.extra_item,f.profit_dedt))}
+          print(json.dumps({'deductedSourcePublicPilot':report}))
+          PY

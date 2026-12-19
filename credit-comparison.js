@@ -2,7 +2,6 @@
 (function(){
 "use strict";
 const DAY=86400000, SP="SP500", HY="BAMLH0A0HYM2", STORAGE="credit-comparison-local-v1";
-const URL="https://fred.stlouisfed.org/graph/fredgraph.csv?id=SP500%2CBAMLH0A0HYM2";
 const dateNum=s=>Date.parse(s+"T00:00:00Z");
 const validDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(dateNum(s))&&new Date(dateNum(s)).toISOString().slice(0,10)===s;
 function readCSV(csv){
@@ -66,19 +65,29 @@ function dateTicks(start,end,mobile){
   if(ticks.length<2&&end>start+DAY) return [new Date(start).toISOString().slice(0,10),new Date(end).toISOString().slice(0,10)];
   return ticks;
 }
-if(typeof module==="object"&&module.exports){module.exports={readCSV,niceScale,nearest,makeRange,dateTicks,subtractMonths};return}
+function buildVixRows(publicData){
+  const sp=publicData?.indices?.sp500?.recent||[],vix=publicData?.riskMonitor?.vix?.history||[];
+  const m=new Map(sp.filter(p=>validDate(p.d)&&Number.isFinite(p.v)&&p.v>0).map(p=>[p.d,p.v]));
+  const v=new Map(vix.filter(p=>validDate(p.d)&&Number.isFinite(p.v)&&p.v>=0).map(p=>[p.d,p.v]));
+  return [...v.keys()].filter(d=>m.has(d)).sort().map(d=>({d,sp:m.get(d),hy:v.get(d)}));
+}
+if(typeof module==="object"&&module.exports){module.exports={readCSV,niceScale,nearest,makeRange,dateTicks,subtractMonths,buildVixRows};return}
 const canvas=document.getElementById("creditCompactPlot"),status=document.getElementById("creditStatus");
 if(!canvas||!status)return;
 const dateTag=document.getElementById("creditDate"),readout=document.getElementById("creditReadout");
 const btn=document.getElementById("creditRefresh"),input=document.getElementById("creditImport");
 const compactBox=document.getElementById("creditCompactBox"),originalBox=document.getElementById("creditOriginalFallback");
 function showOriginal(){
-  if(records.length||!originalBox)return;
+  if(records.length||!originalBox||isVix())return;
   compactBox.style.display="none";originalBox.style.display="block";dateTag.textContent="原站对照图";
   
 }
 function showCompact(){if(compactBox)compactBox.style.display="block";if(originalBox)originalBox.style.display="none"}
-let records=[],origin="",selected=null,loadedAt="",saved=false,busy=false,fallback=[],loadFailure="";
+let records=[],origin="",selected=null,loadedAt="",saved=false,busy=false,fallback=[],vixRecords=[],loadFailure="";
+let mode="credit",modeChosen=false;const modeButtons=[...document.querySelectorAll("#creditModes [data-credit-mode]")],modeNote=document.getElementById("creditModeNote"),title=document.getElementById("creditTitle"),privateControls=document.getElementById("creditPrivateControls"),attribution=document.getElementById("creditAttribution");
+const isVix=()=>mode==="vix";
+const riskName=()=>isVix()?"VIX":"利差";
+const riskUnit=()=>isVix()?"点":"bp";
 let period="all";
 const rangeLabel=document.getElementById("creditRangeLabel"),rangeButtons=[...document.querySelectorAll("#creditRanges [data-credit-range]")];
 function commonRows(){return records.filter(r=>Number.isFinite(r.sp)&&Number.isFinite(r.hy))}
@@ -90,7 +99,7 @@ function changePeriod(value){
   draw();
 }
 for(const button of rangeButtons)button.addEventListener("click",()=>changePeriod(button.dataset.creditRange));
-const fmt=(v,k)=>v===null||!Number.isFinite(v)?"—":v.toLocaleString("en-US",{maximumFractionDigits:k==="sp"?2:1});
+const fmt=(v,k)=>v===null||!Number.isFinite(v)?"—":v.toLocaleString("en-US",{maximumFractionDigits:k==="sp"||isVix()?2:1});
 function restore(){
   try{
     const obj=JSON.parse(localStorage.getItem(STORAGE)||"null");
@@ -100,7 +109,7 @@ function restore(){
 function accept(csv,source){
   records=readCSV(csv);origin=source;loadedAt=new Date().toISOString();selected=dateNum(commonRows().at(-1)?.d||records.at(-1).d);saved=false;
   try{localStorage.setItem(STORAGE,JSON.stringify({csv,loadedAt}));saved=true}catch{}
-  loadFailure="";showCompact();updateText();draw();
+  loadFailure="";modeChosen=true;showMode("credit");
 }
 // The activation payload is delivered to the individual user in the URL fragment.
  // Browsers do not send fragments to the web server. Values remain in this device.
@@ -137,25 +146,46 @@ async function activatePrivateFragment(){
     updateText();showOriginal();return false;
   }
 }
-function currentRows(){return records.length?records:fallback}
+function currentRows(){return isVix()?vixRecords:records}
 function lastOf(points,k){for(let i=points.length-1;i>=0;i--)if(Number.isFinite(points[i][k]))return points[i];return null}
 function updateText(){
   const points=currentRows(),s=lastOf(points,"sp"),b=lastOf(points,"hy");
+  if(isVix()){
+    dateTag.textContent=s&&b?"截至 "+s.d:"读取现有行情";
+    if(modeNote)modeNote.textContent="VIX 是股票市场预期波动率，不是高收益债信用利差。使用工作台已采集的同日数据。";
+    status.textContent=s&&b?"标普500 / VIX 共同日线 "+s.d+" · "+points.length+"个有效交易日 · 随现有后台更新":"正在读取工作台的 VIX 日线…";
+    return;
+  }
+  if(modeNote)modeNote.textContent=records.length?"原作者指标 · ICE BofA 美国高收益债 OAS":"原作者指标 · FRED 原站对照图（原始日频数据暂不能自动获取）";
   dateTag.textContent=!records.length&&originalBox?.style.display==="block"?"原站对照图":s&&b?(s.d===b.d?"截至 "+s.d:"两指标日期不同"):(s?"标普 "+s.d:"等待数据");
   if(records.length){
     const stale=fallback.at(-1)?.d&&s?.d<fallback.at(-1).d?" · 标普源日期晚于本机文件，请刷新或重新导入":"";
     status.textContent=origin+" · 标普 "+s.d+" / 利差 "+b.d+(saved?" · 已保存在本机":" · 本次会话有效")+stale+(loadFailure?" · "+loadFailure:"");
   }else{
-    status.textContent=loadFailure||"正在尝试从 FRED 直接读取双序列；若原站不允许跨域，请下载原始CSV后导入。";
+    status.textContent=loadFailure||"FRED 原站对照图；信用利差日频数据自动获取受限。";
   }
 }
-function setFallback(){
-  // Use the already published S&P 500 closes as a clearly labeled fallback for
-  // the upper panel only. Missing licensed spread values are never synthesized.
-  let recent=[];
-  try{recent=typeof data!=="undefined"?data?.indices?.sp500?.recent||[]:[]}catch{}
-  fallback=recent.filter(p=>validDate(p.d)&&Number.isFinite(p.v)&&p.v>0).map(p=>({d:p.d,sp:p.v,hy:null}));
+function showMode(next){
+  mode=next;selected=null;
+  if(title)title.textContent=isVix()?"标普500与VIX恐慌指数":"标普500与高收益债信用利差";
+  for(const button of modeButtons){const active=button.dataset.creditMode===mode;button.setAttribute("aria-pressed",String(active));button.classList.toggle("primary",active)}
+  if(privateControls)privateControls.style.display=isVix()?"none":"contents";
+  if(attribution)attribution.style.display=isVix()?"none":"block";
+  if(isVix()||records.length)showCompact();else showOriginal();
+  if(btn)btn.textContent=isVix()?"刷新现有行情":"查看原站数据";
   updateText();draw();
+}
+for(const button of modeButtons)button.addEventListener("click",()=>{modeChosen=true;showMode(button.dataset.creditMode)});
+function setFallback(source){
+  // data is the existing public workbench snapshot; no additional interface.
+  let snapshot=null;try{snapshot=source?.indices?source:typeof data!=="undefined"?data:null}catch{}
+  const recent=snapshot?.indices?.sp500?.recent||[];
+  fallback=recent.filter(p=>validDate(p.d)&&Number.isFinite(p.v)&&p.v>0).map(p=>({d:p.d,sp:p.v,hy:null}));
+  const prior=vixRecords.length;
+  vixRecords=buildVixRows(snapshot);
+  if(!records.length&&!modeChosen&&vixRecords.length&&!location.hash.startsWith("#creditSpread~"))showMode("vix");
+  else if(isVix()&&vixRecords.length&&!prior)showMode("vix");
+  else {updateText();draw()}
 }
 function draw(){
   const rect=canvas.getBoundingClientRect(),W=Math.floor(rect.width);
@@ -176,7 +206,7 @@ function draw(){
     const s=rows.find(p=>Number.isFinite(p.sp)),b=rows.find(p=>Number.isFinite(p.hy));
     const missing=[];
     if(view.limited)missing.push("不足所选年限");
-    if(b&&dateNum(b.d)-start>7*DAY)missing.push("利差自 "+b.d+" 起");
+    if(b&&dateNum(b.d)-start>7*DAY)missing.push(riskName()+"自 "+b.d+" 起");
     if(s&&dateNum(s.d)-start>7*DAY)missing.push("标普自 "+s.d+" 起");
     rangeLabel.textContent=(period==="all"?"全部可比历史 · ":"")+first+" 至 "+last+(missing.length?" · "+missing.join(" · "):"");
   }
@@ -211,8 +241,8 @@ function draw(){
     ctx.textAlign="left";ctx.font="600 "+(mobile?10:12)+"px Arial,sans-serif";ctx.fillText(fmt(p[k],k),X1+4,Math.max(top+5,Math.min(bottom-5,yy)));
     ctx.font=(mobile?"10px":"11px")+" Arial, sans-serif";
   }
-  panel("sp",Y0,Y1,records.length?"标普500（点）":"标普500（点） · 工作台可用区间",blue);
-  panel("hy",Y2,Y3,"高收益债信用利差（bp）",red);
+  panel("sp",Y0,Y1,"标普500（点）",blue);
+  panel("hy",Y2,Y3,isVix()?"VIX 恐慌指数（点）":"高收益债信用利差（bp）",red);
   ctx.fillStyle=axis;ctx.font=(mobile?"9px":"11px")+" Arial,sans-serif";
   for(let i=0;i<ticks.length;i++){
     const d=ticks[i];ctx.textAlign=i===0?"left":i===ticks.length-1?"right":"center";
@@ -222,12 +252,12 @@ function draw(){
     const p=pSelected,xx=x(p.d);
     ctx.strokeStyle="#697a87";ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(xx,Y0);ctx.lineTo(xx,Y3);ctx.stroke();ctx.setLineDash([]);
     for(const m of markers){ctx.fillStyle=m.color;ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(m.x,m.y,4.2,0,2*Math.PI);ctx.fill();ctx.stroke()}
-    readout.innerHTML="<strong>"+p.d+"</strong><span style=\"color:#1c5b8f\">标普 "+fmt(p.sp,"sp")+"</span><span style=\"color:#ae3e49\">利差 "+fmt(p.hy,"hy")+" bp</span>";
+    readout.innerHTML="<strong>"+p.d+"</strong><span style=\"color:#1c5b8f\">标普 "+fmt(p.sp,"sp")+"</span><span style=\"color:#ae3e49\">"+riskName()+" "+fmt(p.hy,"hy")+" "+riskUnit()+"</span>";
   }else{
     const p=lastOf(rows,"sp"),q=lastOf(rows,"hy");
-    readout.textContent=(p?"标普 "+p.d+"　"+fmt(p.sp,"sp"):"标普暂无数据")+(q?"　｜　利差 "+q.d+"　"+fmt(q.hy,"hy")+" bp":"　｜　利差暂无");
+    readout.textContent=(p?"标普 "+p.d+"　"+fmt(p.sp,"sp"):"标普暂无数据")+(q?"　｜　"+riskName()+" "+q.d+"　"+fmt(q.hy,"hy")+" "+riskUnit():"　｜　"+riskName()+"暂无");
   }
-  canvas.setAttribute("aria-label","同一日期轴，上图标普500，下图信用利差（基点）。"+readout.textContent);
+  canvas.setAttribute("aria-label","同一日期轴，上图标普500，下图"+riskName()+"（"+riskUnit()+"）。"+readout.textContent);
   canvas._range={left:X0,right:X1,start,end};
 }
 function pick(e){
@@ -240,17 +270,19 @@ canvas.addEventListener("pointerdown",pick);
 
 input.addEventListener("change",async()=>{const f=input.files?.[0];if(!f)return;try{if(f.size>2e6)throw new Error("文件超过2MB");accept(await f.text(),"本机导入 FRED CSV")}catch(e){loadFailure="导入失败："+e.message;updateText()}finally{input.value=""}});
 async function refresh(){
-  if(busy)return;busy=true;btn.disabled=true;btn.textContent="读取中…";status.textContent="从 FRED 原站读取数据（仅本机）…";
-  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),9000);
+  if(busy)return;
+  if(!isVix()){
+    if(records.length){status.textContent="本机信用利差快照已保留；FRED 自动下载受限，原站可查看最新值。";return}
+    const frame=originalBox?.querySelector("iframe");if(frame){const src=frame.getAttribute("src");frame.setAttribute("src",src)}
+    return;
+  }
+  busy=true;btn.disabled=true;btn.textContent="读取中…";
   try{
-    const r=await fetch(URL,{mode:"cors",credentials:"omit",cache:"no-store",signal:controller.signal});
-    if(!r.ok)throw new Error("HTTP "+r.status);accept(await r.text(),"FRED 原站本机读取");
-  }catch(e){
-    loadFailure=records.length?"原站直连失败，保留已导入的本机数据。":"原站数据直连受限，暂时显示官方对照图；打开私人快捷链接即可载入本机数据。";updateText();showOriginal();
-  }finally{clearTimeout(timeout);busy=false;btn.disabled=false;btn.textContent="刷新数据"}
+    // Reuse the same loader and event the public workbench already uses.
+    if(typeof reload==="function")await reload();else setFallback();
+  }finally{busy=false;btn.disabled=false;btn.textContent="刷新现有行情"}
 }
-restore();setFallback();window.addEventListener("credit:index-updated",setFallback);btn.addEventListener("click",refresh);
+restore();showMode("credit");setFallback();window.addEventListener("credit:index-updated",setFallback);btn.addEventListener("click",refresh);
 if(typeof ResizeObserver==="function")new ResizeObserver(draw).observe(canvas.parentElement);else window.addEventListener("resize",draw);
-if(!records.length){showOriginal();status.textContent="当前显示 FRED 原站对照图；由个人快捷链接载入后，此手机会自动显示上下联动图。"}else{showCompact();updateText();draw()}
 if(location.hash.startsWith("#creditSpread~")){status.textContent="正在载入历史曲线…";activatePrivateFragment()}
 })();

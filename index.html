@@ -16,16 +16,22 @@
 <div id="status" class="status">正在加载行情数据…</div>
 <div class="grid twocol" id="summary"><article class="panel"><h2>标普500 · S&amp;P 500</h2><span class="muted">等待数据</span></article><article class="panel"><h2>纳斯达克综合指数 · NASDAQ Composite</h2><span class="muted">等待数据</span></article></div>
 <section id="creditSpread" class="panel" style="margin-top:20px;scroll-margin-top:100px">
-<div class="chartheader"><div><h2 style="margin:0">标普500与美国高收益债信用利差</h2><div class="small muted">ICE BofA US High Yield OAS · BAMLH0A0HYM2 · 日频</div></div></div>
-<div class="small muted">信用利差衡量低评级企业债相对美国国债的风险溢价。利差扩大反映信用市场压力上升，利差收窄反映压力缓解；并非单独判断股市见底的买卖信号。</div>
-<div class="filters" style="margin-top:14px">
-<button type="button" class="btn primary" id="creditView">查看官方日频对照图</button>
-<a class="btn" href="https://fred.stlouisfed.org/graph/?g=22h4L" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit">打开 FRED 原图 ↗</a>
+<div class="chartheader"><div><h2 style="margin:0">标普500与高收益债信用利差</h2><div class="small muted">从2025年1月1日起 · 日线对照 · BAMLH0A0HYM2</div></div></div>
+<div class="filters" style="margin-top:10px">
+<button type="button" class="btn primary" id="creditView">展开上下对照图</button>
+<a class="btn" href="https://fred.stlouisfed.org/graph/?g=22h4L" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit">同图对照 ↗</a>
 </div>
-<div id="creditFrameBox" style="display:none;margin-top:14px;overflow:hidden;border-radius:9px;background:#fff">
-<iframe id="creditFrame" title="FRED 官方交互图：标普500与美国高收益债信用利差" style="display:block;width:100%;border:0" referrerpolicy="no-referrer" loading="lazy" allowfullscreen></iframe>
+<div id="creditFrameBox" style="display:none;margin-top:14px;overflow:hidden;min-width:0">
+<div style="margin-bottom:5px;font-weight:700;color:#8bbef7"><span class="dot" style="background:#0073e6"></span>标普500指数（点）</div>
+<div style="border-radius:9px;overflow:hidden;background:#fff">
+<iframe id="creditPriceFrame" title="标普500指数官方日线，2025年以来" style="display:block;width:100%;border:0" referrerpolicy="no-referrer" loading="lazy" allowfullscreen></iframe>
 </div>
-<p class="small muted" style="margin-bottom:0" id="creditSourceNote">2025年1月1日至原站最新观测日，两个序列共用时间轴；标普500以点为单位，利差以百分比为单位（1%＝100基点）。原图由 FRED 直接加载，供个人查看，不向本站提交或保存 ICE 的历史数据。来源：<a style="color:var(--cyan)" href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2" target="_blank" rel="noopener noreferrer">ICE Data Indices via FRED</a>。若图表加载受限，请点击原图。</p>
+<div style="margin:12px 0 5px;font-weight:700;color:#ff8796"><span class="dot" style="background:#d62828"></span>美国高收益债信用利差（基点 / bp）</div>
+<div style="border-radius:9px;overflow:hidden;background:#fff">
+<iframe id="creditSpreadFrame" title="高收益债信用利差官方日线，百分比乘100换算为基点" style="display:block;width:100%;border:0" referrerpolicy="no-referrer" loading="lazy" allowfullscreen></iframe>
+</div>
+</div>
+<p id="creditSourceNote" class="small muted" style="margin-bottom:0">蓝线为标普500，红线为高收益债信用利差（1%＝100基点）。两图从同一天开始、各自使用 FRED 最新观测值；发布日期可能不同，图表缩放各自独立。利差扩大意味着信用压力上升，但不单独构成见底信号。供个人查看，本站不保存或再发布 ICE 原始数据。来源：<a style="color:var(--cyan)" href="https://fred.stlouisfed.org/graph/?g=22h4X" target="_blank" rel="noopener noreferrer">标普500原图</a> · <a style="color:var(--cyan)" href="https://fred.stlouisfed.org/graph/?g=22h4Y" target="_blank" rel="noopener noreferrer">信用利差原图（基点）</a>。</p>
 </section>
 <section style="margin-top:26px"><div class="chartheader"><div><h2 style="margin:0">历史下跌路径对比</h2><div class="small muted">横轴：距离阶段高点的交易日；纵轴：回撤百分比 / 200日均线偏离百分比</div></div><div class="filters"><label for="indexPick">指数</label><select id="indexPick"><option value="sp500">标普500</option><option value="nasdaq">纳斯达克</option></select><label for="limitPick">窗口</label><select id="limitPick"><option value="65">65交易日</option><option value="120" selected>120交易日</option><option value="180">180交易日</option><option value="260">260交易日</option></select></div></div>
 <div class="grid twocol">
@@ -91,22 +97,24 @@ $("fresh").style.color=delayed?"#ffd08d":"";
 if(Object.keys(j.indices||{}).length===0)status("行情尚未生成或数据供应商不可用。请在 GitHub Actions 中运行 Update index data，然后刷新。");else{const dates=Object.values(j.indices).map(v=>v.asof);status("已读取行情文件 · 指数真实收盘日期："+dates.join(" / ")+"。点击刷新不会直接向交易所拉取最新行情。"+(j.errors?.length?" 部分数据采用旧缓存；请检查Actions日志。":""));}redrawSummary();drawCheckboxes();redrawCharts()}catch(e){status("无法读取行情数据："+e.message+"。请确认 Pages 已启用、Actions 已完成及 data.json 已生成。");$("fresh").textContent="未连接数据"}finally{btn.disabled=false;btn.textContent="↻ 刷新数据"}}
 $("refresh").addEventListener("click",reload);document.addEventListener("market:refresh",reload);reload();
 
-// The remote graph is loaded only on the viewer's request. No licensed data are
-// downloaded by our backend, added to data.json, or cached/re-published here.
+// Source-hosted independent charts: view personally, no licensed data storage.
 (function(){
-  const button=document.getElementById("creditView");
-  const box=document.getElementById("creditFrameBox");
-  const frame=document.getElementById("creditFrame");
-  if(!button||!box||!frame)return;
+  const button=document.getElementById("creditView"), box=document.getElementById("creditFrameBox");
+  const price=document.getElementById("creditPriceFrame"), spread=document.getElementById("creditSpreadFrame");
+  if(!button||!box||!price||!spread)return;
   function show(){
     box.style.display="block";
-    const width=Math.max(280,Math.floor(box.clientWidth));
-    const height=width<600?365:475;
-    frame.style.height=(height+50)+"px";
-    frame.src="https://fred.stlouisfed.org/graph/graph-landing.php?g=22h4L&width="+width+"&height="+height;
-    button.textContent="刷新官方对照图";
+    const width=Math.max(270,Math.floor(box.clientWidth));
+    const height=width<600?250:310;
+    for(const [frame,g] of [[price,"22h4X"],[spread,"22h4Y"]]){
+      frame.style.height=(height+50)+"px";
+      frame.src="https://fred.stlouisfed.org/graph/graph-landing.php?g="+g+"&width="+width+"&height="+height;
+    }
+    button.textContent="刷新上下对照图";
   }
   button.addEventListener("click",show);
+  // A link directly to this named section expresses the viewer's intent to view it.
+  if(location.hash==="#creditSpread")requestAnimationFrame(show);
 })();
 </script><script src="refresh_center.js?v=20261126c" defer></script><script src="us_risk_monitor.js?v=20261202valuation2" defer></script>
 </body></html>

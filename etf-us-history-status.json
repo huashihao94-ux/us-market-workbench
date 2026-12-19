@@ -1,39 +1,39 @@
 {
   "state": "archive_acquired_not_author_window_validated",
   "source": "Alpaca SIP all-adjusted; separate author raw close x volume; Tushare ETF catalog",
-  "checkedAt": "2026-12-19T00:58:37.849972+00:00",
+  "checkedAt": "2026-12-19T04:44:10.241792+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "ordersSubmitted": false,
   "errors": {},
   "catalogState": "fresh",
   "liquidityScopeProducts": 2156,
-  "liquidityRefreshQueued": 0,
-  "liquidityRefreshAttempted": 0,
-  "freshQueueProducts": 0,
+  "liquidityRefreshQueued": 2156,
+  "liquidityRefreshAttempted": 2156,
+  "freshQueueProducts": 3,
   "repairEligibleProducts": 0,
   "repairQueuedProducts": 0,
   "repairAttemptedProducts": 0,
   "turnoverRowsRecovered": 0,
-  "archivePriceRows": 5314720,
-  "activeCatalogPriceRows": 5286134,
+  "archivePriceRows": 5314723,
+  "activeCatalogPriceRows": 5286137,
   "missingTurnoverRows": 174359,
   "expectedProducts": 4040,
   "collectedProducts": 4036,
   "completeCalendarProducts": 3,
   "productsThroughLatest": 3,
-  "priceRows": 5314720,
-  "latestExpectedSession": "2026-12-17",
-  "calendarSessions": 2756,
-  "newlyPersistedProducts": 0,
+  "priceRows": 5314723,
+  "latestExpectedSession": "2026-12-18",
+  "calendarSessions": 2757,
+  "newlyPersistedProducts": 3,
   "historyStart": "2016-01-01",
   "benchmarks": [
     {
       "code": "SPY",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-17",
-        "rows": 2756,
+        "last": "2026-12-18",
+        "rows": 2757,
         "state": "complete"
       }
     },
@@ -41,8 +41,8 @@
       "code": "BIL",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-17",
-        "rows": 2756,
+        "last": "2026-12-18",
+        "rows": 2757,
         "state": "complete"
       }
     },
@@ -50,8 +50,8 @@
       "code": "AGG",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-17",
-        "rows": 2756,
+        "last": "2026-12-18",
+        "rows": 2757,
         "state": "complete"
       }
     }
@@ -61,17 +61,17 @@
   "authorWindows": {
     "ruleVersion": "2026-12-09",
     "market": "US",
-    "asof": "2026-12-17",
+    "asof": "2026-12-18",
     "catalogProducts": 4040,
-    "scopeProducts": 1418,
+    "scopeProducts": 1422,
     "windowProducts": {
-      "3": 1415,
-      "5": 1154,
-      "10": 839
+      "3": 1419,
+      "5": 1159,
+      "10": 841
     },
     "windowRejected": {
-      "10:start_or_jump": 578,
-      "5:start_or_jump": 263,
+      "10:start_or_jump": 580,
+      "5:start_or_jump": 262,
       "3:statistics": 1,
       "5:statistics": 1,
       "10:statistics": 1,
@@ -97,10 +97,10 @@
     "historyScopeNeeds1990Source": true,
     "earlySourceAudit": null,
     "recentLiquidityChecked": 2156,
-    "classificationProducts": 1415,
+    "classificationProducts": 1419,
     "cashFallbackWeeks": 1,
     "privatePackWritten": true,
     "dashboardReady": false
   },
-  "archiveId": "17282181160"
+  "archiveId": "17292485838"
 }

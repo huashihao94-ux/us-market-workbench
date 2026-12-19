@@ -1,7 +1,7 @@
-name: V2 real selector dated frozen-source regression
+name: December EX actual-path exposure audit
 on:
   push:
-    branches: [dot/a-dated-real-selector]
+    branches: [dot/a-dec-ex-eligibility]
     paths: ['.github/workflows/a-v2-dated-real-selector.yml']
   workflow_dispatch:
     inputs:
@@ -69,7 +69,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           PYTHONPATH: scripts
           V2_AUTHOR_BASELINE: '1'
         run: |
@@ -118,11 +117,8 @@ jobs:
               execution=next_days[0]
               calendar_origin="existing SSE calendar"
           else:
-              n=query(os.environ["TUSHARE_TOKEN"],"trade_cal",exchange="SSE",
-                      start_date=(pd.Timestamp(sig)+pd.Timedelta(days=1)).strftime("%Y%m%d"),end_date=(pd.Timestamp(sig)+pd.Timedelta(days=12)).strftime("%Y%m%d"),is_open="1",fields="cal_date,is_open")
-              assert len(n) and n.is_open.astype(str).eq("1").all()
-              execution=min(n.cal_date.astype(str))
-              calendar_origin="SSE 3-day calendar query"
+              execution=unseal(Path(os.environ["RUNNER_TEMP"])/"previous"/"dec2026-author-v2-target.enc")["execution"]
+              calendar_origin="pinned prior SSE-verified execution"
           assert pd.Period(execution[:6],freq="M")==month+1
           meta=eng.metadata(root)
           seed=unseal(root/"history-seeds.enc")["years"][str(yr)]
@@ -182,6 +178,36 @@ jobs:
               raise SystemExit(0)
           codes=certified_codes(root,meta)
           stock=load_stock_only(root,div)
+          import smallcap_v2_financials as ff
+          original=ff.financial_features
+          audit_ex=[]
+          def observe(tables,signal,MC):
+              rec=original(tables,signal,MC)
+              inc=ff.versions(tables["income"],signal)
+              eligible=[q for q in inc if q.end_time.normalize()>=pd.Timestamp(signal)-pd.DateOffset(years=1)]
+              hit=False
+              if eligible and not tables["extra"].empty:
+                  q=max(eligible)
+                  f=tables["extra"].copy()
+                  f["d"]=pd.to_datetime(f.ann_date,errors="coerce",format="%Y%m%d")
+                  f["p"]=pd.to_datetime(f.period,errors="coerce",format="%Y%m%d")
+                  f=f[(f.d>=f.p)&(f.d<pd.Timestamp(signal))&f.p.dt.to_period("Q").isin([q-k for k in range(7)])]
+                  for _,g in f.groupby("p"):
+                      v=pd.to_numeric(g.loc[g.d.eq(g.d.min()),"EX"],errors="coerce")
+                      if v.isna().any() and v.dropna().nunique()==1 and np.isfinite(v.dropna()).all():
+                          hit=True
+                          break
+              audit_ex.append((hit,tuple(k for k in ("M1","M2","M3","Q1","Q2","Q3","G1","G2","V1","V2","V3") if not np.isfinite(rec[k]))))
+              return rec
+          ff.financial_features=observe
+          orig_smoke=eng.real_financial_feature_smoke
+          financial_codes=[]
+          def observe_pool(*a,**kw):
+              df=orig_smoke(*a,**kw)
+              financial_codes.extend(df.code)
+              assert len(financial_codes)==len(audit_ex)
+              return df
+          eng.real_financial_feature_smoke=observe_pool
           ranks,complete,_=eng.scores(market,fin,div,members,explain,sig,daily=daily,
               certified_dividend_codes=codes,certified_stock_only=stock,author_baseline=True)
           expected=pd.period_range(month-11,month,freq="M")
@@ -206,22 +232,6 @@ jobs:
           same_order=list(picked.code)==[x["code"] for x in prev["stocks"]]
           assert same_order and overlap==20
           assert all(abs(details["finalWeights"][k]-prev["weights"][k])<1e-10 for k in FIVE)
-          summary=dict(previousTargetsOverlap=overlap,previousTargetsSameOrder=same_order,correctedRuleDependencies=audit,mode="author_v2_monthly_target_preview",signal=sig,execution=execution,calendarOrigin=calendar_origin,
-              holdingMonth=str(month+1),rule="author V2 percentile ranks, dynamic five-factor weights, industry size one-sixth",
-              icMonths=12,usedAuthorFallback=bool(details["fallback"]),candidates=len(ranks),complete=len(complete),
-              monthlyStockCount=len(as_json),uniqueStockCount=len(set(x["code"] for x in as_json)),
-              totalPortfolioTarget=None,portfolioTargetScope="selection verified; optional-looking number not imputed: V2 60-day full-account sizing not measured by this job",
-              actualTradeCertification=False,productionIntegrated=False)
-          snapshot=dict(**summary,stocks=as_json,weights={k:float(v) for k,v in details["finalWeights"].items()})
-          seal(Path("dec2026-author-v2-target.enc"),snapshot)
-          assert unseal(Path("dec2026-author-v2-target.enc"))==snapshot
-          Path("dec2026-author-v2-target-public.json").write_text(json.dumps(summary,allow_nan=False),encoding="utf-8")
-          print(json.dumps({"dec2026AuthorV2Target":summary},allow_nan=False),flush=True)
+          affected={code:missing for code,(hit,missing) in zip(financial_codes,audit_ex) if hit}
+          print(json.dumps({"decemberEXTieExposure":{"rawFinancialPool":len(financial_codes),"anchorWindowTieIssuers":len(affected),"tieWithDependentMandatoryMissing":sum(bool(set(fs)&{"M1","M3","Q1","G1"}) for fs in affected.values()),"tieWithOnlyEXDependentFinancialMissing":sum(bool(fs) and set(fs)<={"M1","M3","Q1","G1"} for fs in affected.values()),"tieAmongRanked":len(set(ranks.code)&affected.keys()),"tieAmongTop20":len(set(picked.code)&affected.keys()),"baselineTop20Exact":same_order,"noImputation":True}}),flush=True)
           PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: encrypted-dated-v2-real-selection-${{ env.SELECTOR_SIGNAL }}
-          path: |
-            dec2026-author-v2-target.enc
-            dec2026-author-v2-target-public.json
-          if-no-files-found: error

@@ -19,8 +19,8 @@ from zoneinfo import ZoneInfo
 import requests
 
 from us_decisions import nasdaq_decisions
-from index_snapshot import completed_session_window, complete_index, trusted_prior_index
-from us_momentum import equity_momentum, reinvested_closes
+from index_snapshot import completed_session_window, complete_index, trusted_prior_index, monthly_session_window
+from us_momentum import equity_momentum, reinvested_closes, merge_monthly_momentum
 from us_risk_monitor import monitor
 from shiller_cape import cape_data
 
@@ -516,11 +516,21 @@ def main():
                 if old:
                     result["indices"][key] = {**old, "stale": True,
                                                "refreshState": "stale"}
-    if "sp500" in histories:
-        try:
-            result["equityMomentum"] = collect_equity_momentum(histories["sp500"][-1][0])
-        except Exception as exc:
-            print("Equity momentum unavailable:", str(exc)[:180], file=sys.stderr)
+    # Monthly ETF positions do not depend on daily equity index downloads.
+    formal, effective, expiration = monthly_session_window(expected)
+    previous_momentum = (prior or {}).get("equityMomentum")
+    fresh_momentum = None
+    try:
+        fresh_momentum = collect_equity_momentum(expected)
+    except Exception as exc:
+        print("Equity momentum refresh failed:", str(exc)[:180], file=sys.stderr)
+        fresh_momentum = {"errors": {"refresh": str(exc)[:180]}}
+    result["equityMomentum"] = merge_monthly_momentum(
+        previous_momentum, fresh_momentum, MOMENTUM_TICKERS, expected, formal,
+        effective, valid_through, expiration)
+    print("ETF formal month", formal, "validated",
+          sum(bool(a.get("official")) for a in result["equityMomentum"]["assets"].values()),
+          "/", len(MOMENTUM_TICKERS), flush=True)
     result["riskMonitor"] = monitor(histories, (prior or {}).get("riskMonitor"))
     try:
         result["riskMonitor"]["cape"] = cape_data(histories.get("sp500", []))

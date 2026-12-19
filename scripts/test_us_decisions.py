@@ -2,8 +2,8 @@ import unittest
 from datetime import date, timedelta
 
 from us_decisions import nasdaq_decisions
-from index_snapshot import completed_session_window, complete_index, trusted_prior_index
-from us_momentum import equity_momentum, reinvested_closes
+from index_snapshot import completed_session_window, complete_index, trusted_prior_index, monthly_session_window
+from us_momentum import equity_momentum, reinvested_closes, merge_monthly_momentum
 
 
 class DecisionTests(unittest.TestCase):
@@ -69,6 +69,33 @@ class MomentumTests(unittest.TestCase):
         self.assertEqual(data["preview"]["position"], "cash")
         self.assertEqual(data["official"]["threshold"], 100)
         self.assertIsNone(equity_momentum(prices, {}, sessions, ends, "2024-05-01")["preview"])
+
+
+class MonthlyRetentionTests(unittest.TestCase):
+    def test_outage_retains_official_not_stale_preview(self):
+        signal = {"date": "2026-11-30", "effective": "2026-12-01",
+                  "anchor": "2026-08-31", "excess": -.05, "price": 95,
+                  "threshold": 100, "position": "short", "annualizedVolatility": .20}
+        prior = {"asof": "2026-12-18", "cashAsOf": "2026-12-17",
+                 "assets": {"SPY": {"official": signal, "preview": {**signal, "date": "2026-12-18"},
+                                           "asof": "2026-12-18", "source": "test"}}}
+        def merge(expected, formal="2026-11-30", effective="2026-12-01", previous=prior):
+            return merge_monthly_momentum(previous, {"errors": {"refresh": "outage"}},
+                     ["SPY", "QQQ"], expected, formal, effective, "deadline", "expiration")
+        same = merge("2026-12-18")
+        self.assertEqual(same["assets"]["SPY"]["official"], signal)
+        self.assertEqual(same["assets"]["SPY"]["preview"]["date"], "2026-12-18")
+        self.assertNotIn("QQQ", same["assets"])
+        later = merge("2026-12-21", previous=same)
+        self.assertEqual(later["assets"]["SPY"]["official"], signal)
+        self.assertIsNone(later["assets"]["SPY"]["preview"])
+        self.assertFalse(merge("2026-12-31", "2026-12-31", "2027-01-04")["assets"])
+
+    def test_monthly_expiration(self):
+        self.assertEqual(monthly_session_window("2026-12-18")[:2],
+                         ("2026-11-30", "2026-12-01"))
+        self.assertEqual(monthly_session_window("2026-12-31")[:2],
+                         ("2026-12-31", "2027-01-04"))
 
 
 class IndexSnapshotTests(unittest.TestCase):

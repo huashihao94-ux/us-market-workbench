@@ -356,8 +356,7 @@ function trendHeadline(model, replay, asof, valid) {
 const etfGroups=[["美股股指",[["SPY","标普500"],["QQQ","纳斯达克100"]]],["其他股票市场",[["IWM","美国小盘股"],["EFA","美国以外发达市场"],["EEM","新兴市场"],["EWJ","日本股票"]]],["美国国债",[["SHY","1–3年"],["IEF","7–10年"],["TLT","20年以上"]]],["商品",[["GLD","黄金"],["SLV","白银"],["DBC","综合商品"],["USO","原油"]]],["外汇",[["FXE","欧元"],["FXY","日元"],["FXB","英镑"],["FXA","澳元"]]]];
 function renderEtfPositions(momentum, isCurrent) {
  const assets=momentum?.assets||{};
- const candidates=etfGroups.flatMap(([,items])=>items.map(([ticker])=>assets[ticker]?.official?.date)).filter(Boolean);
- const latest=candidates.sort().at(-1);
+ const latest=momentum?.expectedOfficialDate;
  const strict=$("etfRule").value==="shortOnly";
  const capital=$("etfCapital").valueAsNumber;
  const weightFor=signal=>Number.isFinite(signal?.annualizedVolatility) && signal.annualizedVolatility>0
@@ -375,7 +374,7 @@ function renderEtfPositions(momentum, isCurrent) {
  const panels=etfGroups.map(([group,items],index)=>{
    const cards=items.map(([ticker,name])=>{
      const asset=assets[ticker], signal=asset?.official;
-     if (!isCurrent || !latest || signal?.date!==latest || !Number.isFinite(signal.excess)) {
+     if (!isCurrent || !latest || signal?.date!==latest || signal.effective!==momentum.officialEffective || !Number.isFinite(signal.excess)) {
        missing.push(ticker);return "";
      }
      observed.push(signal);
@@ -386,7 +385,7 @@ function renderEtfPositions(momentum, isCurrent) {
      if(weight===null){missingWeights.push(ticker);return "";}
      const amount=Number.isFinite(capital)&&capital>0?" · "+money.format(capital*weight):"";
      const sign=direction==="short"?"−":"+";
-     return '<div class="etf-row"><strong>'+esc(ticker+" "+name+" · "+(direction==="short"?"做空":"做多")+" · 名义仓位 "+sign+f(weight*100)+"%"+amount)+'</strong><div class="etf-bar" aria-hidden="true"><i class="'+direction+'" style="width:'+100*weight/maxWeight+'%"></i></div><small>'+esc("月末年化波动 "+f(signal.annualizedVolatility*100)+"% · 3个月超额收益 "+pct(signal.excess*100)+" · "+(asset.source||""))+'</small></div>';
+     return '<div class="etf-row"><strong>'+esc(ticker+" "+name+" · "+(direction==="short"?"做空":"做多")+" · 名义仓位 "+sign+f(weight*100)+"%"+amount)+'</strong><div class="etf-bar" aria-hidden="true"><i class="'+direction+'" style="width:'+100*weight/maxWeight+'%"></i></div><small>'+esc("月末年化波动 "+f(signal.annualizedVolatility*100)+"% · 3个月超额收益 "+pct(signal.excess*100)+" · "+(asset.officialSource||asset.source||""))+'</small></div>';
    }).join("");
    return cards?'<section><h3>'+esc(group)+'</h3>'+cards+'</section>':"";
  }).join("");
@@ -448,6 +447,8 @@ function renderDecisions(d, valid) {
      '</td><td>' + pct(r.gross * 100) + '</td><td>' + pct(r.net * 100) + '</td></tr>').join("") + '</tbody></table></div>' :
    '等待有足够历史覆盖的后台数据。';
  const momentum = d.equityMomentum;
+ const formalCurrent = !!momentum?.expectedOfficialDate && Date.now()<Date.parse(momentum.officialValidThrough);
+ const previewCurrent = !!momentum?.asof && Date.now()<Date.parse(momentum.previewValidThrough);
  const shortTiles = ["SPY","QQQ"].map(ticker => {
    const asset = momentum?.assets?.[ticker];
    const lines = [];
@@ -455,9 +456,7 @@ function renderDecisions(d, valid) {
    const gap = signal => "超额收益（距零） " + pct(100 * signal.excess) +
      "，复权零门槛 " + f(signal.threshold) + "，距当前复权价 " +
      pct(100 * (signal.threshold / signal.price - 1));
-   const current = asset && !d.indices?.sp500?.stale && d.status === "ok" &&
-     momentum.asof === d.indices?.sp500?.asof && Math.abs(Date.now() - Date.parse(momentum.asof)) <= 5 * 864e5;
-   if (current && asset.official) {
+   if (formalCurrent && asset?.official?.date===momentum.expectedOfficialDate && asset.official.effective===momentum.officialEffective) {
      const signal = asset.official;
      lines.push("正式月末信号 " + signal.date + " · " + label(signal) + " · 生效 " + (signal.effective || "待确认"));
      lines.push(gap(signal));
@@ -465,20 +464,20 @@ function renderDecisions(d, valid) {
    } else {
      lines.push("正式信号缺少有效数据或已陈旧。");
    }
-   if (current && asset.preview) {
+   if (previewCurrent && asset?.preview?.date===momentum.asof) {
      lines.push("日常预览 " + asset.preview.date + " · " + label(asset.preview) + "条件 · " + gap(asset.preview));
    } else {
      lines.push("日常预览缺少同日复权行情或国库券数据。");
    }
    const name = ticker === "QQQ" ? "纳斯达克100 ETF" : "标普500 ETF";
    return tile(ticker + " · " + name + " · 仅做空变体", lines,
-     asset ? asset.source + " " + asset.asof + " · FRED DTB3 " + momentum.cashAsOf : "数据缺失");
+     asset ? (asset.officialSource||asset.source||"") + " · 正式行情 "+(asset.officialInputAsOf||"—")+" · FRED DTB3 "+(asset.officialCashAsOf||"—")+(asset.preview ? " · 预览："+(asset.previewSource||"")+" "+asset.previewInputAsOf+" / DTB3 "+asset.previewCashAsOf : "") : "数据缺失");
  });
  $("decisions").innerHTML = tile("纳斯达克综合指数 · 技术风险（自定义）", risk) +
    tile("纳斯达克综合指数 · 方案② 均线基础仓位", exit) +
    tile("纳斯达克综合指数 · 方案③ 深跌观察", longDetails);
  $("momentumDecisions").innerHTML=shortTiles.join("");
- const refreshEtf=()=>renderEtfPositions(momentum, valid && !d.indices?.sp500?.stale && !!momentum?.asof && momentum.asof===d.indices?.sp500?.asof && Math.abs(Date.now()-Date.parse(momentum.asof))<=5*864e5);
+ const refreshEtf=()=>renderEtfPositions(momentum, formalCurrent);
  $("etfRule").onchange=refreshEtf;$("etfCapital").oninput=refreshEtf;refreshEtf();
 }
 function renderLayeredRisk(d,valid){

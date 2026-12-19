@@ -108,3 +108,75 @@ def reinvested_closes(rows, distributions):
     if value is None:
         raise ValueError("Missing ETF closes")
     return {day: level * previous / value for day, level in adjusted.items()}
+
+
+def merge_monthly_momentum(prior, fresh, tickers, expected, official_date,
+                           effective, valid_through, next_month_close):
+    """Retain a validated month-end result independently of daily source outages.
+    A preview must be for the completed session; a prior month cannot roll forward.
+    """
+    prior, fresh = prior or {}, fresh or {}
+    out = {"asof": expected, "expectedOfficialDate": official_date,
+           "officialEffective": effective, "officialValidThrough": next_month_close,
+           "previewValidThrough": valid_through, "cashAsOf": fresh.get("cashAsOf") or prior.get("cashAsOf"),
+           "assets": {}, "errors": dict(fresh.get("errors") or {})}
+
+    def valid(signal, day, next_day=None):
+        if not isinstance(signal, dict) or signal.get("date") != day:
+            return False
+        if next_day and signal.get("effective") != next_day:
+            return False
+        try:
+            return (all(isinstance(signal[k], (int, float)) and isfinite(signal[k])
+                        for k in ("price", "threshold", "excess"))
+                    and signal["price"] > 0 and signal["threshold"] > 0
+                    and signal["anchor"] < day
+                    and signal["position"] == ("short" if signal["excess"] < 0 else "cash")
+                    and (abs(signal["price"] - signal["threshold"]) < 1e-8
+                         or (signal["price"] < signal["threshold"]) == (signal["excess"] < 0)))
+        except (KeyError, TypeError):
+            return False
+
+    def source_asset(snapshot, ticker, kind, day, next_day=None):
+        a = (snapshot.get("assets") or {}).get(ticker) or {}
+        source = a.get(kind + "Source") or a.get("source")
+        cash_day = a.get(kind + "CashAsOf") or snapshot.get("cashAsOf")
+        input_day = a.get(kind + "InputAsOf") or a.get("asof")
+        if (source and cash_day and input_day and day <= input_day <= expected
+                and cash_day >= (a.get(kind) or {}).get("anchor", day)
+                and valid(a.get(kind), day, next_day)):
+            return a, source, cash_day, input_day
+        return None
+
+    for ticker in tickers:
+        old = source_asset(prior, ticker, "official", official_date, effective)
+        new = source_asset(fresh, ticker, "official", official_date, effective)
+        def with_vol(candidate):
+            if not candidate:
+                return False
+            v = candidate[0]["official"].get("annualizedVolatility")
+            return isinstance(v, (int, float)) and isfinite(v) and v > 0
+
+        # Do not revise an already complete formal position during the month.
+        # A missing volatility can be completed by a later valid calculation.
+        official = old if with_vol(old) else new if with_vol(new) else old or new
+        preview = (source_asset(fresh, ticker, "preview", expected)
+                   or source_asset(prior, ticker, "preview", expected))
+        if not official and not preview:
+            out["errors"].setdefault(ticker, "No validated signal for current period")
+            continue
+        asset = {}
+        for kind, selected in (("official", official), ("preview", preview)):
+            asset[kind] = selected[0][kind] if selected else None
+            if selected:
+                a, source, cash_day, input_day = selected
+                asset[kind + "Source"] = source
+                asset[kind + "CashAsOf"] = cash_day
+                asset[kind + "InputAsOf"] = input_day
+                if kind == "official":
+                    asset["triggered"] = a.get("triggered")
+                    asset["officialState"] = "retained" if selected is old else "fresh"
+        base = official or preview
+        asset["source"], asset["asof"] = base[1], base[3]
+        out["assets"][ticker] = asset
+    return out

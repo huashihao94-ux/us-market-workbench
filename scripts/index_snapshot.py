@@ -60,3 +60,23 @@ def trusted_prior_index(prior, key, expected):
     return {**x, "validatedSession": expected,
             "validatedAt": x.get("validatedAt") or prior["updatedAt"],
             "stale": False, "refreshState": "retained_same_session"}
+
+
+def monthly_session_window(expected):
+    """Most recent completed month end, its effective session, and expiration."""
+    import exchange_calendars
+    cal = exchange_calendars.get_calendar("XNYS")
+    day = datetime.fromisoformat(expected).date()
+    end_of_month = (day.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    month_end = cal.date_to_session(end_of_month.isoformat(), direction="previous")
+    if month_end.date() > day:
+        previous_end = day.replace(day=1) - timedelta(days=1)
+        formal = cal.date_to_session(previous_end.isoformat(), direction="previous")
+        next_end = month_end
+    else:
+        formal = month_end
+        following_month = end_of_month + timedelta(days=1)
+        following_end = (following_month.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        next_end = cal.date_to_session(following_end.isoformat(), direction="previous")
+    return (formal.date().isoformat(), cal.next_session(formal).date().isoformat(),
+            (cal.session_close(next_end).to_pydatetime() + timedelta(minutes=20)).isoformat())

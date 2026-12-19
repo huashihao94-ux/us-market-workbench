@@ -15,32 +15,6 @@
 <section class="intro"><div><h1>市场距离历史底部还有多远？</h1><div class="muted">以每日收盘数据计算回撤和均线偏离；与2009年以来典型快速下跌阶段逐日对齐。</div></div><div class="small muted" id="updateTime">尚无更新记录</div></section>
 <div id="status" class="status">正在加载行情数据…</div>
 <div class="grid twocol" id="summary"><article class="panel"><h2>标普500 · S&amp;P 500</h2><span class="muted">等待数据</span></article><article class="panel"><h2>纳斯达克综合指数 · NASDAQ Composite</h2><span class="muted">等待数据</span></article></div>
-<section id="creditSpread" class="panel" style="margin-top:20px;scroll-margin-top:100px">
-<div class="chartheader" style="margin-bottom:8px"><h2 id="creditTitle" style="margin:0">标普500与市场风险对照</h2><span class="tag" id="creditDate">等待数据</span></div>
-<div id="creditModes" role="group" aria-label="对照指标" class="filters" style="margin:8px 0">
-<button type="button" class="btn" data-credit-mode="vix" aria-pressed="false">VIX 恐慌指数（日线）</button>
-<button type="button" class="btn" data-credit-mode="credit" aria-pressed="true">高收益债信用利差（原指标）</button>
-</div><div id="creditModeNote" class="small muted" style="margin-bottom:7px" aria-live="polite">正在读取现有数据…</div>
-<div style="background:#fff;border-radius:9px;overflow:hidden;color:#253746">
-<div id="creditCompactBox"><canvas id="creditCompactPlot" tabindex="0" role="img" aria-label="上下紧贴的标普500和高收益债信用利差共用日期轴对照图" style="display:block;width:100%;touch-action:pan-y;cursor:crosshair"></canvas>
-<div id="creditReadout" aria-live="polite" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 12px;font-size:13px;line-height:1.5;padding:7px 5px;color:#253746;min-height:26px"></div>
-<div id="creditRanges" role="group" aria-label="历史时间范围" style="display:flex;align-items:center;justify-content:center;gap:5px;padding:0 6px 5px;flex-wrap:wrap">
-<button type="button" data-credit-range="1m" aria-pressed="false" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 11px;font-size:12px">1个月</button>
-<button type="button" data-credit-range="1y" aria-pressed="false" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 11px;font-size:12px">1年</button>
-<button type="button" data-credit-range="5y" aria-pressed="false" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 11px;font-size:12px">5年</button>
-<button type="button" data-credit-range="10y" aria-pressed="false" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 11px;font-size:12px">10年</button>
-<button type="button" data-credit-range="all" aria-pressed="true" style="border:1px solid #cbd5df;background:#193b58;color:#fff;border-radius:6px;padding:7px 11px;font-size:12px">全部</button>
-</div><div id="creditRangeLabel" aria-live="polite" style="text-align:center;font-size:11px;color:#536a7b;padding:0 5px 8px;line-height:1.4"></div></div>
-<div id="creditOriginalFallback" style="display:none;padding:4px;text-align:center;color:#42576a;font-size:12px;line-height:1.5"><iframe title="FRED 标普500与高收益债信用利差官方交互图" src="https://fred.stlouisfed.org/graph/graph-landing.php?g=22h4L&amp;width=660&amp;height=420" style="display:block;width:100%;height:420px;border:0" loading="lazy" referrerpolicy="no-referrer"></iframe><div style="padding:4px">信用利差原站双轴对照图 · 此数据独立于 VIX</div></div></div>
-<details style="margin-top:8px"><summary class="small muted" style="cursor:pointer">数据来源与更新</summary><div class="filters" style="margin-top:8px">
-<button class="btn primary" id="creditRefresh" type="button">刷新数据</button><span id="creditPrivateControls" style="display:contents">
-<a class="btn" id="creditDownload" href="https://fred.stlouisfed.org/graph/?g=22h4L" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit">官方数据下载</a>
-<label class="btn" style="cursor:pointer">导入CSV<input id="creditImport" type="file" accept=".csv,text/csv" style="display:none"></label>
-<a href="https://fred.stlouisfed.org/graph/?g=22h4L" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);font-size:12px">原站对照图 ↗</a></span>
-</div>
-<div class="small muted" id="creditStatus" role="status" aria-live="polite" style="margin-top:6px">正在读取本机数据…</div>
-<p id="creditAttribution" class="small muted" style="margin:5px 0 0">来源：S&amp;P Dow Jones Indices LLC、ICE Data Indices LLC via <a style="color:var(--cyan)" href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2" target="_blank" rel="noopener noreferrer">FRED</a>。© ICE Data Indices 2023；S&amp;P Dow Jones Indices 2016。仅供个人研究，使用本机数据，不在公开仓库复制或转存；原始利差百分比乘100得到基点。未发布日期不补值。</p></details>
-</section>
 <section style="margin-top:26px"><div class="chartheader"><div><h2 style="margin:0">历史下跌路径对比</h2><div class="small muted">横轴：距离阶段高点的交易日；纵轴：回撤百分比 / 200日均线偏离百分比</div></div><div class="filters"><label for="indexPick">指数</label><select id="indexPick"><option value="sp500">标普500</option><option value="nasdaq">纳斯达克</option></select><label for="limitPick">窗口</label><select id="limitPick"><option value="65">65交易日</option><option value="120" selected>120交易日</option><option value="180">180交易日</option><option value="260">260交易日</option></select></div></div>
 <div class="grid twocol">
 <article class="panel"><h2>① 距离一年高点的回撤（%）</h2><div class="chartbox"><canvas id="drawChart"></canvas></div><p class="small muted">历史线以各阶段对应的高点收盘价为基准；当前线以最近252交易日最高收盘价为基准。若FRED仅提供近十年数据，早于覆盖范围的历史年份不会显示曲线。</p></article>
@@ -92,7 +66,7 @@ function redrawCharts(){const idx=data?.indices?.[$("indexPick").value];if(!idx)
 $("indexPick").addEventListener("change",()=>{drawCheckboxes();redrawCharts()});$("limitPick").addEventListener("change",redrawCharts);
 $("selectAll").addEventListener("click",()=>{const key=$("indexPick").value;const ev=data?.indices?.[key]?.episodes||[];const all=ev.every(e=>selected[key].has(e.date));selected[key]=new Set(all?[]:ev.map(e=>e.date));drawCheckboxes();redrawCharts()});
 function status(msg){$("status").textContent=msg}
-async function reload(){const btn=$("refresh");btn.disabled=true;btn.textContent="载入中…";try{let res;try{res=await fetch("https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("GitHub数据源状态 "+res.status)}catch{res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});}if(!res.ok)throw Error("HTTP "+res.status);const j=await res.json();data=j;window.dispatchEvent(new Event('credit:index-updated'));const time=j.updatedAt?new Date(j.updatedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):"未知";$("updateTime").textContent="数据文件更新：北京时间 "+time;const dateValues=Object.values(j.indices||{}).map(v=>v.asof).filter(Boolean);
+async function reload(){const btn=$("refresh");btn.disabled=true;btn.textContent="载入中…";try{let res;try{res=await fetch("https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/data.json?t="+Date.now(),{cache:"no-store"});if(!res.ok)throw Error("GitHub数据源状态 "+res.status)}catch{res=await fetch("data.json?t="+Date.now(),{cache:"no-store"});}if(!res.ok)throw Error("HTTP "+res.status);const j=await res.json();data=j;const time=j.updatedAt?new Date(j.updatedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):"未知";$("updateTime").textContent="数据文件更新：北京时间 "+time;const dateValues=Object.values(j.indices||{}).map(v=>v.asof).filter(Boolean);
 const newest=dateValues.length?dateValues.sort().slice(-1)[0]:null;
 const nyParts=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",hourCycle:"h23"}).formatToParts(new Date()).map(x=>[x.type,x.value]));
 let expected=new Date(Date.UTC(Number(nyParts.year),Number(nyParts.month)-1,Number(nyParts.day)));
@@ -106,5 +80,5 @@ if(Object.keys(j.indices||{}).length===0)status("行情尚未生成或数据供�
 $("refresh").addEventListener("click",reload);document.addEventListener("market:refresh",reload);reload();
 
 
-</script><script src="credit-comparison.js?v=20261219-vix-reuse" defer></script><script src="refresh_center.js?v=20261126c" defer></script><script src="us_risk_monitor.js?v=20261202valuation2" defer></script>
+</script><script src="refresh_center.js?v=20261126c" defer></script><script src="us_risk_monitor.js?v=20261202valuation2" defer></script>
 </body></html>

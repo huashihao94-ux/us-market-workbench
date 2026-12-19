@@ -48,6 +48,17 @@ const canvas=document.getElementById("creditCompactPlot"),status=document.getEle
 if(!canvas||!status)return;
 const dateTag=document.getElementById("creditDate"),readout=document.getElementById("creditReadout");
 const btn=document.getElementById("creditRefresh"),input=document.getElementById("creditImport");
+const compactBox=document.getElementById("creditCompactBox"),originalBox=document.getElementById("creditOriginalFallback");
+function showOriginal(){
+  if(records.length||!originalBox)return;
+  compactBox.style.display="none";originalBox.style.display="block";dateTag.textContent="原站日频观测";
+  const w=Math.max(270,Math.floor(originalBox.clientWidth)),h=w<600?220:260;
+  for(const [id,g] of [["creditFallbackSP","22h4X"],["creditFallbackHY","22h4Y"]]){
+    const frame=document.getElementById(id);frame.style.height=(h+50)+"px";
+    if(!frame.getAttribute("src"))frame.src="https://fred.stlouisfed.org/graph/graph-landing.php?g="+g+"&width="+w+"&height="+h;
+  }
+}
+function showCompact(){if(compactBox)compactBox.style.display="block";if(originalBox)originalBox.style.display="none"}
 let records=[],origin="",selected=null,loadedAt="",saved=false,busy=false,fallback=[],loadFailure="";
 const fmt=(v,k)=>v===null||!Number.isFinite(v)?"—":v.toLocaleString("en-US",{maximumFractionDigits:k==="sp"?2:1});
 function restore(){
@@ -59,13 +70,13 @@ function restore(){
 function accept(csv,source){
   records=readCSV(csv);origin=source;loadedAt=new Date().toISOString();selected=null;saved=false;
   try{localStorage.setItem(STORAGE,JSON.stringify({csv,loadedAt}));saved=true}catch{}
-  loadFailure="";updateText();draw();
+  loadFailure="";showCompact();updateText();draw();
 }
 function currentRows(){return records.length?records:fallback}
 function lastOf(points,k){for(let i=points.length-1;i>=0;i--)if(Number.isFinite(points[i][k]))return points[i];return null}
 function updateText(){
   const points=currentRows(),s=lastOf(points,"sp"),b=lastOf(points,"hy");
-  dateTag.textContent=s&&b?(s.d===b.d?"截至 "+s.d:"两指标日期不同"):(s?"标普 "+s.d:"等待数据");
+  dateTag.textContent=!records.length&&originalBox?.style.display==="block"?"原站日频观测":s&&b?(s.d===b.d?"截至 "+s.d:"两指标日期不同"):(s?"标普 "+s.d:"等待数据");
   if(records.length){
     const stale=fallback.at(-1)?.d&&s?.d<fallback.at(-1).d?" · 标普源日期晚于本机文件，请刷新或重新导入":"";
     status.textContent=origin+" · 标普 "+s.d+" / 利差 "+b.d+(saved?" · 已保存在本机":" · 本次会话有效")+stale+(loadFailure?" · "+loadFailure:"");
@@ -162,10 +173,10 @@ async function refresh(){
     const r=await fetch(URL,{mode:"cors",credentials:"omit",cache:"no-store",signal:controller.signal});
     if(!r.ok)throw new Error("HTTP "+r.status);accept(await r.text(),"FRED 原站本机读取");
   }catch(e){
-    loadFailure="原站直连本机读取失败。请点击「下载原始CSV」后「导入CSV」；已导入数据不会被清空。";updateText();
+    loadFailure=records.length?"原站直连失败，保留已导入的本机数据。":"原站数据直连受限；暂显示原站两条曲线。导入两指标CSV后即可使用紧贴式共轴图。";updateText();showOriginal();
   }finally{clearTimeout(timeout);busy=false;btn.disabled=false;btn.textContent="刷新数据"}
 }
 restore();setFallback();window.addEventListener("credit:index-updated",setFallback);btn.addEventListener("click",refresh);
 if(typeof ResizeObserver==="function")new ResizeObserver(draw).observe(canvas.parentElement);else window.addEventListener("resize",draw);
-if(location.hash==="#creditSpread")refresh();
+if(location.hash==="#creditSpread")refresh();else if(!records.length){showOriginal();status.textContent="原站两条曲线；点击刷新尝试本机直连，或导入原始CSV使用紧贴式共轴图。"}
 })();

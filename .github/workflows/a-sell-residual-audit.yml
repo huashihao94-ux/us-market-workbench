@@ -1,0 +1,72 @@
+name: A-share historical sell residual diagnostics
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/a-sell-residual-audit]
+    paths: ['.github/workflows/a-sell-residual-audit.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  continuous:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - run: python -m unittest discover -s scripts -p 'test_smallcap_v2.py' -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: prior-history-bases
+          path: inputs
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v2-year-*
+          run-id: 50050342038
+          github-token: ${{ github.token }}
+          path: yearly
+          merge-multiple: true
+      - name: Replay the one author strategy and its documented account comparisons
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          restore_named() {
+            local name="private-v2-bulk-$1-$2" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$1-$2.enc"
+            test -s "$root/$1-$2.enc"
+            rm "$root/input.zip"
+          }
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          cp inputs/source-inventory.tsv "$root/inventory"
+          for kind in market execution; do
+            for part in 2007-2013 2014-2016 2017-2021 2022-2026; do
+              if [ "$kind" = execution ] && [ "$part" = 2007-2013 ]; then continue; fi
+              if [ "$part" = 2022-2026 ]; then continue; fi
+              restore_named "$kind" "$part"
+            done
+          done
+          python - <<'PY'
+          from pathlib import Path
+          path=Path('scripts/smallcap_v2_full_history_research.py')
+          text=path.read_text()
+          anchor="    # Diagnose the author's longest drawdown"
+          assert text.count(anchor)==1
+          diagnostic="    if last_year>=2018:\n        by_day={s.date:s for s in sessions}\n        months={}\n        for r in risk:\n            day=r[\"date\"]\n            if day[:6] not in (\"201803\",\"201804\"): continue\n            summary=months.setdefault(day[:6],dict(days=0,heldBlockedDays=0,phantomOnlyDays=0,executableHeldDays=0,pendingDays=0,blockedWeightSum=0.,maxBlockedWeight=0.))\n            summary[\"days\"]+=1\n            blocked=executable=0.\n            for code, amount in r[\"sellOrders\"].items():\n                held=min(amount,r[\"holdings\"].get(code,0.))\n                if held<=1e-12:continue\n                if by_day[day].marks[code].can_sell:executable+=held\n                else:blocked+=held\n            pending=r[\"pendingSell\"]>1e-8\n            summary[\"pendingDays\"]+=int(pending)\n            summary[\"heldBlockedDays\"]+=int(blocked>1e-8)\n            summary[\"executableHeldDays\"]+=int(executable>1e-8)\n            summary[\"phantomOnlyDays\"]+=int(pending and blocked+executable<=1e-8)\n            summary[\"blockedWeightSum\"]+=blocked/r[\"nav\"]\n            summary[\"maxBlockedWeight\"]=max(summary[\"maxBlockedWeight\"],blocked/r[\"nav\"])\n        for summary in months.values():\n            summary[\"meanBlockedWeight\"]=summary.pop(\"blockedWeightSum\")/summary[\"days\"]\n        print(json.dumps({\"sellResidualExposureAudit\":months}),flush=True)\n"
+          path.write_text(text.replace(anchor,diagnostic+anchor))
+          PY
+          V2_REPLAY_END_YEAR=2018 python -u scripts/smallcap_v2_full_history_research.py replay "$root" yearly

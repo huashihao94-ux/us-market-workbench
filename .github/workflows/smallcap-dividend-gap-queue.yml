@@ -1,10 +1,5 @@
 name: Smallcap dividend evidence queue
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/smallcap-dividend-gap-queue.yml']
-  schedule:
-    - cron: '7,37 * * * *'
   workflow_dispatch:
 permissions:
   actions: read

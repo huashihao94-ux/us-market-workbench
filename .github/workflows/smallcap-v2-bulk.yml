@@ -1,12 +1,6 @@
 name: Smallcap V2 bulk backfill
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/smallcap-v2-bulk.yml'
-  schedule:
-    - cron: '13 * * * *'
 permissions:
   actions: read
   contents: write

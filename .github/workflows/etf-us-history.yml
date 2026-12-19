@@ -5,12 +5,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/etf_us_history_collect.py'
-      - '.github/workflows/etf-us-history.yml'
       - 'scripts/etf_author_windows.py'
       - 'scripts/etf_us_classification.py'
       - 'scripts/test_etf_author_windows.py'
-  schedule:
-    - cron: '13 0,4,8,12,16,20 * * *'
 permissions:
   contents: write
   actions: read

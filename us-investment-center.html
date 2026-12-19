@@ -478,7 +478,7 @@ function renderDecisions(d, valid) {
    tile("纳斯达克综合指数 · 方案② 均线基础仓位", exit) +
    tile("纳斯达克综合指数 · 方案③ 深跌观察", longDetails);
  $("momentumDecisions").innerHTML=shortTiles.join("");
- const refreshEtf=()=>renderEtfPositions(momentum, d.status==="ok" && !d.indices?.sp500?.stale && !!momentum?.asof && momentum.asof===d.indices?.sp500?.asof && Math.abs(Date.now()-Date.parse(momentum.asof))<=5*864e5);
+ const refreshEtf=()=>renderEtfPositions(momentum, valid && !d.indices?.sp500?.stale && !!momentum?.asof && momentum.asof===d.indices?.sp500?.asof && Math.abs(Date.now()-Date.parse(momentum.asof))<=5*864e5);
  $("etfRule").onchange=refreshEtf;$("etfCapital").oninput=refreshEtf;refreshEtf();
 }
 function renderLayeredRisk(d,valid){
@@ -493,13 +493,17 @@ function render(d){
  const a=d.indices||{},r=d.riskMonitor||{};models={};let errors=[];
  for(const k of ["sp500","nasdaq"])try{models[k]=calculate(a[k])}catch(e){errors.push(k+"："+e.message)}
  const date=a.sp500?.asof,age=(Date.now()-Date.parse(date+"T21:00:00Z"))/864e5;
- const valid=Object.keys(models).length===2&&date===a.nasdaq.asof&&age>=-1&&age<=5&&!a.sp500.stale&&!a.nasdaq.stale&&d.status==="ok";
- $("updated").textContent="指数观测日："+(date||"未知")+" · 后台发布时间："+(d.updatedAt||"未知")+(valid?"":" · 数据不足、过期或状态异常");
+ const hasWindow=!!d.expectedSession||!!d.validThrough;
+ const windowValid=!hasWindow||(d.expectedSession===date&&a.sp500?.validatedSession===date&&a.nasdaq?.validatedSession===date&&Number.isFinite(Date.parse(d.validThrough))&&Date.now()<Date.parse(d.validThrough));
+ const valid=Object.keys(models).length===2&&date===a.nasdaq?.asof&&age>=-1&&age<=5&&!a.sp500.stale&&!a.nasdaq.stale&&d.status==="ok"&&windowValid;
+ const retained=["sp500","nasdaq"].filter(k=>a[k]?.refreshState==="retained_same_session").map(k=>k==="sp500"?"标普500":"纳斯达克综合指数");
+ const notice=retained.length?" · "+retained.join("、")+"本轮重采失败，沿用该交易日已核验收盘行情":"";
+ $("updated").textContent="指数观测日："+(date||"未知")+" · 后台发布时间："+(d.updatedAt||"未知")+(valid?notice:" · 数据不足、过期或状态异常");
  const sp=models.sp500,na=models.nasdaq;
  const home = trendHeadline(na, a.nasdaq?.decisions, a.nasdaq?.asof, valid);
  $("signal").textContent=home.title;
  $("signal").className="status "+home.tone;
- $("reason").textContent=home.detail+(valid?"":" "+errors.join("；"));
+ $("reason").textContent=home.detail+(valid?notice:" "+[...errors,...(Array.isArray(d.errors)?d.errors:[]),...(!windowValid?["最新应有交易日尚未核验或已越过有效期"]:[])].join("；"));
  $("indices").innerHTML=["sp500","nasdaq"].map(k=>{const x=a[k],m=models[k];if(!m)return '<div class="tile">数据不足</div>';const threshold=m.m*(k==="sp500"?Math.exp(-.1):.9);
  return '<div class="tile"><h3>'+esc(x.name)+'</h3><div class="big">'+f(m.price)+'</div><p class="'+(m.state==="持有观察"?"good":"warn")+'">'+(valid?esc(m.state):"数据待核验")+'</p><table><tr><td>200日均线</td><td>'+f(m.m)+'</td></tr><tr><td>普通偏离</td><td>'+pct(m.dev)+'</td></tr><tr><td>对数偏离</td><td>'+pct(m.log)+'</td></tr><tr><td>均线较20日前</td><td>'+pct(m.slope)+'</td></tr><tr><td>距252日高点</td><td>'+pct(m.dd)+'</td></tr><tr><td>21日年化波动</td><td>'+f(m.vol)+'%</td></tr><tr><td>−10%参考点位（按当日均线）</td><td>'+f(threshold)+'</td></tr></table><p>'+esc(k==="sp500"?"标普对数深跌观察："+(m.log<=-10?"达到":"未达到"):"纳指深跌候选："+(m.deep?"达到":"未达到"))+'</p><small>'+esc(x.asof+" · "+x.source)+'</small></div>'}).join("");
  risks={treasury:r.treasury,cape:r.cape,pe:r.cape?.trailingPE,sharpe:r.sharpe?.sp500,vix:r.vix,real10:r.real10,breakeven10:r.breakeven10,nfci:r.nfci};

@@ -2,6 +2,7 @@ import unittest
 from datetime import date, timedelta
 
 from us_decisions import nasdaq_decisions
+from index_snapshot import completed_session_window, complete_index, trusted_prior_index
 from us_momentum import equity_momentum, reinvested_closes
 
 
@@ -69,6 +70,47 @@ class MomentumTests(unittest.TestCase):
         self.assertEqual(data["official"]["threshold"], 100)
         self.assertIsNone(equity_momentum(prices, {}, sessions, ends, "2024-05-01")["preview"])
 
+
+class IndexSnapshotTests(unittest.TestCase):
+    def snapshot(self):
+        from datetime import datetime, timezone
+        expected, _ = completed_session_window(datetime(2026, 12, 19, 0, 0, tzinfo=timezone.utc))
+        end = date.fromisoformat(expected)
+        rows = [{"d": (end-timedelta(days=219-i)).isoformat(), "v": 100.0} for i in range(220)]
+        return {"asof": expected, "source": "verified test fixture", "recent": rows,
+                "price": 100.0, "ma200": 100.0, "decisions": {"asof": expected}}
+
+    def test_same_session_refresh_failure_preserves_prior(self):
+        x = self.snapshot()
+        prior = {"status": "ok", "errors": [], "updatedAt": "2026-12-18T21:42:00Z",
+                 "indices": {"nasdaq": x}}
+        retained = trusted_prior_index(prior, "nasdaq", x["asof"])
+        self.assertEqual(retained["refreshState"], "retained_same_session")
+        self.assertEqual(retained["validatedAt"], prior["updatedAt"])
+        self.assertFalse(retained["stale"])
+        self.assertIsNotNone(trusted_prior_index({"status": "partial", "indices": {"nasdaq": retained}},
+                                                 "nasdaq", x["asof"]))
+        self.assertIsNone(trusted_prior_index(prior, "nasdaq", "2026-12-21"))
+
+    def test_reject_unverified_or_inconsistent_snapshot(self):
+        x = self.snapshot()
+        old = {"status": "partial", "errors": ["failed"], "updatedAt": "2026-12-18T23:59:00Z",
+               "indices": {"nasdaq": x}}
+        self.assertIsNone(trusted_prior_index(old, "nasdaq", x["asof"]))
+        self.assertFalse(complete_index({**x, "ma200": 97}, "nasdaq", x["asof"]))
+        self.assertFalse(complete_index({**x, "decisions": {"asof": "2026-12-17"}}, "nasdaq", x["asof"]))
+        self.assertIsNone(trusted_prior_index({"status": "ok", "updatedAt": "t",
+               "indices": {"nasdaq": {**x, "source": "source（旧缓存）"}}}, "nasdaq", x["asof"]))
+
+    def test_weekend_and_next_session_boundary(self):
+        from datetime import datetime, timezone
+        def at(day, hour, minute=0):
+            return datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc)
+        session, deadline = completed_session_window(at(19, 8))
+        self.assertEqual(session, "2026-12-18")
+        self.assertEqual(datetime.fromisoformat(deadline), at(21, 21, 20))
+        self.assertEqual(completed_session_window(at(21, 21, 19))[0], "2026-12-18")
+        self.assertEqual(completed_session_window(at(21, 21, 20))[0], "2026-12-21")
 
 if __name__ == "__main__":
     unittest.main()

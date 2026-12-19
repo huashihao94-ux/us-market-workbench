@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from us_decisions import nasdaq_decisions
+from index_snapshot import completed_session_window, complete_index, trusted_prior_index
 from us_momentum import equity_momentum, reinvested_closes
 from us_risk_monitor import monitor
 from shiller_cape import cape_data
@@ -182,7 +183,7 @@ def nasdaq_index_history(spec):
     return sorted(parsed.items()), "Nasdaq public historical API (Composite)"
 
 
-def yahoo_recent(spec):
+def yahoo_recent(spec, expected_session):
     """Fill lagging official index-history feeds with latest completed US sessions.
     Yahoo chart is unofficial and may 429; read-only public proxy fallback.
     Never treat intraday price as a completed daily close.
@@ -193,12 +194,7 @@ def yahoo_recent(spec):
     url=f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?range=3mo&interval=1d"
     sources=[(url,"Yahoo Finance latest daily closes"),
              ("https://proxy.cors.dev/"+url,"Yahoo Finance daily closes via public proxy")]
-    now_ny=datetime.now(ZoneInfo("America/New_York"))
-    completed=now_ny.date()
-    if now_ny.hour<16 or (now_ny.hour==16 and now_ny.minute<20):
-        completed=completed-timedelta(days=1)
-    while completed.weekday()>=5:
-        completed-=timedelta(days=1)
+    completed=datetime.fromisoformat(expected_session).date()
     for uri,source in sources:
         try:
             response=requests.get(uri,headers=UA,timeout=26)
@@ -218,7 +214,7 @@ def yahoo_recent(spec):
             print("Yahoo recent fallback:",str(error)[:110],file=sys.stderr,flush=True)
     return {},None
 
-def fetch(spec):
+def fetch(spec, expected_session):
     if spec["ticker"] == "^GSPC":
         providers = [
             ("Cboe", lambda: cboe_sp500(spec)),
@@ -238,13 +234,15 @@ def fetch(spec):
         try:
             print(f"Trying {name} for {spec['ticker']}", flush=True)
             rows, source = supplier()
+            # Never consume an unfinished session, even if a feed has already emitted a row.
+            rows = [(d, v) for d, v in rows if d <= expected_session]
             if len(rows) < 300:
                 raise ValueError(f"Only {len(rows)} daily rows")
             latest = datetime.fromisoformat(rows[-1][0]).date()
             age_days = (datetime.now(timezone.utc).date() - latest).days
             if age_days > 14:
                 raise ValueError(f"Latest observation {latest} is {age_days} days old")
-            latest_quotes, recent_source=yahoo_recent(spec)
+            latest_quotes, recent_source=yahoo_recent(spec, expected_session)
             if latest_quotes:
                 old_date=rows[-1][0]
                 merged=dict(rows)
@@ -258,6 +256,8 @@ def fetch(spec):
                 if max(merged)>old_date:
                     rows=sorted(merged.items())
                     source=source+" + "+recent_source
+            if rows[-1][0] != expected_session:
+                raise ValueError(f"Missing completed session {expected_session}; latest {rows[-1][0]}")
             print(f"{name}: {len(rows)} days; latest {rows[-1][0]}", flush=True)
             return rows, source
         except Exception as error:
@@ -483,7 +483,10 @@ def collect_equity_momentum(asof):
 
 
 def main():
-    result = {"updatedAt": datetime.now(timezone.utc).isoformat(), "indices": {}, "errors": []}
+    now = datetime.now(timezone.utc)
+    expected, valid_through = completed_session_window(now)
+    result = {"updatedAt": now.isoformat(), "expectedSession": expected,
+              "validThrough": valid_through, "indices": {}, "errors": [], "refreshWarnings": []}
     prior = None
     if OUT.exists():
         try: prior = json.loads(OUT.read_text(encoding="utf-8"))
@@ -491,16 +494,28 @@ def main():
     histories = {}
     for key, spec in SPECS.items():
         try:
-            rows, source = fetch(spec)
+            rows, source = fetch(spec, expected)
+            snapshot = make_index(spec, rows, source)
+            if not complete_index(snapshot, key, expected):
+                raise ValueError("Index snapshot failed completed-session validation")
             histories[key] = rows
-            result["indices"][key] = make_index(spec, rows, source)
+            result["indices"][key] = {**snapshot, "validatedSession": expected,
+                                       "validatedAt": datetime.now(timezone.utc).isoformat(),
+                                       "stale": False, "refreshState": "fresh"}
             print(key, len(rows), rows[-1][0], source, flush=True)
         except Exception as exc:
             print(key, "FAILED", str(exc), file=sys.stderr)
-            result["errors"].append(key + ": " + str(exc)[:190])
-            if prior and key in prior.get("indices", {}):
-                result["indices"][key] = prior["indices"][key]
-                result["indices"][key]["source"] += "（旧缓存）"
+            message = key + ": " + str(exc)[:500]
+            retained = trusted_prior_index(prior, key, expected)
+            if retained is not None:
+                result["indices"][key] = retained
+                result["refreshWarnings"].append(message)
+            else:
+                result["errors"].append(message)
+                old = (prior or {}).get("indices", {}).get(key)
+                if old:
+                    result["indices"][key] = {**old, "stale": True,
+                                               "refreshState": "stale"}
     if "sp500" in histories:
         try:
             result["equityMomentum"] = collect_equity_momentum(histories["sp500"][-1][0])
@@ -522,7 +537,7 @@ def main():
         # The user sees a clear data-unavailable message; never invent market values.
         result["status"] = "unavailable"
     else:
-        result["status"] = "partial" if result["errors"] else "ok"
+        result["status"] = "ok" if len(result["indices"]) == len(SPECS) and not result["errors"] else "partial"
     OUT.write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print("Saved", OUT, result["status"], flush=True)
     if result["status"] == "unavailable":

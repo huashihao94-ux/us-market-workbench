@@ -15,6 +15,18 @@
 <section class="intro"><div><h1>市场距离历史底部还有多远？</h1><div class="muted">以每日收盘数据计算回撤和均线偏离；与2009年以来典型快速下跌阶段逐日对齐。</div></div><div class="small muted" id="updateTime">尚无更新记录</div></section>
 <div id="status" class="status">正在加载行情数据…</div>
 <div class="grid twocol" id="summary"><article class="panel"><h2>标普500 · S&amp;P 500</h2><span class="muted">等待数据</span></article><article class="panel"><h2>纳斯达克综合指数 · NASDAQ Composite</h2><span class="muted">等待数据</span></article></div>
+<section id="creditSpread" class="panel" style="margin-top:20px;scroll-margin-top:100px">
+<div class="chartheader"><div><h2 style="margin:0">标普500与美国高收益债信用利差</h2><div class="small muted">ICE BofA US High Yield OAS · BAMLH0A0HYM2 · 日频</div></div></div>
+<div class="small muted">信用利差衡量低评级企业债相对美国国债的风险溢价。利差扩大反映信用市场压力上升，利差收窄反映压力缓解；并非单独判断股市见底的买卖信号。</div>
+<div class="filters" style="margin-top:14px">
+<button type="button" class="btn primary" id="creditView">查看官方日频对照图</button>
+<a class="btn" href="https://fred.stlouisfed.org/graph/?g=22h4L" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit">打开 FRED 原图 ↗</a>
+</div>
+<div id="creditFrameBox" style="display:none;margin-top:14px;overflow:hidden;border-radius:9px;background:#fff">
+<iframe id="creditFrame" title="FRED 官方交互图：标普500与美国高收益债信用利差" style="display:block;width:100%;border:0" referrerpolicy="no-referrer" loading="lazy" allowfullscreen></iframe>
+</div>
+<p class="small muted" style="margin-bottom:0" id="creditSourceNote">2025年1月1日至原站最新观测日，两个序列共用时间轴；标普500以点为单位，利差以百分比为单位（1%＝100基点）。原图由 FRED 直接加载，供个人查看，不向本站提交或保存 ICE 的历史数据。来源：<a style="color:var(--cyan)" href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2" target="_blank" rel="noopener noreferrer">ICE Data Indices via FRED</a>。若图表加载受限，请点击原图。</p>
+</section>
 <section style="margin-top:26px"><div class="chartheader"><div><h2 style="margin:0">历史下跌路径对比</h2><div class="small muted">横轴：距离阶段高点的交易日；纵轴：回撤百分比 / 200日均线偏离百分比</div></div><div class="filters"><label for="indexPick">指数</label><select id="indexPick"><option value="sp500">标普500</option><option value="nasdaq">纳斯达克</option></select><label for="limitPick">窗口</label><select id="limitPick"><option value="65">65交易日</option><option value="120" selected>120交易日</option><option value="180">180交易日</option><option value="260">260交易日</option></select></div></div>
 <div class="grid twocol">
 <article class="panel"><h2>① 距离一年高点的回撤（%）</h2><div class="chartbox"><canvas id="drawChart"></canvas></div><p class="small muted">历史线以各阶段对应的高点收盘价为基准；当前线以最近252交易日最高收盘价为基准。若FRED仅提供近十年数据，早于覆盖范围的历史年份不会显示曲线。</p></article>
@@ -78,5 +90,23 @@ $("fresh").textContent=delayed?"行情可能滞后："+(newest||"未知"):j.stat
 $("fresh").style.color=delayed?"#ffd08d":"";
 if(Object.keys(j.indices||{}).length===0)status("行情尚未生成或数据供应商不可用。请在 GitHub Actions 中运行 Update index data，然后刷新。");else{const dates=Object.values(j.indices).map(v=>v.asof);status("已读取行情文件 · 指数真实收盘日期："+dates.join(" / ")+"。点击刷新不会直接向交易所拉取最新行情。"+(j.errors?.length?" 部分数据采用旧缓存；请检查Actions日志。":""));}redrawSummary();drawCheckboxes();redrawCharts()}catch(e){status("无法读取行情数据："+e.message+"。请确认 Pages 已启用、Actions 已完成及 data.json 已生成。");$("fresh").textContent="未连接数据"}finally{btn.disabled=false;btn.textContent="↻ 刷新数据"}}
 $("refresh").addEventListener("click",reload);document.addEventListener("market:refresh",reload);reload();
+
+// The remote graph is loaded only on the viewer's request. No licensed data are
+// downloaded by our backend, added to data.json, or cached/re-published here.
+(function(){
+  const button=document.getElementById("creditView");
+  const box=document.getElementById("creditFrameBox");
+  const frame=document.getElementById("creditFrame");
+  if(!button||!box||!frame)return;
+  function show(){
+    box.style.display="block";
+    const width=Math.max(280,Math.floor(box.clientWidth));
+    const height=width<600?365:475;
+    frame.style.height=(height+50)+"px";
+    frame.src="https://fred.stlouisfed.org/graph/graph-landing.php?g=22h4L&width="+width+"&height="+height;
+    button.textContent="刷新官方对照图";
+  }
+  button.addEventListener("click",show);
+})();
 </script><script src="refresh_center.js?v=20261126c" defer></script><script src="us_risk_monitor.js?v=20261202valuation2" defer></script>
 </body></html>

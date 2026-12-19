@@ -1,4 +1,4 @@
-name: CNINFO one-page date and two public PDF pilot
+name: CNINFO one public PDF fixed-layout table diagnostic
 on:
   push:
     branches: [dot/a-dec-ex-eligibility]
@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install pdfplumber
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - run: |
           python - <<'PY'
           import urllib.request as u, urllib.parse as p, json, re, io
@@ -20,7 +20,7 @@ jobs:
           from zoneinfo import ZoneInfo
           from decimal import Decimal
           from collections import Counter
-          import pdfplumber
+          import subprocess
           url="https://www.cninfo.com.cn/new/hisAnnouncement/query"
           headers={"User-Agent":"Mozilla/5.0","Referer":"https://www.cninfo.com.cn/new/disclosure/stock?plate=szse"}
           q={"pageNum":1,"pageSize":10,"column":"szse","tabName":"fulltext","category":"category_sjdbg_szsh","seDate":"2026-10-30~2026-10-31","isHLtitle":"true"}
@@ -57,38 +57,25 @@ jobs:
           def read_exact(text,label):
               e=re.search(label+r"[^\n]{0,24}\s*("+N+r")\s+[^\s]+\s+("+N+r")",text)
               return Decimal(e.group(2).replace(",","").replace("−","-")) if e else None
-          for code,path in sorted(set(picked))[:2]:
+          for code,path in sorted(set(picked))[:1]:
               try:
                   with u.urlopen(u.Request("https://static.cninfo.com.cn/"+path,headers=headers),timeout=12) as f:
                       blob=f.read(5000001)
                   c["pdfFetch"]+=1
                   if len(blob)>5000000: raise ValueError("size")
-                  with pdfplumber.open(io.BytesIO(blob)) as pdf:
-                      txt="\n".join(page.extract_text() or "" for page in pdf.pages[:4])
-                  if not re.search(r"(证券代码|股票代码)[:： ]*"+code,txt) or "2026 年第三季度报告" not in txt and "2026年第三季度报告" not in txt:
-                      c["identityOrPeriodUnverified"]+=1
-                      continue
-                  top,sep,tail=txt.partition("非经常性损益项目和金额")
-                  yuan=re.search(r"单位\s*[:：]\s*(?:人民币)?元(?![A-Za-z])",top) or "(元)" in top or "（元）" in top
-                  if re.search(r"单位\s*[:：]\s*(?:人民币)?(?:万|百万|千)元",top) or not yuan:
-                      c["roundedOrUnknownUnits"]+=1
-                      continue
-                  top=re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])","",top)
-                  if "年初至报告期末" not in top or not sep:
-                      c["unknownTableLayout"]+=1
-                      continue
-                  ni=read_exact(top,"归属于上市公司股东的净利润")
-                  ap=read_exact(top,"归属于上市公司股东的扣除非经常性损益的净利润")
-                  m=re.search(r"(?m)^合\s*计\s+("+N+r")\s+("+N+r")",tail[:5000])
-                  ex=Decimal(m.group(2).replace(",","").replace("−","-")) if m else None
-                  if None in (ni,ap,ex):
-                      c["unparsedExactTable"]+=1
-                  elif ni-ap==ex:
-                      c["exactReconciliation"]+=1
-                  else:
-                      c["mismatch"]+=1
-              except Exception:
-                  c["pdfOrParserFailure"]+=1
-          print(json.dumps({"publicDatePDFPilot":dict(c),"firstVersionHistoryNotCertified":True,"protectedCrossMatch":False}))
-          
+                  txt=subprocess.run(["pdftotext","-f","1","-l","4","-layout","-","-"],input=blob,
+                      stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=True,timeout=15).stdout.decode()
+                  lines=txt.splitlines()
+                  keep=set()
+                  markers=("单位","年初至报告期末","归属于上市公司股东的净","扣除非经常性","非经常性损益项目和金额","合计")
+                  for i,line in enumerate(lines):
+                      compact=re.sub(r"\s+","",line)
+                      if any(k in compact for k in markers):
+                          keep.update(range(max(0,i-1),min(len(lines),i+2)))
+                  # This is a publicly indexed issuer independently selected from the date listing.
+                  print(json.dumps({"publicFixedLayoutDiagnostic":{"publicPdf":"https://static.cninfo.com.cn/"+path,
+                      "candidateLines":[lines[i].strip()[:210] for i in sorted(keep)[:32]],"productionChanged":False}},ensure_ascii=False))
+              except Exception as e:
+                  print(json.dumps({"publicFixedLayoutFailure":type(e).__name__}))
+          print(json.dumps({"publicDateCounts":dict(c)}))
           PY

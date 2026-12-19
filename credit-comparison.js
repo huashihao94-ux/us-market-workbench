@@ -74,7 +74,7 @@ const btn=document.getElementById("creditRefresh"),input=document.getElementById
 const compactBox=document.getElementById("creditCompactBox"),originalBox=document.getElementById("creditOriginalFallback");
 function showOriginal(){
   if(records.length||!originalBox)return;
-  compactBox.style.display="none";originalBox.style.display="block";dateTag.textContent="导入日频数据";
+  compactBox.style.display="none";originalBox.style.display="block";dateTag.textContent="原站对照图";
   
 }
 function showCompact(){if(compactBox)compactBox.style.display="block";if(originalBox)originalBox.style.display="none"}
@@ -102,11 +102,46 @@ function accept(csv,source){
   try{localStorage.setItem(STORAGE,JSON.stringify({csv,loadedAt}));saved=true}catch{}
   loadFailure="";showCompact();updateText();draw();
 }
+// The activation payload is delivered to the individual user in the URL fragment.
+ // Browsers do not send fragments to the web server. Values remain in this device.
+async function activatePrivateFragment(){
+  const match=/^#creditSpread~([A-Za-z0-9_-]{10,22000})$/.exec(location.hash);
+  if(!match)return false;
+  try{
+    const encoded=match[1].replace(/-/g,"+").replace(/_/g,"/");
+    const bytes=Uint8Array.from(atob(encoded.padEnd(Math.ceil(encoded.length/4)*4,"=")),c=>c.charCodeAt(0));
+    if(typeof DecompressionStream!=="function")throw Error("当前浏览器不支持此快捷链接");
+    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+    const plain=new Uint8Array(await new Response(stream).arrayBuffer());
+    if(plain.length>50000)throw Error("链接数据过大");
+    let cursor=0,day=0,sp=0,hy=0,lines=["observation_date,SP500,BAMLH0A0HYM2"];
+    function decode(){let n=0,scale=1;for(let i=0;i<5&&cursor<plain.length;i++){const b=plain[cursor++];n+=(b&127)*scale;if(b<128)return n;scale*=128;}throw Error("链接数据不完整")}
+    function unzig(n){return n%2===0?n/2:-(n+1)/2}
+    while(cursor<plain.length){const code=decode(),flags=code%4,delta=Math.floor(code/4);day+=delta;if(delta<=0||day<10000||day>40000||!flags)throw Error("链接的日期无效");
+      let a="",b="";if(flags&1){sp+=unzig(decode());if(sp<=0)throw Error("标普数值异常");a=(sp/100).toFixed(2)}
+      if(flags&2){hy+=unzig(decode());if(hy<0)throw Error("利差数值异常");b=(hy/100).toFixed(2)}
+      lines.push(new Date(day*DAY).toISOString().slice(0,10)+","+a+","+b);
+    }
+    const incoming=readCSV(lines.join("\n"));
+    // Keep the longer history already present on this device when activating
+    // a shorter snapshot; incoming observations replace only matching values.
+    const merged=new Map(records.map(p=>[p.d,{...p}]));
+    for(const p of incoming){const before=merged.get(p.d);merged.set(p.d,{d:p.d,sp:p.sp??before?.sp??null,hy:p.hy??before?.hy??null})}
+    const csv=["observation_date,SP500,BAMLH0A0HYM2",...Array.from(merged.values()).sort((a,b)=>a.d.localeCompare(b.d)).map(p=>p.d+","+ (p.sp??"")+","+(p.hy===null?"":(p.hy/100).toFixed(2)))].join("\n");
+    accept(csv,"私人快捷链接已载入 FRED 日频数据");
+    history.replaceState(null,"",location.pathname+location.search+"#creditSpread");
+    document.getElementById("creditSpread")?.scrollIntoView({block:"start"});
+    return true;
+  }catch(e){
+    loadFailure="快捷链接无法读取："+e.message;
+    updateText();showOriginal();return false;
+  }
+}
 function currentRows(){return records.length?records:fallback}
 function lastOf(points,k){for(let i=points.length-1;i>=0;i--)if(Number.isFinite(points[i][k]))return points[i];return null}
 function updateText(){
   const points=currentRows(),s=lastOf(points,"sp"),b=lastOf(points,"hy");
-  dateTag.textContent=!records.length&&originalBox?.style.display==="block"?"导入日频数据":s&&b?(s.d===b.d?"截至 "+s.d:"两指标日期不同"):(s?"标普 "+s.d:"等待数据");
+  dateTag.textContent=!records.length&&originalBox?.style.display==="block"?"原站对照图":s&&b?(s.d===b.d?"截至 "+s.d:"两指标日期不同"):(s?"标普 "+s.d:"等待数据");
   if(records.length){
     const stale=fallback.at(-1)?.d&&s?.d<fallback.at(-1).d?" · 标普源日期晚于本机文件，请刷新或重新导入":"";
     status.textContent=origin+" · 标普 "+s.d+" / 利差 "+b.d+(saved?" · 已保存在本机":" · 本次会话有效")+stale+(loadFailure?" · "+loadFailure:"");
@@ -211,10 +246,11 @@ async function refresh(){
     const r=await fetch(URL,{mode:"cors",credentials:"omit",cache:"no-store",signal:controller.signal});
     if(!r.ok)throw new Error("HTTP "+r.status);accept(await r.text(),"FRED 原站本机读取");
   }catch(e){
-    loadFailure=records.length?"原站直连失败，保留已导入的本机数据。":"原站数据直连受限；请导入已下载的两指标日频CSV，图表将在本机保留。";updateText();showOriginal();
+    loadFailure=records.length?"原站直连失败，保留已导入的本机数据。":"原站数据直连受限，暂时显示官方对照图；打开私人快捷链接即可载入本机数据。";updateText();showOriginal();
   }finally{clearTimeout(timeout);busy=false;btn.disabled=false;btn.textContent="刷新数据"}
 }
 restore();setFallback();window.addEventListener("credit:index-updated",setFallback);btn.addEventListener("click",refresh);
 if(typeof ResizeObserver==="function")new ResizeObserver(draw).observe(canvas.parentElement);else window.addEventListener("resize",draw);
-if(!records.length){showOriginal();status.textContent="首次使用，请导入两指标日频CSV；此设备下次打开自动保留。"}else{showCompact();updateText();draw()}
+if(!records.length){showOriginal();status.textContent="当前显示 FRED 原站对照图；由个人快捷链接载入后，此手机会自动显示上下联动图。"}else{showCompact();updateText();draw()}
+if(location.hash.startsWith("#creditSpread~")){status.textContent="正在载入历史曲线…";activatePrivateFragment()}
 })();

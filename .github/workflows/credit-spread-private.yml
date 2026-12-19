@@ -1,12 +1,6 @@
 name: Credit spread private daily data
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/credit-spread-private.yml'
-  schedule:
-    - cron: '5 2 * * 1-6'
 permissions:
   contents: read
 concurrency:

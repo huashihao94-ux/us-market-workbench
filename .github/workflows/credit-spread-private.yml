@@ -1,0 +1,79 @@
+name: Credit spread private daily data
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/credit-spread-private.yml'
+  schedule:
+    - cron: '5 2 * * 1-6'
+permissions:
+  contents: read
+concurrency:
+  group: credit-spread-private
+  cancel-in-progress: false
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install requests cryptography
+      - name: Verify existing FRED CSV route and encrypt private snapshot
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/credit-private"
+          python - <<'PY'
+          import csv, json, os, pathlib, sys
+          from datetime import date, datetime, timezone
+          sys.path.insert(0, "scripts")
+          from us_risk_monitor import fred_series
+          from sharadar_bulk_collect import encrypt
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"credit-private"
+          plain=root/"credit.csv"
+          out=root/"credit.enc"
+          secret=os.environ.get("WORKBENCH_DATA_KEY","").strip()
+          try:
+              spreads=fred_series("BAMLH0A0HYM2")
+              stocks=fred_series("SP500")
+              if any(v < 0 for _,v in spreads) or any(v <= 0 for _,v in stocks):
+                  raise ValueError("invalid series values")
+              today=datetime.now(timezone.utc).date()
+              if (today-date.fromisoformat(spreads[-1][0])).days > 7:
+                  raise ValueError("stale spread data")
+              s,h=dict(stocks),dict(spreads)
+              joint=sorted(s.keys() & h.keys())
+              if len(joint)<252:
+                  raise ValueError("insufficient overlapping dates")
+              print(json.dumps({"stage":"source_verified","spread_observations":len(spreads),"stock_observations":len(stocks),"common_observations":len(joint),"first_common":joint[0],"latest_common":joint[-1],"spread_latest":spreads[-1][0],"stock_latest":stocks[-1][0]}),flush=True)
+              if len(secret)<16:
+                  raise RuntimeError("existing encryption key unavailable")
+              with plain.open("w",encoding="utf-8",newline="") as fd:
+                  w=csv.writer(fd)
+                  w.writerow(["observation_date","SP500","BAMLH0A0HYM2"])
+                  for d in sorted(s.keys() | h.keys()):
+                      w.writerow([d,s.get(d,""),h.get(d,"")])
+              encrypt(plain,out,secret)
+              print(json.dumps({"stage":"encrypted_roundtrip_verified","source":"FRED existing CSV collector","raw_data_public":False}),flush=True)
+          except Exception as exc:
+              out.unlink(missing_ok=True)
+              print(json.dumps({"stage":"failed","error_type":type(exc).__name__}),flush=True)
+              sys.exit(1)
+          finally:
+              plain.unlink(missing_ok=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: credit-spread-private-encrypted
+          path: ${{ runner.temp }}/credit-private/credit.enc
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/credit-private"

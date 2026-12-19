@@ -20,12 +20,13 @@
 <div style="background:#fff;border-radius:9px;overflow:hidden;color:#253746">
 <div id="creditCompactBox"><canvas id="creditCompactPlot" tabindex="0" role="img" aria-label="上下紧贴的标普500和高收益债信用利差共用日期轴对照图" style="display:block;width:100%;touch-action:pan-y;cursor:crosshair"></canvas>
 <div id="creditReadout" aria-live="polite" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 12px;font-size:13px;line-height:1.5;padding:7px 5px;color:#253746;min-height:26px"></div>
-<div style="display:flex;align-items:center;justify-content:center;gap:5px;padding:0 6px 9px;flex-wrap:wrap">
-<button id="creditPrev" type="button" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 9px;font-size:12px">‹ 上一交易日</button>
-<input id="creditPickDate" type="date" aria-label="选择比较日期" style="min-width:0;border:1px solid #cbd5df;background:#fff;color:#253746;border-radius:6px;padding:5px;font-size:12px">
-<button id="creditNext" type="button" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 9px;font-size:12px">下一交易日 ›</button>
-<button id="creditLatest" type="button" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 9px;font-size:12px">最新</button>
-</div></div>
+<div id="creditRanges" role="group" aria-label="历史时间范围" style="display:flex;align-items:center;justify-content:center;gap:5px;padding:0 6px 5px;flex-wrap:wrap">
+<button type="button" data-credit-range="1m" aria-pressed="false" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 11px;font-size:12px">1个月</button>
+<button type="button" data-credit-range="1y" aria-pressed="false" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 11px;font-size:12px">1年</button>
+<button type="button" data-credit-range="5y" aria-pressed="false" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 11px;font-size:12px">5年</button>
+<button type="button" data-credit-range="10y" aria-pressed="false" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 11px;font-size:12px">10年</button>
+<button type="button" data-credit-range="all" aria-pressed="true" style="border:1px solid #cbd5df;background:#193b58;color:#fff;border-radius:6px;padding:7px 11px;font-size:12px">全部</button>
+</div><div id="creditRangeLabel" aria-live="polite" style="text-align:center;font-size:11px;color:#536a7b;padding:0 5px 8px;line-height:1.4"></div></div>
 <div id="creditOriginalFallback" style="display:none;padding:22px 14px;text-align:center;color:#42576a;font-size:13px;line-height:1.6">导入两指标日频数据后，即可查看紧贴的上下曲线，点击任一曲线同步定位到日。</div></div>
 <div class="filters" style="margin-top:9px">
 <button class="btn primary" id="creditRefresh" type="button">刷新数据</button>
@@ -101,5 +102,5 @@ if(Object.keys(j.indices||{}).length===0)status("行情尚未生成或数据供�
 $("refresh").addEventListener("click",reload);document.addEventListener("market:refresh",reload);reload();
 
 
-</script><script src="credit-comparison.js?v=20261219-linked-daily" defer></script><script src="refresh_center.js?v=20261126c" defer></script><script src="us_risk_monitor.js?v=20261202valuation2" defer></script>
+</script><script src="credit-comparison.js?v=20261219-range-view" defer></script><script src="refresh_center.js?v=20261126c" defer></script><script src="us_risk_monitor.js?v=20261202valuation2" defer></script>
 </body></html>

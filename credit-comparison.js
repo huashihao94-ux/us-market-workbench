@@ -51,24 +51,27 @@ const btn=document.getElementById("creditRefresh"),input=document.getElementById
 const compactBox=document.getElementById("creditCompactBox"),originalBox=document.getElementById("creditOriginalFallback");
 function showOriginal(){
   if(records.length||!originalBox)return;
-  compactBox.style.display="none";originalBox.style.display="block";dateTag.textContent="原站日频观测";
-  const w=Math.max(270,Math.floor(originalBox.clientWidth)),h=w<600?220:260;
-  for(const [id,g] of [["creditFallbackSP","22h4X"],["creditFallbackHY","22h4Y"]]){
-    const frame=document.getElementById(id);frame.style.height=(h+50)+"px";
-    if(!frame.getAttribute("src"))frame.src="https://fred.stlouisfed.org/graph/graph-landing.php?g="+g+"&width="+w+"&height="+h;
-  }
+  compactBox.style.display="none";originalBox.style.display="block";dateTag.textContent="导入日频数据";
+  
 }
 function showCompact(){if(compactBox)compactBox.style.display="block";if(originalBox)originalBox.style.display="none"}
 let records=[],origin="",selected=null,loadedAt="",saved=false,busy=false,fallback=[],loadFailure="";
+const prevBtn=document.getElementById("creditPrev"),nextBtn=document.getElementById("creditNext"),latestBtn=document.getElementById("creditLatest"),dateInput=document.getElementById("creditPickDate");
+function commonRows(){return records.filter(r=>r.sp!==null&&r.hy!==null)}
+function choose(p){if(p)selected=dateNum(p.d);draw()}
+function step(delta){const pts=commonRows();if(!pts.length)return;const p=selected===null?pts.at(-1):nearest(pts,selected);choose(pts[Math.max(0,Math.min(pts.length-1,pts.indexOf(p)+delta))])}
+prevBtn?.addEventListener("click",()=>step(-1));nextBtn?.addEventListener("click",()=>step(1));latestBtn?.addEventListener("click",()=>choose(commonRows().at(-1)));
+dateInput?.addEventListener("change",()=>{if(validDate(dateInput.value)&&commonRows().length)choose(nearest(commonRows(),dateNum(dateInput.value)))})
+canvas.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();step(e.key==="ArrowLeft"?-1:1)}});
 const fmt=(v,k)=>v===null||!Number.isFinite(v)?"—":v.toLocaleString("en-US",{maximumFractionDigits:k==="sp"?2:1});
 function restore(){
   try{
     const obj=JSON.parse(localStorage.getItem(STORAGE)||"null");
-    if(obj&&typeof obj.csv==="string"){records=readCSV(obj.csv);origin="本机已保存的 FRED CSV";loadedAt=obj.loadedAt||"";saved=true}
+    if(obj&&typeof obj.csv==="string"){records=readCSV(obj.csv);origin="本机已保存的 FRED CSV";loadedAt=obj.loadedAt||"";saved=true;selected=dateNum(commonRows().at(-1)?.d||records.at(-1).d);showCompact()}
   }catch(e){try{localStorage.removeItem(STORAGE)}catch{}}
 }
 function accept(csv,source){
-  records=readCSV(csv);origin=source;loadedAt=new Date().toISOString();selected=null;saved=false;
+  records=readCSV(csv);origin=source;loadedAt=new Date().toISOString();selected=dateNum(commonRows().at(-1)?.d||records.at(-1).d);saved=false;
   try{localStorage.setItem(STORAGE,JSON.stringify({csv,loadedAt}));saved=true}catch{}
   loadFailure="";showCompact();updateText();draw();
 }
@@ -76,7 +79,7 @@ function currentRows(){return records.length?records:fallback}
 function lastOf(points,k){for(let i=points.length-1;i>=0;i--)if(Number.isFinite(points[i][k]))return points[i];return null}
 function updateText(){
   const points=currentRows(),s=lastOf(points,"sp"),b=lastOf(points,"hy");
-  dateTag.textContent=!records.length&&originalBox?.style.display==="block"?"原站日频观测":s&&b?(s.d===b.d?"截至 "+s.d:"两指标日期不同"):(s?"标普 "+s.d:"等待数据");
+  dateTag.textContent=!records.length&&originalBox?.style.display==="block"?"导入日频数据":s&&b?(s.d===b.d?"截至 "+s.d:"两指标日期不同"):(s?"标普 "+s.d:"等待数据");
   if(records.length){
     const stale=fallback.at(-1)?.d&&s?.d<fallback.at(-1).d?" · 标普源日期晚于本机文件，请刷新或重新导入":"";
     status.textContent=origin+" · 标普 "+s.d+" / 利差 "+b.d+(saved?" · 已保存在本机":" · 本次会话有效")+stale+(loadFailure?" · "+loadFailure:"");
@@ -95,11 +98,11 @@ function setFallback(){
 function draw(){
   const rect=canvas.getBoundingClientRect(),W=Math.floor(rect.width);
   if(W<100)return;
-  const mobile=W<600,H=mobile?Math.max(244,Math.min(320,Math.round(W*.83))):Math.min(438,Math.max(310,Math.round(W*.34)));
+  const mobile=W<600,H=mobile?Math.max(290,Math.min(390,Math.round(W*.98))):Math.min(470,Math.max(340,Math.round(W*.37)));
   const scalePixel=Math.min(3,window.devicePixelRatio||1);
   canvas.style.height=H+"px";canvas.width=Math.round(W*scalePixel);canvas.height=Math.round(H*scalePixel);
   const ctx=canvas.getContext("2d");ctx.setTransform(scalePixel,0,0,scalePixel,0,0);ctx.fillStyle="#ffffff";ctx.fillRect(0,0,W,H);
-  const rows=currentRows(),L=mobile?43:57,R=mobile?48:64,T=20,B=22,G=22;
+  const rows=currentRows(),L=mobile?43:57,R=mobile?48:64,T=19,B=22,G=17;
   const X0=L,X1=W-R,Y0=T,Y1=Math.floor((H-B-T-G)/2)+T,Y2=Y1+G,Y3=H-B;
   const start=dateNum(START),last=rows.length?Math.max(start+DAY,dateNum(rows.at(-1).d)):Date.now();
   const end=Math.max(start+DAY,last),x=d=>X0+(dateNum(d)-start)/(end-start)*(X1-X0);
@@ -114,6 +117,9 @@ function draw(){
   if(ticks.length===1&&end>start+DAY)ticks.push(new Date(end).toISOString().slice(0,10));
   ctx.strokeStyle=grid;ctx.lineWidth=1;
   for(const d of ticks){const xx=x(d);ctx.beginPath();ctx.moveTo(xx,Y0);ctx.lineTo(xx,Y3);ctx.stroke()}
+  const markers=[];
+  const joint=commonRows();
+  const pSelected=joint.length?nearest(joint,selected===null?dateNum(joint.at(-1).d):selected):null;
   function panel(k,top,bottom,label,color){
     const points=rows.filter(p=>Number.isFinite(p[k])),domain=niceScale(points.map(p=>p[k]),mobile?3:4);
     ctx.textAlign="left";ctx.font="600 "+(mobile?11:13)+"px Arial,sans-serif";ctx.fillStyle=color;ctx.fillText(label,X0-1,top-10);
@@ -134,6 +140,7 @@ function draw(){
       if(prev===null||dateNum(p.d)-dateNum(prev.d)>DAY*8)ctx.moveTo(xx,yy);else ctx.lineTo(xx,yy);
       prev=p;
     }ctx.stroke();
+    if(pSelected)markers.push({x:x(pSelected.d),y:y(pSelected[k],top,bottom,domain),color});
     const p=points.at(-1),xx=x(p.d),yy=y(p[k],top,bottom,domain);
     ctx.fillStyle=color;ctx.beginPath();ctx.arc(xx,yy,2.2,0,2*Math.PI);ctx.fill();
     ctx.textAlign="left";ctx.font="600 "+(mobile?10:12)+"px Arial,sans-serif";ctx.fillText(fmt(p[k],k),X1+4,Math.max(top+5,Math.min(bottom-5,yy)));
@@ -146,10 +153,13 @@ function draw(){
     const d=ticks[i];ctx.textAlign=i===0?"left":i===ticks.length-1?"right":"center";
     ctx.fillText(d.slice(0,7).replace("-","."),x(d),Y3+13);
   }
-  if(selected&&rows.length){
-    const p=nearest(rows,selected),xx=x(p.d);
+  if(pSelected){
+    const p=pSelected,xx=x(p.d);
     ctx.strokeStyle="#697a87";ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(xx,Y0);ctx.lineTo(xx,Y3);ctx.stroke();ctx.setLineDash([]);
-    readout.textContent=p.d+"　标普 "+fmt(p.sp,"sp")+"　信用利差 "+fmt(p.hy,"hy")+" bp";
+    for(const m of markers){ctx.fillStyle=m.color;ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(m.x,m.y,4.2,0,2*Math.PI);ctx.fill();ctx.stroke()}
+    readout.innerHTML="<strong>"+p.d+"</strong><span style=\"color:#1c5b8f\">标普 "+fmt(p.sp,"sp")+"</span><span style=\"color:#ae3e49\">利差 "+fmt(p.hy,"hy")+" bp</span>";
+    if(dateInput){dateInput.min=joint[0].d;dateInput.max=joint.at(-1).d;dateInput.value=p.d;dateInput.disabled=false;}
+    if(prevBtn)prevBtn.disabled=p===joint[0];if(nextBtn)nextBtn.disabled=p===joint.at(-1);if(latestBtn)latestBtn.disabled=p===joint.at(-1);
   }else{
     const p=lastOf(rows,"sp"),q=lastOf(rows,"hy");
     readout.textContent=(p?"标普 "+p.d+"　"+fmt(p.sp,"sp"):"标普暂无数据")+(q?"　｜　利差 "+q.d+"　"+fmt(q.hy,"hy")+" bp":"　｜　利差暂无");
@@ -160,11 +170,11 @@ function draw(){
 function pick(e){
   const range=canvas._range;if(!range)return;
   const b=canvas.getBoundingClientRect(),pct=Math.max(0,Math.min(1,(e.clientX-b.left-range.left)/(range.right-range.left)));
-  selected=range.start+pct*(range.end-range.start);draw();
+  const pts=commonRows();if(!pts.length)return;choose(nearest(pts,range.start+pct*(range.end-range.start)));
 }
 canvas.addEventListener("pointermove",e=>{if(e.pointerType==="mouse")pick(e)});
 canvas.addEventListener("pointerdown",pick);
-canvas.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse"){selected=null;draw()}});
+
 input.addEventListener("change",async()=>{const f=input.files?.[0];if(!f)return;try{if(f.size>2e6)throw new Error("文件超过2MB");accept(await f.text(),"本机导入 FRED CSV")}catch(e){loadFailure="导入失败："+e.message;updateText()}finally{input.value=""}});
 async function refresh(){
   if(busy)return;busy=true;btn.disabled=true;btn.textContent="读取中…";status.textContent="从 FRED 原站读取数据（仅本机）…";
@@ -173,10 +183,10 @@ async function refresh(){
     const r=await fetch(URL,{mode:"cors",credentials:"omit",cache:"no-store",signal:controller.signal});
     if(!r.ok)throw new Error("HTTP "+r.status);accept(await r.text(),"FRED 原站本机读取");
   }catch(e){
-    loadFailure=records.length?"原站直连失败，保留已导入的本机数据。":"原站数据直连受限；暂显示原站两条曲线。导入两指标CSV后即可使用紧贴式共轴图。";updateText();showOriginal();
+    loadFailure=records.length?"原站直连失败，保留已导入的本机数据。":"原站数据直连受限；请导入已下载的两指标日频CSV，图表将在本机保留。";updateText();showOriginal();
   }finally{clearTimeout(timeout);busy=false;btn.disabled=false;btn.textContent="刷新数据"}
 }
 restore();setFallback();window.addEventListener("credit:index-updated",setFallback);btn.addEventListener("click",refresh);
 if(typeof ResizeObserver==="function")new ResizeObserver(draw).observe(canvas.parentElement);else window.addEventListener("resize",draw);
-if(location.hash==="#creditSpread")refresh();else if(!records.length){showOriginal();status.textContent="原站两条曲线；点击刷新尝试本机直连，或导入原始CSV使用紧贴式共轴图。"}
+if(!records.length){showOriginal();status.textContent="首次使用，请导入两指标日频CSV；此设备下次打开自动保留。"}else{showCompact();updateText();draw()}
 })();

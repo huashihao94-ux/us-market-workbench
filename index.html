@@ -18,15 +18,18 @@
 <section id="creditSpread" class="panel" style="margin-top:20px;scroll-margin-top:100px">
 <div class="chartheader" style="margin-bottom:8px"><h2 style="margin:0">标普500与高收益债信用利差</h2><span class="tag" id="creditDate">等待数据</span></div>
 <div style="background:#fff;border-radius:9px;overflow:hidden;color:#253746">
-<div id="creditCompactBox"><canvas id="creditCompactPlot" role="img" aria-label="上下紧贴的标普500和高收益债信用利差共用日期轴对照图" style="display:block;width:100%;touch-action:pan-y"></canvas>
-<div id="creditReadout" style="font-size:11px;line-height:1.4;padding:2px 9px 7px;color:#42576a;min-height:20px"></div></div>
-<div id="creditOriginalFallback" style="display:none;overflow:hidden;line-height:0">
-<iframe title="FRED 标普500指数" id="creditFallbackSP" style="display:block;width:100%;border:0;margin:0" loading="lazy" referrerpolicy="no-referrer"></iframe>
-<iframe title="FRED 高收益债信用利差（基点）" id="creditFallbackHY" style="display:block;width:100%;border:0;margin:0" loading="lazy" referrerpolicy="no-referrer"></iframe>
+<div id="creditCompactBox"><canvas id="creditCompactPlot" tabindex="0" role="img" aria-label="上下紧贴的标普500和高收益债信用利差共用日期轴对照图" style="display:block;width:100%;touch-action:pan-y;cursor:crosshair"></canvas>
+<div id="creditReadout" aria-live="polite" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 12px;font-size:13px;line-height:1.5;padding:7px 5px;color:#253746;min-height:26px"></div>
+<div style="display:flex;align-items:center;justify-content:center;gap:5px;padding:0 6px 9px;flex-wrap:wrap">
+<button id="creditPrev" type="button" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 9px;font-size:12px">‹ 上一交易日</button>
+<input id="creditPickDate" type="date" aria-label="选择比较日期" style="min-width:0;border:1px solid #cbd5df;background:#fff;color:#253746;border-radius:6px;padding:5px;font-size:12px">
+<button id="creditNext" type="button" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 9px;font-size:12px">下一交易日 ›</button>
+<button id="creditLatest" type="button" style="border:1px solid #cbd5df;background:#f4f7fa;color:#253746;border-radius:6px;padding:7px 9px;font-size:12px">最新</button>
 </div></div>
+<div id="creditOriginalFallback" style="display:none;padding:22px 14px;text-align:center;color:#42576a;font-size:13px;line-height:1.6">导入两指标日频数据后，即可查看紧贴的上下曲线，点击任一曲线同步定位到日。</div></div>
 <div class="filters" style="margin-top:9px">
 <button class="btn primary" id="creditRefresh" type="button">刷新数据</button>
-<a class="btn" id="creditDownload" href="https://fred.stlouisfed.org/graph/fredgraph.csv?id=SP500%2CBAMLH0A0HYM2&amp;cosd=2025-01-01" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit">下载原始CSV</a>
+<a class="btn" id="creditDownload" href="https://fred.stlouisfed.org/graph/?g=22h4L" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit">官方数据下载</a>
 <label class="btn" style="cursor:pointer">导入CSV<input id="creditImport" type="file" accept=".csv,text/csv" style="display:none"></label>
 <a href="https://fred.stlouisfed.org/graph/?g=22h4L" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);font-size:12px">原站对照图 ↗</a>
 </div>
@@ -98,5 +101,5 @@ if(Object.keys(j.indices||{}).length===0)status("行情尚未生成或数据供�
 $("refresh").addEventListener("click",reload);document.addEventListener("market:refresh",reload);reload();
 
 
-</script><script src="credit-comparison.js?v=20261219-compact2" defer></script><script src="refresh_center.js?v=20261126c" defer></script><script src="us_risk_monitor.js?v=20261202valuation2" defer></script>
+</script><script src="credit-comparison.js?v=20261219-linked-daily" defer></script><script src="refresh_center.js?v=20261126c" defer></script><script src="us_risk_monitor.js?v=20261202valuation2" defer></script>
 </body></html>

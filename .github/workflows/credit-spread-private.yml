@@ -34,14 +34,19 @@ jobs:
           from datetime import date, datetime, timezone
           sys.path.insert(0, "scripts")
           from us_risk_monitor import fred_series
+          from update_data import cboe_sp500, SPECS
           from sharadar_bulk_collect import encrypt
           root=pathlib.Path(os.environ["RUNNER_TEMP"])/"credit-private"
           plain=root/"credit.csv"
           out=root/"credit.enc"
           secret=os.environ.get("WORKBENCH_DATA_KEY","").strip()
+          phase="credit_source"
           try:
               spreads=fred_series("BAMLH0A0HYM2")
-              stocks=fred_series("SP500")
+              print(json.dumps({"stage":"credit_source_verified","observations":len(spreads),"first":spreads[0][0],"latest":spreads[-1][0]}),flush=True)
+              phase="existing_sp500_source"
+              stocks,stock_source=cboe_sp500(SPECS["sp500"])
+              phase="validate_overlap"
               if any(v < 0 for _,v in spreads) or any(v <= 0 for _,v in stocks):
                   raise ValueError("invalid series values")
               today=datetime.now(timezone.utc).date()
@@ -52,6 +57,7 @@ jobs:
               if len(joint)<252:
                   raise ValueError("insufficient overlapping dates")
               print(json.dumps({"stage":"source_verified","spread_observations":len(spreads),"stock_observations":len(stocks),"common_observations":len(joint),"first_common":joint[0],"latest_common":joint[-1],"spread_latest":spreads[-1][0],"stock_latest":stocks[-1][0]}),flush=True)
+              phase="encrypt_snapshot"
               if len(secret)<16:
                   raise RuntimeError("existing encryption key unavailable")
               with plain.open("w",encoding="utf-8",newline="") as fd:
@@ -63,7 +69,7 @@ jobs:
               print(json.dumps({"stage":"encrypted_roundtrip_verified","source":"FRED existing CSV collector","raw_data_public":False}),flush=True)
           except Exception as exc:
               out.unlink(missing_ok=True)
-              print(json.dumps({"stage":"failed","error_type":type(exc).__name__}),flush=True)
+              print(json.dumps({"stage":"failed","phase":phase,"error_type":type(exc).__name__,"http_status":getattr(getattr(exc,"response",None),"status_code",None)}),flush=True)
               sys.exit(1)
           finally:
               plain.unlink(missing_ok=True)

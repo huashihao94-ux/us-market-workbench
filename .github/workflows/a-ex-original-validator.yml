@@ -1,0 +1,70 @@
+name: Public original EX evidence validator fixtures
+on:
+  push:
+    branches: [dot/a-dec-ex-eligibility]
+    paths: ['.github/workflows/a-ex-original-validator.yml']
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python - <<'PY'
+          from datetime import date, datetime
+          from decimal import Decimal as D
+          from urllib.parse import urlsplit
+          from dataclasses import dataclass, replace
+          @dataclass(frozen=True)
+          class Filing:
+              issuer: str
+              period: date
+              published: date
+              url: str
+              kind: str
+              scope: str
+              unit: str
+              ni: str
+              deducted_ni: str
+              published_ex: str
+          def validate(rows, issuer, period, signal):
+              if not period < signal: raise ValueError("period not before signal")
+              selected=[]
+              for r in rows:
+                  if r.issuer!=issuer or r.period!=period:
+                      continue
+                  if type(r.published) is not date or not (period<=r.published<signal): continue
+                  if r.kind!="original": continue
+                  u=urlsplit(r.url)
+                  if (u.scheme!="https" or u.hostname not in {"static.cninfo.com.cn","www.sse.com.cn","www.szse.cn","www.bse.cn"} or not u.path.lower().endswith(".pdf") or u.username or u.password or u.port):
+                      raise ValueError("no acceptable original evidence reference")
+                  selected.append(r)
+              if not selected: raise ValueError("original missing/late")
+              d=min(r.published for r in selected)
+              original={r for r in selected if r.published==d}
+              if len(original)!=1: raise ValueError("ambiguous originals")
+              r=original.pop()
+              if r.scope!="consolidated attributable YTD" or r.unit!="CNY yuan": raise ValueError("scope or unit mismatch")
+              m=tuple(D(x) for x in (r.ni,r.deducted_ni,r.published_ex))
+              if not all(x.is_finite() and x.as_tuple().exponent>=-2 for x in m) or m[0]-m[1]!=m[2]: raise ValueError("invalid reconciliation")
+              return r.published,m[2]
+          p=date(2025,9,30)
+          s=date(2025,11,28)
+          a=Filing("002829",p,date(2025,10,20),"https://static.cninfo.com.cn/finalpage/2025-10-20/1224718928.PDF","original","consolidated attributable YTD","CNY yuan","38374876.18","33783545.16","4591331.02")
+          b=replace(a,published=date(2026,1,31),kind="correction",url="https://static.cninfo.com.cn/finalpage/2026-01-31/1224959022.PDF",deducted_ni="-79132179.12",published_ex="117507055.30")
+          assert D(b.ni)-D(b.deducted_ni)==D(b.published_ex)
+          assert validate([b,a],"002829",p,s)==(a.published,D(a.published_ex))
+          assert validate([b,a],"002829",p,date(2026,2,27))==(a.published,D(a.published_ex))
+          assert validate([a,a],"002829",p,s)==(a.published,D(a.published_ex))
+          bad=[[b],[],[replace(a,published=s)],[replace(a,issuer="000001")],[replace(a,period=date(2025,6,30))],[replace(a,scope="single quarter")],[replace(a,unit="CNY 10000 yuan")],[replace(a,published_ex="4591331.03")],[replace(a,published_ex="NaN")],[replace(a,url="https://static.cninfo.com.cn.evil.example/file.pdf")],[a,replace(a,published_ex="1")]]
+          for rows in bad:
+              try: validate(rows,"002829",p,s)
+              except ValueError: continue
+              raise AssertionError("invalid fixture admitted")
+          import json
+          print(json.dumps({"originalEXValidator":{"successFixtures":3,"refusalFixtures":len(bad),"correctionArithmeticVerified":True,"sourceMetadataIsPrevalidatedInput":True,"productionChanged":False}}))
+          PY

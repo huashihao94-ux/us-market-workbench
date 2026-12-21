@@ -13,8 +13,8 @@
 <div id="zones" class="four"></div>
 <div class="grid"><section class="panel"><div class="tags"><h2 id="zoneTitle">观察列表</h2><span class="small muted" id="total">0只</span></div><div id="stockList"></div><h3>记录迁移</h3><div class="tools"><button class="btn" id="export">导出JSON</button><button class="btn" id="import">导入JSON</button><input id="file" type="file" accept=".json" hidden></div><p class="small muted" id="storeStatus">网站可跨设备打开，观察记录保存在各自浏览器，暂不自动同步。</p></section>
 <section class="panel" id="details"><div class="muted">请先选择股票。</div></section></div>
-<footer>股息率＝每10股派息合计÷10÷现价×100%。自动口径使用最近365日已实施的现金派息；手填口径可以按所注明财年计算，两者日期口径可能不同。数据仅作研究，不承诺分红。股票价格来自最近成功同步的公开行情，可能滞后；股息率门槛是用户可编辑参数。与原站数据不共享，跨设备记录需导出/导入；不要把个人备份存入公开GitHub仓库。</footer>
-</main><script>
+<footer>股息率＝每10股派息合计÷10÷现价×100%。自动口径使用最近365日已实施的现金派息；手填口径可以按所注明财年计算，两者日期口径可能不同。数据仅作研究，不承诺分红。股票价格来自最近成功同步的公开行情，可能滞后；股息率门槛是用户可编辑参数。同一私人账户登录后可同步观察记录，未登录时仅保存于本机；不要把个人备份存入公开GitHub仓库。</footer>
+</main><script src="cloud-sync.js?v=20261221-v1"></script><script>
 "use strict";
 const $=x=>document.getElementById(x),esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY="ashare-online-dividend-v1";
@@ -31,9 +31,9 @@ function priceRecord(x){
 function displayPrice(x){return priceRecord(x).price}
 function quoteLabel(x){const q=priceRecord(x);if(q.kind==="paid")return q.date+"（Tushare收盘；付费行情）";if(q.kind==="manual")return "人工输入（行情日期未验证）";const t=String(x?.quoteTime||"");return /^\d{14}$/.test(t)?t.slice(0,4)+"-"+t.slice(4,6)+"-"+t.slice(6,8)+" "+t.slice(8,10)+":"+t.slice(10,12)+":"+t.slice(12,14)+"（北京时间；公开行情，可能延迟）":(x?.priceDate?x.priceDate+"（最近有记录的公开行情）":"报价日期未知")}
 
-let list=[],catalog=[],selected=null,choice=null,zone="all",paidSnapshot=null;const threshold=[6,5,4];
+let list=[],catalog=[],selected=null,choice=null,zone="all",paidSnapshot=null,cloudWatchSync=null;const threshold=[6,5,4];
 function getStore(){try{return JSON.parse(localStorage.getItem(KEY))||{}}catch{return {}}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify({list,threshold}));$("storeStatus").textContent="此设备本地保存成功 · "+new Date().toLocaleTimeString("zh-CN")}catch(e){$("storeStatus").textContent="无法保存："+e.message}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({list,threshold}));cloudWatchSync?.changed();$("storeStatus").textContent="此设备本地保存成功 · "+new Date().toLocaleTimeString("zh-CN")}catch(e){$("storeStatus").textContent="无法保存："+e.message}}
 function numeric(v){if(v===null||v===undefined||v==="")return null;const n=Number(v);return Number.isFinite(n)?n:null}
 function fmt(v,d=2){return Number.isFinite(v)?v.toLocaleString("zh-CN",{minimumFractionDigits:d,maximumFractionDigits:d}):"—"}
 function yieldOf(item){const r=paidRow(item),p=displayPrice(item),cash=numeric(item.dividend10);if(!(p>0))return null;if(r&&numeric(r.yieldPct)!==null&&r.yieldPct>=0&&numeric(r.price)>0)return r.yieldPct*r.price/p;return cash!==null&&cash>=0?cash/10/p*100:null}
@@ -271,6 +271,11 @@ async function reloadAData(){
  render();
 }
 const old=getStore();list=Array.isArray(old.list)?old.list:[];
+if(window.WorkbenchCloudSync){
+ cloudWatchSync=window.WorkbenchCloudSync.mount({key:KEY,keyOf:x=>String(x?.code||"").trim(),get:()=>list,
+ set:rows=>{localStorage.setItem(KEY,JSON.stringify({list:rows,threshold}));list=rows;if(!list.some(x=>x.code===selected))selected=list[0]?.code||null;render()},
+ reload:()=>{const raw=getStore();if(Array.isArray(raw.list)){list=raw.list;if(!list.some(x=>x.code===selected))selected=list[0]?.code||null;render()}}});
+}
 document.addEventListener("market:refresh",async event=>{
  const payload=event.detail?.a;
  if(payload&&Array.isArray(payload.rows)){

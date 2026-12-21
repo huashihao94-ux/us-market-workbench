@@ -182,8 +182,12 @@ function detail(){
 function render(){renderZones();renderList();detail()}
 function matches(q){
  q=q.trim().toLowerCase();if(!q)return[];
- const byName=catalog.filter(x=>x.name.toLowerCase().includes(q));
+ const byName=catalog.filter(x=>String(x.name||"").toLowerCase().includes(q));
  if(byName.length)return byName.slice(0,12);
+ // Public quote providers sometimes prefix ex-rights names with XD/XR/DR and truncate the original Chinese name.
+ // Only use a sufficiently long Chinese prefix on these explicitly marked quotes; never guess a different stock code.
+ const byExRights=catalog.filter(x=>{const n=String(x.name||"");if(!/^(XD|XR|DR)/i.test(n))return false;const clean=n.slice(2).trim().toLowerCase();return /^[\u3400-\u9fff]{3,}$/.test(clean)&&(clean.includes(q)||q.startsWith(clean))});
+ if(byExRights.length)return byExRights.slice(0,12);
  return catalog.filter(x=>x.code.includes(q)).slice(0,12);
 }
 function drawSearch(){

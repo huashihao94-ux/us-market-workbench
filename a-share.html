@@ -51,8 +51,39 @@ function renderList(){
 }
 
 let yieldRange="all";
+const yieldShardCache=new Map(),yieldShardState=new Map();let yieldShardEpoch=0;
+const yieldCode=item=>item.code+"."+item.exchange;
+function yieldShardId(code){return String(Number(code.slice(0,6))%64).padStart(2,"0")}
+function yieldShardStock(item){return yieldShardCache.get(yieldShardId(yieldCode(item)))?.stocks?.[yieldCode(item)]||null}
+function yieldPassword(){try{return sessionStorage.getItem("workbench-view-session-v1")||""}catch{return ""}}
+async function loadYieldShard(item){
+ const code=yieldCode(item),id=yieldShardId(code),pw=yieldPassword();
+ if(!pw||!/^\d{6}\.(SH|SZ|BJ)$/.test(code)||yieldShardCache.has(id)||yieldShardState.get(id)==="loading")return;
+ const epoch=yieldShardEpoch;yieldShardState.set(id,"loading");
+ try{
+  const res=await fetch("private-yield-history/"+id+".json",{cache:"no-store",signal:AbortSignal.timeout(25000)});
+  if(!res.ok)throw Error(res.status===404?"全市场历史曲线正在发布":"历史文件 HTTP "+res.status);
+  const e=await res.json(),bytes=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
+  if(e.version!==1||e.iterations!==600000||e.compression!=="gzip")throw Error("历史文件格式错误");
+  const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+  const aes=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:bytes(e.salt),iterations:600000},k,{name:"AES-GCM",length:256},false,["decrypt"]);
+  const raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes(e.iv)},aes,bytes(e.ciphertext));
+  const data=JSON.parse(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+  if(data.source!=="Tushare daily_basic dv_ttm"||data.shard!==id||!Array.isArray(data.dates)||!data.stocks)throw Error("历史文件校验失败");
+  if(epoch!==yieldShardEpoch||pw!==yieldPassword())return;
+  yieldShardCache.set(id,data);yieldShardState.set(id,"ready");
+ }catch(e){if(epoch!==yieldShardEpoch)return;yieldShardState.set(id,"error:"+e.message)}
+ if(epoch===yieldShardEpoch&&selected===item.code)detail();
+}
+function yieldHistoryEmpty(item){
+ const code=yieldCode(item),id=yieldShardId(code),state=yieldShardState.get(id),pw=yieldPassword();
+ let msg=!pw?"历史数据库已建成；需先解锁已有私人数据，才能读取本股票的加密股息率日线。":state==="loading"?"正在读取该股票的历史数据…":state==="ready"?"历史库中该股票没有有效股息率记录（不补造历史）。":state?.startsWith("error:")?state.slice(6):"等待加载全市场历史曲线。";
+ return '<section class="yield-history"><strong>股息率历史曲线</strong><p class="small muted">'+esc(msg)+'</p>'+(pw?'<button class="btn" id="yieldRetry">重新读取历史曲线</button>':'<button class="btn primary" id="yieldUnlock">解锁历史数据</button>')+'</section>';
+}
+
 function yieldSeries(item){
- const code=item.code+"."+item.exchange, rows=paidSnapshot?.valuation?.[code]?.rows;
+ const code=yieldCode(item), direct=paidSnapshot?.valuation?.[code]?.rows, shard=yieldShardCache.get(yieldShardId(code)), stock=shard?.stocks?.[code];
+ const rows=Array.isArray(direct)&&direct.some(r=>numeric(r.yieldPct)!==null)?direct:stock?.points?.map(([i,v])=>({date:shard.dates[i],yieldPct:v}));
  if(!Array.isArray(rows))return [];
  return [...new Map(rows.filter(r=>/^\d{4}-\d{2}-\d{2}$/.test(r.date||"")).map(r=>[r.date,{date:r.date,value:numeric(r.yieldPct)}])).values()].sort((a,b)=>a.date.localeCompare(b.date)).map(r=>({...r,value:r.value!==null&&r.value>=0?r.value:null}));
 }
@@ -74,7 +105,7 @@ function yieldChartModel(item,range){
 }
 function yieldChartPanel(item){
  const model=yieldChartModel(item,yieldRange);
- if(!model)return '<section class="yield-history"><strong>股息率历史曲线</strong><p class="small muted">该股票暂无已验证的个股日频股息率历史（或私人快照尚未解锁）。不使用分位数或当前值拼造历史曲线。</p></section>';
+ if(!model)return yieldHistoryEmpty(item);
  const {rows,valid,high,low,last,current,rank}=model;
  const pct=v=>fmt(v)+"%";
  const W=640,H=284,L=52,R=18,T=20,B=44, plotW=W-L-R,plotH=H-T-B;
@@ -100,7 +131,8 @@ function yieldChartPanel(item){
 }
 function bindYieldChart(item){
  document.querySelectorAll("[data-yield-range]").forEach(b=>b.onclick=()=>{yieldRange=b.dataset.yieldRange;detail()});
- const svg=$("yieldChart");if(!svg)return;
+ const unlock=$("yieldUnlock"),retry=$("yieldRetry");if(unlock)unlock.onclick=()=>{$("paidPassword").scrollIntoView({behavior:"smooth",block:"center"});$("paidPassword").focus()};if(retry)retry.onclick=()=>{yieldShardState.delete(yieldShardId(yieldCode(item)));loadYieldShard(item)};
+ const svg=$("yieldChart");if(!svg){if(!yieldShardState.has(yieldShardId(yieldCode(item))))loadYieldShard(item);return;}
  const m=yieldChartModel(item,yieldRange);if(!m)return;
  const points=m.valid,first=Date.parse(m.rows[0].date+"T00:00:00Z"),end=Math.max(Date.parse(m.rows.at(-1).date+"T00:00:00Z"),m.current?Date.parse(m.current.date+"T00:00:00Z"):0);
  let min=Math.min(m.low.value,m.current?.value??m.low.value),max=Math.max(m.high.value,m.current?.value??m.high.value),pad=Math.max((max-min)*.14,.25);min=Math.max(0,min-pad);max+=pad;
@@ -251,7 +283,7 @@ document.addEventListener("market:refresh",async event=>{
 });
 reloadAData();
 function showPaid(d){paidSnapshot=d;const count=Object.keys(d.current_valuation||{}).length;const audit=d.audit||{};const historyStatus=audit.history_complete_since_2017===true?"2017年起已逐交易日校验完整":audit.history_complete_since_2017===false?"历史仍在补齐":"历史完整性未核验";$("paidStatus").textContent="Tushare最新行情交易日："+d.asOf+" · 计算历史起点："+d.historyStart+" · 历史状态："+historyStatus+" · 覆盖 "+count+"只 · "+(d.generatedAt?"计算时间 "+d.generatedAt:"计算时间未记录");render()}
-window.addEventListener("tushare:data",e=>showPaid(e.detail));window.addEventListener("tushare:clear",()=>{paidSnapshot=null;render()});
+window.addEventListener("tushare:data",e=>showPaid(e.detail));window.addEventListener("tushare:clear",()=>{paidSnapshot=null;yieldShardEpoch++;yieldShardCache.clear();yieldShardState.clear();render()});
 async function loadPaid(){let pw=$("paidPassword").value;try{$("paidStatus").textContent="正在读取云端已计算数据…";await window.TusharePrivate.load(pw||undefined);$("paidPassword").value=""}catch(e){$("paidStatus").textContent="未能更新："+e.message+(paidSnapshot?"；保留 "+paidSnapshot.asOf+" 的数据。":"；没有Tushare快照，不伪造新读数。")}}
 $("paidRefresh").onclick=loadPaid;document.addEventListener("market:refresh",()=>{if(window.TusharePrivate?.hasPassword())loadPaid()});
 window.addEventListener("DOMContentLoaded",()=>{if(window.TusharePrivate?.hasPassword())loadPaid()});

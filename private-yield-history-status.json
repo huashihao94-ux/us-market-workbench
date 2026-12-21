@@ -1,0 +1,13 @@
+{
+  "state": "complete",
+  "source": "Tushare encrypted database",
+  "first": "2017-01-03",
+  "last": "2026-12-18",
+  "sessions": 2419,
+  "stocks": 5474,
+  "stocksWithValidYield": 5103,
+  "validObservations": 7141765,
+  "shards": 64,
+  "generatedAt": "2026-12-21T03:27:06.904116+00:00",
+  "noRawDataPublished": true
+}

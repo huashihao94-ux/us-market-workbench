@@ -56,8 +56,8 @@ const yieldCode=item=>item.code+"."+item.exchange;
 function yieldShardId(code){return String(Number(code.slice(0,6))%64).padStart(2,"0")}
 function yieldShardStock(item){return yieldShardCache.get(yieldShardId(yieldCode(item)))?.stocks?.[yieldCode(item)]||null}
 function yieldPassword(){try{return sessionStorage.getItem("workbench-view-session-v1")||""}catch{return ""}}
-async function loadYieldShard(item){
- const code=yieldCode(item),id=yieldShardId(code),pw=yieldPassword();
+async function loadYieldShard(item,supplied){
+ const code=yieldCode(item),id=yieldShardId(code),pw=supplied||yieldPassword();
  if(!pw||!/^\d{6}\.(SH|SZ|BJ)$/.test(code)||yieldShardCache.has(id)||yieldShardState.get(id)==="loading")return;
  const epoch=yieldShardEpoch;yieldShardState.set(id,"loading");
  try{
@@ -70,15 +70,16 @@ async function loadYieldShard(item){
   const raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes(e.iv)},aes,bytes(e.ciphertext));
   const data=JSON.parse(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
   if(data.source!=="Tushare daily_basic dv_ttm"||data.shard!==id||!Array.isArray(data.dates)||!data.stocks)throw Error("历史文件校验失败");
-  if(epoch!==yieldShardEpoch||pw!==yieldPassword())return;
+  if(epoch!==yieldShardEpoch||(!supplied&&pw!==yieldPassword()))return;
+  if(supplied){try{sessionStorage.setItem("workbench-view-session-v1",pw)}catch{}}
   yieldShardCache.set(id,data);yieldShardState.set(id,"ready");
  }catch(e){if(epoch!==yieldShardEpoch)return;yieldShardState.set(id,"error:"+e.message)}
  if(epoch===yieldShardEpoch&&selected===item.code)detail();
 }
 function yieldHistoryEmpty(item){
  const code=yieldCode(item),id=yieldShardId(code),state=yieldShardState.get(id),pw=yieldPassword();
- let msg=!pw?"历史数据库已建成；需先解锁已有私人数据，才能读取本股票的加密股息率日线。":state==="loading"?"正在读取该股票的历史数据…":state==="ready"?"历史库中该股票没有有效股息率记录（不补造历史）。":state?.startsWith("error:")?state.slice(6):"等待加载全市场历史曲线。";
- return '<section class="yield-history"><strong>股息率历史曲线</strong><p class="small muted">'+esc(msg)+'</p>'+(pw?'<button class="btn" id="yieldRetry">重新读取历史曲线</button>':'<button class="btn primary" id="yieldUnlock">解锁历史数据</button>')+'</section>';
+ let msg=state==="loading"?"正在读取该股票的历史数据…":state?.startsWith("error:")?state.slice(6):!pw?"历史数据库已建成；请输入原来的独立数据查看密码，解锁本股票的股息率日线。":state==="ready"?"历史库中该股票没有有效股息率记录（不补造历史）。":"等待加载全市场历史曲线。";
+ return '<section class="yield-history"><strong>股息率历史曲线</strong><p class="small muted">'+esc(msg)+'</p>'+(state==="loading"?'':pw&&!state?.startsWith("error:")?'<button class="btn" id="yieldRetry">重新读取历史曲线</button>':'<div class="control"><label class="field"><span>原有独立数据查看密码（非API Token）</span><input type="password" autocomplete="off" id="yieldPasswordInput"></label><button class="btn primary" id="yieldUnlock">解锁历史曲线</button></div>')+'</section>';
 }
 
 function yieldSeries(item){
@@ -134,7 +135,7 @@ function yieldChartPanel(item){
 }
 function bindYieldChart(item){
  document.querySelectorAll("[data-yield-range]").forEach(b=>b.onclick=()=>{yieldRange=b.dataset.yieldRange;detail()});
- const unlock=$("yieldUnlock"),retry=$("yieldRetry");if(unlock)unlock.onclick=()=>{$("paidPassword").scrollIntoView({behavior:"smooth",block:"center"});$("paidPassword").focus()};if(retry)retry.onclick=()=>{yieldShardState.delete(yieldShardId(yieldCode(item)));loadYieldShard(item)};
+ const unlock=$("yieldUnlock"),retry=$("yieldRetry");if(unlock)unlock.onclick=()=>{const input=$("yieldPasswordInput"),pw=input?.value;if(!pw){input?.focus();return}input.value="";yieldShardState.delete(yieldShardId(yieldCode(item)));loadYieldShard(item,pw);detail()};if(retry)retry.onclick=()=>{yieldShardState.delete(yieldShardId(yieldCode(item)));loadYieldShard(item);detail()};
  const svg=$("yieldChart");if(!svg){if(!yieldShardState.has(yieldShardId(yieldCode(item))))loadYieldShard(item);return;}
  const m=yieldChartModel(item,yieldRange);if(!m)return;
  const points=m.valid,first=Date.parse(m.rows[0].date+"T00:00:00Z"),end=Math.max(Date.parse(m.rows.at(-1).date+"T00:00:00Z"),m.current?Date.parse(m.current.date+"T00:00:00Z"):0);
@@ -146,7 +147,7 @@ function bindYieldChart(item){
 }
 
 function historicalPanel(item){
- const r=paidRow(item);if(!r)return '<p class="notice small">未取得该股Tushare数据；当前使用原公开数据或人工记录，不显示历史分位。</p>';
+ const r=paidRow(item);if(!r)return yieldShardStock(item)?'<p class="small muted">股息率日线已从Tushare历史库读取；PE/PB估值快照尚未加载。</p>':'<p class="notice small">未取得该股Tushare估值快照；当前使用原公开数据或人工记录。</p>';
  const num=(x,k)=>Number.isFinite(x)?fmt(x,2)+(k==="yieldPct"?"%":"倍"):"—";
  const pct=x=>Number.isFinite(x)?fmt(x)+"%":"—";
  let h='<div class="summary"><strong>Tushare收盘估值与历史股息率</strong><p class="small muted">行情交易日 '+esc(r.date)+' · '+esc(r.industry)+' · 历史估值采用Tushare；当前股息率按最新可用股价折算，历史分位仍按收盘数据。</p><div class="details"><div class="kpi"><small>PE(TTM)</small><b>'+num(r.pe,"pe")+'</b></div><div class="kpi"><small>PB '+(r.primary==="pb"?"（银行主指标）":"")+'</small><b>'+num(r.pb,"pb")+'</b></div></div>';
@@ -262,7 +263,7 @@ async function reloadAData(){
   if(!response.ok)throw Error("HTTP "+response.status);
   const payload=await response.json();
   if(!Array.isArray(payload.rows))throw Error("股票目录格式不正确");
-  catalog=payload.rows.filter(x=>x&&x.code&&x.name);
+  catalog=payload.rows.filter(x=>x&&x.code&&x.name);if($("q").value.trim()&&!choice)drawSearch();
   let count=0;for(const item of list){const row=catalog.find(x=>x.code===item.code);if(!row)continue;if(numeric(row.price)>0&&(!item.priceDate||row.priceDate>item.priceDate||(row.priceDate===item.priceDate&&String(row.quoteTime||"")>=String(item.quoteTime||"")))){item.price=row.price;item.priceDate=row.priceDate;item.quoteTime=row.quoteTime||"";item.priceSource=row.priceSource||payload.source||"";count++;}}
   if(count)save();
   $("dataMessage").textContent="可搜索 "+catalog.length+" 只A股 · 文件生成："+(payload.updatedAt||"首次初始化中")+" · 价格覆盖："+catalog.filter(x=>numeric(x.price)>0).length+"只。数据源："+(payload.source||"未注明");
@@ -273,7 +274,7 @@ const old=getStore();list=Array.isArray(old.list)?old.list:[];
 document.addEventListener("market:refresh",async event=>{
  const payload=event.detail?.a;
  if(payload&&Array.isArray(payload.rows)){
-  catalog=payload.rows.filter(x=>x&&x.code&&x.name);
+  catalog=payload.rows.filter(x=>x&&x.code&&x.name);if($("q").value.trim()&&!choice)drawSearch();
   const byCode=new Map(catalog.map(x=>[x.code,x]));
   for(const item of list){const row=byCode.get(item.code);if(!row||!(numeric(row.price)>0))continue;
    if(!item.priceDate||row.priceDate>item.priceDate||(row.priceDate===item.priceDate&&String(row.quoteTime||"")>=String(item.quoteTime||""))){

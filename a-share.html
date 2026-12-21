@@ -96,9 +96,12 @@ function yieldChartModel(item,range){
  const rows=yieldWindow(yieldSeries(item),range),valid=rows.filter(r=>r.value!==null);
  if(!valid.length)return null;
  const high=valid.reduce((a,b)=>b.value>a.value?b:a),low=valid.reduce((a,b)=>b.value<a.value?b:a),last=valid.at(-1);
- const paid=paidRow(item),q=priceRecord(item),y=yieldOf(item),raw=String(q.kind==="paid"?q.date:item.priceDate||"").replace(/\D/g,"").slice(0,8);
+ const paid=paidRow(item),q=priceRecord(item),base=yieldShardStock(item)?.last,raw=String(q.kind==="paid"?q.date:item.priceDate||"").replace(/\D/g,"").slice(0,8);
  const date=/^\d{8}$/.test(raw)?raw.slice(0,4)+"-"+raw.slice(4,6)+"-"+raw.slice(6,8):null;
- const comparable=paid&&numeric(paid.yieldPct)!==null&&numeric(paid.price)>0&&paid.date>=last.date&&q.kind!=="manual"&&date&&date>=last.date&&y!==null&&y>=0;
+ const paidValid=paid&&numeric(paid.yieldPct)!==null&&numeric(paid.price)>0&&paid.date>=last.date;
+ const baseline=paidValid?[paid.date,numeric(paid.yieldPct),numeric(paid.price)]:base;
+ const y=baseline&&numeric(baseline[1])!==null&&numeric(baseline[2])>0&&q.price>0?baseline[1]*baseline[2]/q.price:null;
+ const comparable=baseline&&baseline[0]>=last.date&&q.kind!=="manual"&&date&&date>=baseline[0]&&y!==null&&y>=0;
  const current=comparable?{date,value:y,estimated:q.kind!=="paid"||Math.abs(y-last.value)>1e-8||date!==last.date}:null;
  const rank=current?100*valid.filter(r=>r.value<=current.value).length/valid.length:null;
  return {rows,valid,high,low,last,current,rank};
@@ -127,7 +130,7 @@ function yieldChartPanel(item){
  else svg+=mark(last,"#81dbb6","最后有效历史");
  svg+='<line id="yieldCross" x1="0" y1="'+T+'" x2="0" y2="'+(H-B)+'" stroke="#dae5ed" stroke-dasharray="3 3" visibility="hidden"/><circle id="yieldDot" r="4" fill="#fff" visibility="hidden"/></svg>';
  const kpi=(label,p,color)=>'<div><small>'+label+'</small><b style="color:'+color+'">'+(p?pct(p.value):"—")+'</b><small>'+(p?esc(p.date):"日期或口径待核")+'</small></div>';
- return '<section class="yield-history"><div class="yield-head"><strong>股息率历史曲线</strong><span class="small muted">'+(rank===null?"当前历史分位 —":"当前历史分位 "+fmt(rank,1)+"%")+'</span></div><div class="yield-ranges" role="group" aria-label="股息率历史时间范围">'+[["all","全部"],["1","1年"],["3","3年"],["5","5年"],["10","10年"]].map(([v,label])=>'<button class="btn" data-yield-range="'+v+'" aria-pressed="'+(yieldRange===v)+'">'+label+'</button>').join("")+'</div><div class="yield-kpis">'+kpi("历史最高",high,"#f1c67b")+kpi("历史最低",low,"#a9b9cd")+kpi(current?"当前"+(current.estimated?"（折算）":""):"最后有效历史",current||last,"#81dbb6")+'</div>'+svg+'<div class="yield-readout" id="yieldReadout">点击或移动曲线查看具体日期和股息率</div><p class="small muted">实际数据 '+esc(rows[0].date)+' 至 '+esc(rows.at(-1).date)+' · 有效 '+valid.length+' 日 / '+rows.length+' 日；分位＝有效日中不高于当前值的比例。缺失值断线；绿色虚线为最新报价折算，非历史收盘。</p></section>';
+ return '<section class="yield-history"><div class="yield-head"><strong>股息率历史曲线</strong><span class="small muted">'+(rank===null?"当前历史分位 —":"当前历史分位 "+fmt(rank,1)+"%")+'</span></div><div class="yield-ranges" role="group" aria-label="股息率历史时间范围">'+[["all","全部"],["1","1年"],["3","3年"],["5","5年"],["10","10年"]].map(([v,label])=>'<button class="btn" data-yield-range="'+v+'" aria-pressed="'+(yieldRange===v)+'">'+label+'</button>').join("")+'</div><div class="yield-kpis">'+kpi("历史最高",high,"#f1c67b")+kpi("历史最低",low,"#a9b9cd")+kpi(current?"当前"+(current.estimated?"（折算）":""):"最后有效历史",current||last,"#81dbb6")+'</div>'+svg+'<div class="yield-readout" id="yieldReadout">点击或移动曲线查看具体日期和股息率</div><p class="small muted">实际数据 '+esc(rows[0].date)+' 至 '+esc(rows.at(-1).date)+' · 有效 '+valid.length+' 日 / '+rows.length+' 日；分位＝有效日中不高于当前值的比例。缺失值断线；当前点按Tushare最近可用收盘股息及最新报价同口径折算，可能与上方F10近365日派息口径不同。</p></section>';
 }
 function bindYieldChart(item){
  document.querySelectorAll("[data-yield-range]").forEach(b=>b.onclick=()=>{yieldRange=b.dataset.yieldRange;detail()});

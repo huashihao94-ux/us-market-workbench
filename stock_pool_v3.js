@@ -35,17 +35,17 @@ const amount=(x,d=2)=>Number.isFinite(x)?x.toLocaleString("zh-CN",{minimumFracti
 const badge=(text,color="plain")=>'<span class="badge '+color+'">'+esc(text)+'</span>';
 const stocks=new Map(), universe=new Map(), queryPromises=new Map();
 let companySnapshot;
-let cacheDate="",picked=null,currentType="giant",selected=null,items=[],searchSerial=0,cacheCount=0,hasLoaded=false;
+let cacheDate="",picked=null,currentType="giant",selected=null,items=[],searchSerial=0,cacheCount=0,hasLoaded=false,cloudWatchSync=null;
 function read(){
  try{const j=JSON.parse(localStorage.getItem(KEY)||"[]");if(!Array.isArray(j))return [];
-  return j.filter(s=>s&&s.ticker&&s.name).slice(0,300).map(s=>{
+  return j.filter(s=>s&&s.ticker&&s.name).map(s=>{
     const ticker=String(s.ticker).toUpperCase(),oldType=s.type;
     const type=oldType==="white"?"giant":oldType==="growth"&&s.inputs?.lossMaking?"small":TYPE[oldType]?oldType:"growth";
     return {id:ticker,ticker,name:String(s.name),type,inputs:{...(s.inputs||{})},autoFields:s.autoFields||[],createdAt:s.createdAt||""};
   });
  }catch{return [];}
 }
-function persist(){try{localStorage.setItem(KEY,JSON.stringify(items))}catch{$("saveInfo").textContent="浏览器限制本地保存，请导出备份";}}
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(items));cloudWatchSync?.changed()}catch{$("saveInfo").textContent="浏览器限制本地保存，请导出备份";}}
 function record(stock){return stocks.get(stock.ticker)||null}
 function oneField(s,k){const r=record(s);const v=value(r?.[k]);if(v!==null)return {value:v,origin:"自动数据"};const manual=value(s.inputs?.[k]);if(manual!==null)return {value:manual,origin:"人工录入"};return {value:null,origin:"未取得"}}
 function verifiedShares(r){
@@ -1161,5 +1161,10 @@ document.addEventListener("market:refresh",async event=>{
 });
 companySnapshot=JSON.parse($("companySnapshot")?.textContent||'{"stocks":{},"profiles":{}}');
 init();
+if(window.WorkbenchCloudSync){
+ cloudWatchSync=window.WorkbenchCloudSync.mount({key:KEY,keyOf:x=>String(x?.ticker||"").toUpperCase(),get:()=>items,
+ set:rows=>{localStorage.setItem(KEY,JSON.stringify(rows));items=rows;if(!items.some(x=>x.ticker===selected))selected=items.find(x=>x.type===currentType)?.ticker||null;render()},
+ reload:()=>{items=read();if(!items.some(x=>x.ticker===selected))selected=items.find(x=>x.type===currentType)?.ticker||null;render()}});
+}
 loadBuffettTreasury();
 })();

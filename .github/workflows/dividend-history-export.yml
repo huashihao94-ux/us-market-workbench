@@ -1,0 +1,108 @@
+name: Export encrypted full-market dividend histories
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/dividend-history-export.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: private-dividend-history-export
+  cancel-in-progress: false
+jobs:
+  export:
+    if: vars.WORKBENCH_ENCRYPTED_SYNC != 'NO'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install cryptography
+      - name: Restore existing verified encrypted database without Tushare requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=$(python -c 'import json; x=json.load(open("tushare-backfill-status.json")); assert x["state"]=="complete" and x["historicalDatabaseBuilt"] is True; print(x["archiveId"])')
+          [[ "$archive" =~ ^[0-9]+$ ]]
+          mkdir -p "$RUNNER_TEMP/dividend-restore"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$archive/zip" > "$RUNNER_TEMP/dividend-restore/history.zip"
+          unzip -o -j "$RUNNER_TEMP/dividend-restore/history.zip" private-tushare-history.enc -d "$RUNNER_TEMP/dividend-restore"
+          python scripts/private_history_store.py decrypt "$RUNNER_TEMP/dividend-restore/private-tushare-history.enc" "$RUNNER_TEMP/dividend-restore/history.sqlite"
+      - name: Export verified daily dividend yields as encrypted gzip shards
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          python - <<'PY'
+          import os, sqlite3, json, math, re, gzip, hashlib, base64, pathlib, datetime
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          key=os.environ["WORKBENCH_DATA_KEY"].encode()
+          assert len(key)>=32
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"dividend-restore"
+          con=sqlite3.connect(root/"history.sqlite")
+          expected=json.load(open("tushare-backfill-status.json"))["cachedAfter"]
+          dates=[]; shards=[{} for _ in range(64)]
+          def num(v):
+              return v if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and v>=0 else None
+          for i,(day,raw) in enumerate(con.execute("SELECT d, rows FROM daily ORDER BY d")):
+              day=str(day)
+              assert re.fullmatch(r"[0-9]{8}",day)
+              iso=day[:4]+"-"+day[4:6]+"-"+day[6:]
+              assert not dates or iso>dates[-1]
+              dates.append(iso)
+              seen=set()
+              for r in json.loads(raw):
+                  code=r.get("ts_code","")
+                  if not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)",code):continue
+                  assert code not in seen
+                  seen.add(code)
+                  v=num(r.get("dv_ttm"))
+                  p=num(r.get("close"))
+                  stock=shards[int(code[:6])%64].setdefault(code,{"points":[],"last":None})
+                  stock["points"].append([i,v])
+                  stock["last"]=[iso,v,p]
+          con.close()
+          assert len(dates)==expected and len(dates)>=2400
+          out=pathlib.Path("private-yield-history");out.mkdir(exist_ok=True)
+          count=0; validcount=0; samples=0
+          b64=lambda x:base64.b64encode(x).decode("ascii")
+          for j,stocks in enumerate(shards):
+              ident=f"{j:02d}"
+              count+=len(stocks)
+              validcount+=sum(any(p[1] is not None for p in s["points"]) for s in stocks.values())
+              samples+=sum(sum(p[1] is not None for p in s["points"]) for s in stocks.values())
+              raw=gzip.compress(json.dumps({"source":"Tushare daily_basic dv_ttm","shard":ident,"dates":dates,"stocks":stocks},allow_nan=False,separators=(",",":")).encode(),compresslevel=6)
+              salt=os.urandom(16);iv=os.urandom(12)
+              aes=AESGCM(hashlib.pbkdf2_hmac("sha256",key,salt,600000,32))
+              encrypted=aes.encrypt(iv,raw,None)
+              assert aes.decrypt(iv,encrypted,None)==raw
+              (out/(ident+".json")).write_text(json.dumps({"version":1,"iterations":600000,"compression":"gzip","salt":b64(salt),"iv":b64(iv),"ciphertext":b64(encrypted)},separators=(",",":")),encoding="utf-8")
+          assert count>=5000 and validcount>0 and samples>1000000
+          meta=dict(state="complete",source="Tushare encrypted database",first=dates[0],last=dates[-1],sessions=len(dates),stocks=count,stocksWithValidYield=validcount,validObservations=samples,shards=64,generatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),noRawDataPublished=True)
+          pathlib.Path("private-yield-history-status.json").write_text(json.dumps(meta,indent=2),encoding="utf-8")
+          print(json.dumps(meta))
+          PY
+      - name: Publish ciphertext only and coverage metadata
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add private-yield-history/ private-yield-history-status.json
+          git commit -m "Publish encrypted full-market dividend history shards"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main
+            if git push origin HEAD:main; then exit 0; fi
+            sleep 3
+          done
+          exit 1
+      - name: Remove restored private database
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/dividend-restore"

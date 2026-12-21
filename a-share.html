@@ -1,6 +1,8 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>A股在线股息观察池</title><style>
 :root{color-scheme:dark;--bg:#09101b;--fg:#eaf2fa;--muted:#9dacc0;--line:#314358;--panel:#132034;--cyan:#61d6e7;--good:#81dbb6;--warn:#f1c67b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 system-ui,-apple-system,"Microsoft Yahei","PingFang SC",sans-serif}header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;background:#0c1728;border-bottom:1px solid var(--line);padding:14px max(16px,calc((100% - 1250px)/2))}header strong{font-size:19px}nav{display:flex;gap:8px;flex-wrap:wrap}nav a,.btn{background:#1a2e45;color:var(--fg);text-decoration:none;border:1px solid #43566f;border-radius:9px;padding:8px 12px;cursor:pointer;font:inherit}nav a.active,.btn.primary{background:var(--cyan);color:#04121e;font-weight:700;border-color:var(--cyan)}.wrap{max-width:1270px;margin:auto;padding:20px 16px 55px}h1{font-size:26px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}h3{font-size:15px}p{margin:7px 0}.muted{color:var(--muted)}.small{font-size:12px}.panel{background:linear-gradient(145deg,#172438,#101c2d);border:1px solid var(--line);border-radius:13px;padding:17px;min-width:0}.field{display:block}.field>span{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}.field input{width:100%;padding:9px;border-radius:8px;border:1px solid #43546e;background:#071322;color:var(--fg);font:inherit}.control{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.control .field{flex:1;min-width:200px}.searcharea{position:relative}.matches{position:absolute;top:100%;width:100%;z-index:20;background:#12243a;max-height:310px;overflow:auto;border:1px solid #53738a;border-radius:8px}.matches button{display:flex;justify-content:space-between;gap:8px;width:100%;border:0;border-bottom:1px solid #27394f;background:none;color:#eaf4ff;text-align:left;padding:10px;cursor:pointer}.matches button:hover{background:#24415d}.four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}.zone{background:#12273b;color:var(--fg);border:1px solid #3c506a;border-radius:10px;padding:13px;text-align:left;cursor:pointer}.zone.active{border-color:var(--cyan);background:#1c394e}.zone strong{display:block}.zone b{font-size:21px}.grid{display:grid;grid-template-columns:minmax(230px,.75fr) minmax(0,1.6fr);gap:14px}.item{display:block;width:100%;margin-top:7px;padding:10px;text-align:left;background:#0b192a;color:var(--fg);border:1px solid #374b63;border-radius:9px;cursor:pointer}.item.on{border-color:var(--cyan)}.details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.kpi{background:#091827;border:1px solid #2b4159;padding:12px;border-radius:10px}.kpi small{display:block;color:var(--muted)}.kpi b{font-size:22px}.bar{height:13px;border-radius:30px;background:#364356;position:relative;overflow:hidden;margin:12px 0}.fill{height:100%;background:var(--good)}.summary{padding:12px;border:1px solid #3e6476;background:#102c3d;border-radius:10px;margin:12px 0}.tags{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.notice{background:#282c33;border-left:3px solid var(--warn);padding:9px 13px;color:#e5d3b9;margin:13px 0}.tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.thresholds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:11px 0}footer{margin-top:20px;border-top:1px solid var(--line);padding-top:14px;color:var(--muted);font-size:12px}@media(max-width:850px){.grid{grid-template-columns:1fr}.four{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:500px){.details,.thresholds{grid-template-columns:1fr}.four{gap:7px}.wrap{padding:12px 10px 40px}}
+
+.yield-history{background:#0b192a;border:1px solid #34516b;border-radius:11px;padding:12px;margin:12px 0}.yield-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.yield-ranges{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.yield-ranges button{padding:5px 9px;font-size:12px}.yield-ranges button[aria-pressed=true]{background:var(--cyan);color:#04121e;border-color:var(--cyan)}.yield-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:10px 0}.yield-kpis>div{padding:8px;border:1px solid #31485e;border-radius:8px;min-width:0}.yield-kpis b{display:block;font-size:18px}.yield-kpis small{display:block;font-size:11px;color:var(--muted)}.yield-chart{display:block;width:100%;height:auto;touch-action:pan-y;cursor:crosshair}.yield-readout{min-height:24px;text-align:center;font-size:13px;color:var(--fg)}@media(max-width:500px){.yield-history{padding:8px}.yield-kpis b{font-size:16px}.yield-kpis small{font-size:10px}}
 </style><link rel="stylesheet" href="investment-nav.css?v=20261218-navigation2"></head><body><header class="iw-shell" id="iw-shell"><div class="iw-top"><a class="iw-brand" href="workbench.html">投资工作台</a><nav class="iw-primary" aria-label="一级投资导航"><a href="a-share.html" class="current" aria-current="true">A股股票</a><a href="workbench.html">美股股票</a><a href="etf.html">ETF</a><a href="backend.html">后台</a></nav><div class="iw-actions"><button id="refreshAll" type="button" class="btn">↻ 一键刷新三类数据</button></div></div><nav class="iw-secondary" aria-label="当前市场功能"><a href="a-share.html" class="current" aria-current="page">股息观察池</a><a href="a-share-sentiment.html">市场数据中心</a><a href="smallcap-observer.html">中小盘多因子</a></nav></header>
 <main class="wrap"><h1>A股 · 股息观察池</h1><p class="muted">输入股票名字，点选代码，加入观察区。点击股票自动查询公开行情及最近的分红、财报记录；依照原版固定股息率四区判断距离。</p>
 <details class="iw-detail-note"><summary>口径与数据说明</summary><p class="notice small">这是部署在同一GitHub Pages上的独立A股在线版，不会改动原 chatgpt.site 私有股票池。原站观察记录无法自动读取；本页面支持JSON备份和手动录入。股息率仅在有股价与同一财年每10股现金派息合计数据时计算，缺值绝不填造。</p></details>
@@ -47,6 +49,67 @@ function renderList(){
  $("stockList").innerHTML=arr.length?arr.map(x=>'<button class="item '+(selected===x.code?"on":"")+'" data-id="'+esc(x.code)+'"><b>'+esc(x.name)+'</b> <span class="small muted">'+esc(x.code)+'</span><div class="small muted">股息率 '+(yieldOf(x)===null?'待补分红数据':fmt(yieldOf(x))+'%')+'　最近价 '+(displayPrice(x)>0?fmt(displayPrice(x))+"元":"—")+" · "+esc(quoteLabel(x))+'</div></button>').join(""):'<p class="muted small">暂无股票，或者股息率数据仍未填写。</p>';
  document.querySelectorAll("#stockList .item").forEach(btn=>btn.addEventListener("click",()=>{selected=btn.dataset.id;render()}));
 }
+
+let yieldRange="all";
+function yieldSeries(item){
+ const code=item.code+"."+item.exchange, rows=paidSnapshot?.valuation?.[code]?.rows;
+ if(!Array.isArray(rows))return [];
+ return [...new Map(rows.filter(r=>/^\d{4}-\d{2}-\d{2}$/.test(r.date||"")).map(r=>[r.date,{date:r.date,value:numeric(r.yieldPct)}])).values()].sort((a,b)=>a.date.localeCompare(b.date)).map(r=>({...r,value:r.value!==null&&r.value>=0?r.value:null}));
+}
+function yieldWindow(rows,range){
+ if(range==="all"||!rows.length)return rows;
+ const d=new Date(rows.at(-1).date+"T00:00:00Z");d.setUTCFullYear(d.getUTCFullYear()-Number(range));
+ return rows.filter(r=>r.date>=d.toISOString().slice(0,10));
+}
+function yieldChartModel(item,range){
+ const rows=yieldWindow(yieldSeries(item),range),valid=rows.filter(r=>r.value!==null);
+ if(!valid.length)return null;
+ const high=valid.reduce((a,b)=>b.value>a.value?b:a),low=valid.reduce((a,b)=>b.value<a.value?b:a),last=valid.at(-1);
+ const paid=paidRow(item),q=priceRecord(item),y=yieldOf(item),raw=String(q.kind==="paid"?q.date:item.priceDate||"").replace(/\D/g,"").slice(0,8);
+ const date=/^\d{8}$/.test(raw)?raw.slice(0,4)+"-"+raw.slice(4,6)+"-"+raw.slice(6,8):null;
+ const comparable=paid&&numeric(paid.yieldPct)!==null&&numeric(paid.price)>0&&paid.date>=last.date&&q.kind!=="manual"&&date&&date>=last.date&&y!==null&&y>=0;
+ const current=comparable?{date,value:y,estimated:q.kind!=="paid"||Math.abs(y-last.value)>1e-8||date!==last.date}:null;
+ const rank=current?100*valid.filter(r=>r.value<=current.value).length/valid.length:null;
+ return {rows,valid,high,low,last,current,rank};
+}
+function yieldChartPanel(item){
+ const model=yieldChartModel(item,yieldRange);
+ if(!model)return '<section class="yield-history"><strong>股息率历史曲线</strong><p class="small muted">该股票暂无已验证的个股日频股息率历史（或私人快照尚未解锁）。不使用分位数或当前值拼造历史曲线。</p></section>';
+ const {rows,valid,high,low,last,current,rank}=model;
+ const pct=v=>fmt(v)+"%";
+ const W=640,H=284,L=52,R=18,T=20,B=44, plotW=W-L-R,plotH=H-T-B;
+ const dateValue=d=>Date.parse(d+"T00:00:00Z"),start=dateValue(rows[0].date),end=Math.max(dateValue(rows.at(-1).date),current?dateValue(current.date):0);
+ let ymin=Math.min(low.value,current?.value??low.value),ymax=Math.max(high.value,current?.value??high.value);
+ const pad=Math.max((ymax-ymin)*.14,.25);ymin=Math.max(0,ymin-pad);ymax+=pad;
+ const X=d=>L+(dateValue(d)-start)/Math.max(86400000,end-start)*plotW,Y=v=>T+(ymax-v)/(ymax-ymin)*plotH;
+ const segments=[];let part=[];
+ for(const r of rows){if(r.value===null){if(part.length)segments.push(part);part=[]}else part.push(r)}
+ if(part.length)segments.push(part);
+ const path=segments.map(p=>p.map((r,i)=>(i?"L":"M")+X(r.date).toFixed(2)+","+Y(r.value).toFixed(2)).join(" ")).join(" ");
+ let svg='<svg class="yield-chart" id="yieldChart" viewBox="0 0 '+W+' '+H+'" role="img" tabindex="0" aria-label="股息率日频曲线，最高 '+pct(high.value)+' '+high.date+'，最低 '+pct(low.value)+' '+low.date+'，最新历史 '+pct(last.value)+' '+last.date+'">';
+ for(let i=0;i<=4;i++){const value=ymax-(ymax-ymin)*i/4,yy=Y(value);svg+='<line x1="'+L+'" y1="'+yy+'" x2="'+(W-R)+'" y2="'+yy+'" stroke="#30475d" stroke-width="1"/><text x="'+(L-6)+'" y="'+(yy+4)+'" fill="#9dacc0" font-size="12" text-anchor="end">'+fmt(value,1)+'%</text>'}
+ for(let i=0;i<=3;i++){const xx=L+plotW*i/3,d=new Date(start+(end-start)*i/3).toISOString().slice(0,10);svg+='<text x="'+xx+'" y="'+(H-14)+'" fill="#9dacc0" font-size="12" text-anchor="'+(i===0?"start":i===3?"end":"middle")+'">'+d+'</text>'}
+ svg+='<path d="'+path+'" fill="none" stroke="#61d6e7" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
+ const mark=(p,color,label)=>'<circle cx="'+X(p.date)+'" cy="'+Y(p.value)+'" r="4.5" fill="'+color+'" stroke="#0b192a" stroke-width="1.2"><title>'+label+' '+p.date+' '+pct(p.value)+'</title></circle>';
+ svg+=mark(high,"#f1c67b","历史最高")+mark(low,"#a9b9cd","历史最低");
+ if(current){if(current.estimated)svg+='<path d="M'+X(last.date)+','+Y(last.value)+' L'+X(current.date)+','+Y(current.value)+'" stroke="#81dbb6" stroke-width="1.5" stroke-dasharray="4 4" fill="none"/>';svg+=mark(current,"#81dbb6","当前股息率")}
+ else svg+=mark(last,"#81dbb6","最后有效历史");
+ svg+='<line id="yieldCross" x1="0" y1="'+T+'" x2="0" y2="'+(H-B)+'" stroke="#dae5ed" stroke-dasharray="3 3" visibility="hidden"/><circle id="yieldDot" r="4" fill="#fff" visibility="hidden"/></svg>';
+ const kpi=(label,p,color)=>'<div><small>'+label+'</small><b style="color:'+color+'">'+(p?pct(p.value):"—")+'</b><small>'+(p?esc(p.date):"日期或口径待核")+'</small></div>';
+ return '<section class="yield-history"><div class="yield-head"><strong>股息率历史曲线</strong><span class="small muted">'+(rank===null?"当前历史分位 —":"当前历史分位 "+fmt(rank,1)+"%")+'</span></div><div class="yield-ranges" role="group" aria-label="股息率历史时间范围">'+[["all","全部"],["1","1年"],["3","3年"],["5","5年"],["10","10年"]].map(([v,label])=>'<button class="btn" data-yield-range="'+v+'" aria-pressed="'+(yieldRange===v)+'">'+label+'</button>').join("")+'</div><div class="yield-kpis">'+kpi("历史最高",high,"#f1c67b")+kpi("历史最低",low,"#a9b9cd")+kpi(current?"当前"+(current.estimated?"（折算）":""):"最后有效历史",current||last,"#81dbb6")+'</div>'+svg+'<div class="yield-readout" id="yieldReadout">点击或移动曲线查看具体日期和股息率</div><p class="small muted">实际数据 '+esc(rows[0].date)+' 至 '+esc(rows.at(-1).date)+' · 有效 '+valid.length+' 日 / '+rows.length+' 日；分位＝有效日中不高于当前值的比例。缺失值断线；绿色虚线为最新报价折算，非历史收盘。</p></section>';
+}
+function bindYieldChart(item){
+ document.querySelectorAll("[data-yield-range]").forEach(b=>b.onclick=()=>{yieldRange=b.dataset.yieldRange;detail()});
+ const svg=$("yieldChart");if(!svg)return;
+ const m=yieldChartModel(item,yieldRange);if(!m)return;
+ const points=m.valid,first=Date.parse(m.rows[0].date+"T00:00:00Z"),end=Math.max(Date.parse(m.rows.at(-1).date+"T00:00:00Z"),m.current?Date.parse(m.current.date+"T00:00:00Z"):0);
+ let min=Math.min(m.low.value,m.current?.value??m.low.value),max=Math.max(m.high.value,m.current?.value??m.high.value),pad=Math.max((max-min)*.14,.25);min=Math.max(0,min-pad);max+=pad;
+ let idx=points.length-1;
+ function show(i){idx=Math.max(0,Math.min(points.length-1,i));const p=points[idx],x=52+(Date.parse(p.date+"T00:00:00Z")-first)/Math.max(86400000,end-first)*570,y=20+(max-p.value)/(max-min)*220;const line=$("yieldCross"),dot=$("yieldDot");line.setAttribute("x1",x);line.setAttribute("x2",x);line.setAttribute("visibility","visible");dot.setAttribute("cx",x);dot.setAttribute("cy",y);dot.setAttribute("visibility","visible");$("yieldReadout").textContent=p.date+" · 股息率 "+fmt(p.value)+"%"}
+ function locate(e){const rect=svg.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*640,t=first+(x-52)/570*Math.max(86400000,end-first);let best=0;for(let i=1;i<points.length;i++)if(Math.abs(Date.parse(points[i].date+"T00:00:00Z")-t)<Math.abs(Date.parse(points[best].date+"T00:00:00Z")-t))best=i;show(best)}
+ svg.addEventListener("pointermove",locate);svg.addEventListener("pointerdown",locate);svg.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();show(idx+(e.key==="ArrowLeft"?-1:1))}});
+}
+
 function historicalPanel(item){
  const r=paidRow(item);if(!r)return '<p class="notice small">未取得该股Tushare数据；当前使用原公开数据或人工记录，不显示历史分位。</p>';
  const num=(x,k)=>Number.isFinite(x)?fmt(x,2)+(k==="yieldPct"?"%":"倍"):"—";
@@ -69,13 +132,14 @@ function detail(){
  '<div class="kpi"><small>目标深度区</small><b>≥'+fmt(threshold[0])+'%</b></div>'+
  '<div class="kpi"><small>最近获取的行情</small><b>'+(displayPrice(item)>0?fmt(displayPrice(item))+"元":"—")+'</b></div>'+
  '<div class="kpi"><small>距离目标</small><b>'+(delta===null?"未知":delta>0?"差 "+fmt(delta)+" 个百分点":"已达标")+'</b></div></div>'+
- historicalPanel(item)+ '<div class="summary"><strong>距离深度区的进度</strong><div class="bar"><div class="fill" style="width:'+bar+'%"></div></div><p class="small muted">进度按股息率目标计算，满格不意味着股价存在安全边际。</p></div>'+
+ yieldChartPanel(item)+historicalPanel(item)+ '<div class="summary"><strong>距离深度区的进度</strong><div class="bar"><div class="fill" style="width:'+bar+'%"></div></div><p class="small muted">进度按股息率目标计算，满格不意味着股价存在安全边际。</p></div>'+
  '<div class="details"><label class="field"><span>手填股价（元，仅无可用行情时使用）</span><input id="manualPrice" type="number" min="0" step=".01" value="'+esc(item.manualPrice??"")+'"></label>'+
  '<label class="field"><span>本财年每10股现金派息合计（元）</span><input id="dividend10" type="number" min="0" step=".01" value="'+esc(item.dividend10??"")+'"></label>'+
  '<label class="field"><span>对应财年/报告期</span><input id="fiscal" type="text" value="'+esc(item.fiscal||"")+'" placeholder="例如2025年度"></label>'+
  '<label class="field"><span>数据来源或备注</span><input id="source" type="text" value="'+esc(item.source||"")+'" placeholder="财报公告、交易软件等"></label></div>'+
  '<p class="small muted">行情时点：'+esc(quoteLabel(item))+'；若数据源暂不可用，请核对交易软件。未填写人工现金分红时，可点击最新F10分红查询自动填入最近365日已实施的现金派息；报价可能是盘中而非收盘。</p>'+
  '<div class="tools"><button class="btn" id="remove">移出观察区</button></div>';
+ bindYieldChart(item);
  for(const f of ["manualPrice","dividend10","fiscal","source"])$(f).addEventListener("change",e=>{item[f]=e.target.value;save();render()});
  $("remove").addEventListener("click",()=>{list=list.filter(x=>x.code!==item.code);selected=list[0]?.code||null;save();render()});
 }

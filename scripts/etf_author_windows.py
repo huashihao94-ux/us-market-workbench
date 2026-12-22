@@ -122,7 +122,23 @@ def us_build(db):
     early_exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='author_early_daily'").fetchone()
     early_meta=None
     db.execute("DROP VIEW IF EXISTS temp.author_price")
-    if early_exists:
+    primary_exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='author_sharadar_daily'").fetchone()
+    primary_meta=None
+    if primary_exists:
+        # The persisted source ratio uses an authenticated common raw-close anchor.
+        # Do not overwrite the independent Alpaca cache or raw turnover history.
+        db.execute("""CREATE TEMP VIEW author_price AS
+            SELECT s.t,s.d,s.relative_price*a.adj_close AS adj_close
+            FROM author_sharadar_daily s JOIN daily a ON a.t=s.t AND a.d=s.anchor_d
+            WHERE a.adj_close>0
+            UNION ALL
+            SELECT d.t,d.d,d.adj_close FROM daily d
+            WHERE NOT EXISTS(SELECT 1 FROM author_sharadar_daily s
+                JOIN daily a ON a.t=s.t AND a.d=s.anchor_d
+                WHERE s.t=d.t AND s.d=d.d AND a.adj_close>0)""")
+        metadata=db.execute("SELECT value FROM author_sharadar_meta WHERE key='report'").fetchone()
+        primary_meta=json.loads(metadata[0]) if metadata else None
+    elif early_exists:
         db.execute("""CREATE TEMP VIEW author_price AS
             SELECT t,d,adj_close FROM daily
             UNION ALL
@@ -151,6 +167,8 @@ def us_build(db):
     wr=weekly.pct_change(fill_method=None)
     rawr=px.pct_change(fill_method=None)
     pack=dict(asof=iso(T),bench="SPY",rf="BIL",ruleVersion="2026-12-09",weeks=[iso(d) for d in weekly.index],rfw=[round(float(x),6) for x in wr.BIL.fillna(0)],winStart={str(n):iso(T-pd.DateOffset(years=n)) for n in (3,5,10)},classes=CLASS_ORDER,etfs={},synthetic=False,warnings=["早期现金利率未接入；BIL缺失周组合现金按0回退","已扫描既有Sharadar自1990年可用记录，仅使用身份与重叠价格核验通过的早期数据" if early_meta else "尚未合入1990年以来Sharadar早期历史"],issues=[])
+    if primary_meta:
+        pack["warnings"][-1]="已接入Sharadar SFP复权价格主源；Alpaca补充缺失和较新日期，成交额沿用经核验的原始收盘价×成交量。"
     counts=Counter();fail=Counter();base_metrics={}
     for t in px:
         info=cat[t][1];name=str(info.get("enname") or t);category=classify_us(t,name)
@@ -177,7 +195,7 @@ def us_build(db):
     pack["universeCount"]=len(scope);pack["zeroCashFill"]=int(wr.BIL.isna().sum())
     # AGG can be absent in front-end data if it lacks its own valid windows;
     # this only suppresses 60/40, not the other products.
-    status=dict(ruleVersion=pack["ruleVersion"],market="US",asof=pack["asof"],catalogProducts=len(cat),scopeProducts=len(scope),windowProducts=dict(counts),windowRejected=dict(fail),benchmarkWindows=base_metrics,windowDataReady="5" in base_metrics.get("SPY",[]),defaultWindow="5",fullCalendarCompletionRequired=False,earliestSPYPrice=iso(day[0]),historyScopeNeeds1990Source=not bool(early_meta) or not early_meta.get("SPYExtended"),earlySourceAudit=early_meta,recentLiquidityChecked=sum(checked.get(t,"")>=iso(T) for t in cat),classificationProducts=len(pack["etfs"]),cashFallbackWeeks=pack["zeroCashFill"])
+    status=dict(ruleVersion=pack["ruleVersion"],market="US",asof=pack["asof"],catalogProducts=len(cat),scopeProducts=len(scope),windowProducts=dict(counts),windowRejected=dict(fail),benchmarkWindows=base_metrics,windowDataReady="5" in base_metrics.get("SPY",[]),defaultWindow="5",fullCalendarCompletionRequired=False,earliestSPYPrice=iso(day[0]),historyScopeNeeds1990Source=not bool(primary_meta or (early_meta and early_meta.get("SPYExtended"))),earlySourceAudit=early_meta,sharadarPrimaryAudit=primary_meta,recentLiquidityChecked=sum(checked.get(t,"")>=iso(T) for t in cat),classificationProducts=len(pack["etfs"]),cashFallbackWeeks=pack["zeroCashFill"])
     return pack,status
 
 def persist(db,market,pack,status):
@@ -205,3 +223,4 @@ def main():
     a.status.write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False))
     print(json.dumps(status,ensure_ascii=False),flush=True)
 if __name__=="__main__":main()
+

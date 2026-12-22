@@ -30,16 +30,16 @@
     "A": {
       "expectedProducts": 1752,
       "collectedProducts": 1752,
-      "latestExpectedSession": "20261221",
-      "productsThroughLatest": 1751,
+      "latestExpectedSession": "20261222",
+      "productsThroughLatest": 1748,
       "completeCalendarProducts": 1524,
-      "priceRows": 2385062,
-      "activeCatalogPriceRows": 1456011,
+      "priceRows": 2387266,
+      "activeCatalogPriceRows": 1457759,
       "catalogScope": "guide_section_5_name_filter",
       "unfilteredCatalogProducts": 2135,
       "scopeExcludedProducts": 383,
-      "calendarSessions": 2035,
-      "verifiedBatchSessions": 2032,
+      "calendarSessions": 2036,
+      "verifiedBatchSessions": 2033,
       "remainingBatchSessions": 3,
       "newlyVerifiedSessions": 1,
       "partiallySavedSessionsThisRun": 0,
@@ -53,8 +53,8 @@
           "code": "512890.SH",
           "status": {
             "first": "20190118",
-            "last": "20261221",
-            "rows": 1920,
+            "last": "20261222",
+            "rows": 1921,
             "state": "gaps"
           }
         },
@@ -62,8 +62,8 @@
           "code": "510300.SH",
           "status": {
             "first": "20180801",
-            "last": "20261221",
-            "rows": 2035,
+            "last": "20261222",
+            "rows": 2036,
             "state": "complete"
           }
         },
@@ -71,8 +71,8 @@
           "code": "510210.SH",
           "status": {
             "first": "20180801",
-            "last": "20261221",
-            "rows": 2034,
+            "last": "20261222",
+            "rows": 2035,
             "state": "gaps"
           }
         },
@@ -80,25 +80,25 @@
           "code": "159915.SZ",
           "status": {
             "first": "20180801",
-            "last": "20261221",
-            "rows": 2034,
+            "last": "20261222",
+            "rows": 2035,
             "state": "gaps"
           }
         }
       ]
     }
   },
-  "checkedAt": "2026-12-22T07:36:49.779701+00:00",
+  "checkedAt": "2026-12-22T15:15:55.246709+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "mode": "A_batch_only",
   "authorWindows": {
     "ruleVersion": "2026-12-09 R2",
-    "asof": "2026-12-21",
+    "asof": "2026-12-22",
     "market": "A",
     "catalogProducts": 1752,
     "windowProducts": {
-      "1": 1300,
+      "1": 1302,
       "3": 739,
       "5": 456,
       "all": 422
@@ -138,5 +138,5 @@
     "privatePackWritten": true,
     "dashboardReady": false
   },
-  "archiveId": "17521539503"
+  "archiveId": "17561147291"
 }

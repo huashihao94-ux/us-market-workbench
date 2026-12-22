@@ -130,8 +130,8 @@ def a_batch(start="20180801",limit=6000):
         db.executemany("INSERT INTO calendar VALUES(?,?)",[("A",d) for d in days])
     done={d for (d,) in db.execute("SELECT d FROM etf_batch_dates WHERE m='A'")}
     pending=[d for d in reversed(days) if d not in done]
-    # Once the historical date sweep is finished, revisit the last five sessions
-    # for late provider corrections. Older revisions require an explicit rebuild.
+    # Verified sessions are retained. Provider corrections require explicit
+    # evidence and a targeted repair, rather than repeated blind queries.
     db.execute("CREATE TABLE IF NOT EXISTS etf_batch_retry(d TEXT PRIMARY KEY, attempts INTEGER NOT NULL)")
     retries=dict(db.execute("SELECT d,attempts FROM etf_batch_retry"))
     # Reserve half the batch for oldest unresolved dates, avoiding repeated recent-date starvation.
@@ -144,8 +144,11 @@ def a_batch(start="20180801",limit=6000):
     base_cut=(dt.datetime.strptime(end,"%Y%m%d").date()-dt.timedelta(days=367)).strftime("%Y%m%d")
     base_days={d for d, in db.execute("SELECT d FROM daily WHERE m='A' AND t='512890.SH' AND close>0 AND factor>0")}
     need_base={d for d in days if d>=base_cut and d not in base_days}
-    queue=list(dict.fromkeys([end]+[d for d in recent if d>=recent_cut or d in need_base or retries.get(d,0)==0]))
-    if not pending:queue=list(reversed(days[-5:]))
+    # Only unverified sessions or an actual missing fixed-benchmark price need
+    # another query. Verified dates are not re-fetched on every hourly check.
+    queue=list(dict.fromkeys(([end] if end not in done or end in need_base else [])+
+        [d for d in recent if d>=recent_cut or d in need_base or retries.get(d,0)==0]+
+        sorted(need_base)))
     db.executescript("""
     CREATE TABLE IF NOT EXISTS etf_pending_factor(t TEXT,d TEXT,close REAL,amount REAL,PRIMARY KEY(t,d));
     CREATE TABLE IF NOT EXISTS etf_factor_cache(t TEXT,d TEXT,factor REAL,PRIMARY KEY(t,d));

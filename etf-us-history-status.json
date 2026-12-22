@@ -1,7 +1,7 @@
 {
   "state": "archive_acquired_not_author_window_validated",
-  "source": "Alpaca SIP all-adjusted; separate author raw close x volume; Tushare ETF catalog",
-  "checkedAt": "2026-12-22T07:37:11.565870+00:00",
+  "source": "Sharadar SFP (verified price primary); Alpaca SIP fallback and verified raw turnover",
+  "checkedAt": "2026-12-22T15:17:55.776528+00:00",
   "rawDataPublished": false,
   "dashboardReady": false,
   "ordersSubmitted": false,
@@ -76,17 +76,17 @@
     "catalogProducts": 4050,
     "scopeProducts": 1428,
     "windowProducts": {
-      "3": 1425,
+      "3": 1426,
       "5": 1161,
-      "10": 843
+      "10": 856
     },
     "windowRejected": {
-      "10:start_or_jump": 584,
+      "10:start_or_jump": 571,
       "5:start_or_jump": 266,
       "3:statistics": 1,
       "5:statistics": 1,
       "10:statistics": 1,
-      "3:start_or_jump": 2
+      "3:start_or_jump": 1
     },
     "benchmarkWindows": {
       "AGG": [
@@ -104,14 +104,34 @@
     "windowDataReady": true,
     "defaultWindow": "5",
     "fullCalendarCompletionRequired": false,
-    "earliestSPYPrice": "2016-01-04",
-    "historyScopeNeeds1990Source": true,
+    "earliestSPYPrice": "1997-12-31",
+    "historyScopeNeeds1990Source": false,
     "earlySourceAudit": null,
+    "sharadarPrimaryAudit": {
+      "source": "Sharadar SFP (verified price primary); Alpaca SIP fallback and verified raw turnover",
+      "snapshotArtifactId": "16674866671",
+      "sourceFirst": "1997-12-31",
+      "sourceLatest": "2026-12-11",
+      "primaryProducts": 1421,
+      "primaryRows": 4522390,
+      "catalogMatches": 1428,
+      "benchmarkMatches": [
+        "AGG",
+        "BIL",
+        "SPY"
+      ],
+      "rejected": {
+        "raw_anchor_mismatch": 7
+      },
+      "sourceSnapshotOnly": true,
+      "rawDataPublished": false
+    },
     "recentLiquidityChecked": 2160,
-    "classificationProducts": 1425,
-    "cashFallbackWeeks": 1,
+    "classificationProducts": 1426,
+    "cashFallbackWeeks": 492,
     "privatePackWritten": true,
     "dashboardReady": false
   },
-  "archiveId": "17522852073"
+  "archiveId": "17562400656",
+  "sharadarPrimaryRunId": "51093030033"
 }

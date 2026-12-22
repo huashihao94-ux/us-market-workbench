@@ -204,6 +204,21 @@ CREATE TABLE IF NOT EXISTS author_turnover_checks(t TEXT PRIMARY KEY,day TEXT NO
         rep.update(expectedProducts=len(syms),collectedProducts=len(rows),completeCalendarProducts=sum(r[4]=="complete" and r[2]==latest for r in rows),productsThroughLatest=sum(r[2]==latest for r in rows),priceRows=rep["archivePriceRows"],latestExpectedSession=latest,calendarSessions=len(dates),newlyPersistedProducts=n,historyStart=START,benchmarks=[{"code":t,"status":next((dict(first=r[1],last=r[2],rows=r[3],state=r[4]) for r in rows if r[0]==t),None)} for t in BASE])
         rep["authorLiquidityChecksAtLatest"]=db.execute("SELECT COUNT(*) FROM author_turnover_checks WHERE day=?",(latest,)).fetchone()[0] if latest else 0
         rep["authorTurnoverRowsRecent"]=db.execute("SELECT COUNT(*) FROM author_turnover WHERE d>? AND amount IS NOT NULL",((dt.date.fromisoformat(latest)-dt.timedelta(days=91)).isoformat(),)).fetchone()[0] if latest else 0
+        # Guide sections 2-3: only recent 91-calendar-day raw close x volume
+        # matters to liquidity eligibility. Do not turn all archived NULL amounts
+        # into a repair queue; separate observed NULLs from legitimate no bars.
+        if latest:
+            cutoff=(dt.date.fromisoformat(latest)-dt.timedelta(days=91)).isoformat()
+            current_checked=db.execute("SELECT COUNT(*) FROM author_turnover_checks q JOIN catalog c ON c.t=q.t WHERE q.day=?",(latest,)).fetchone()[0]
+            recent_counts=db.execute("""SELECT COUNT(*),COUNT(a.amount),COUNT(DISTINCT CASE WHEN a.amount IS NOT NULL THEN a.t END)
+                FROM author_turnover a JOIN author_turnover_checks q ON q.t=a.t
+                JOIN catalog c ON c.t=a.t WHERE q.day=? AND a.d>?""",(latest,cutoff)).fetchone()
+            rep["authorRecentLiquidityAudit"]={"asof":latest,"exclusiveStart":cutoff,
+                "currentCatalogProductsChecked":current_checked,"actualRawRows":recent_counts[0],
+                "validTurnoverRows":recent_counts[1],"missingAmountInActualRows":recent_counts[0]-recent_counts[1],
+                "productsWithValidRecentTurnover":recent_counts[2],
+                "productsCheckedWithoutValidRecentTurnover":current_checked-recent_counts[2],
+                "archiveNullAmountsAreNotAuthorAcceptanceGate":True}
         rep["state"]="archive_acquired_not_author_window_validated"
         db.commit();db.close()
         (ROOT/"etf-us-history-status.json").write_text(json.dumps(rep,indent=2,ensure_ascii=False))

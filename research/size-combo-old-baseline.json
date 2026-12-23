@@ -1,0 +1,285 @@
+{
+  "sourceRun": 50079087625,
+  "sourceJob": 154394597233,
+  "authorOld": {
+    "full": {
+      "annualizedReturn": 0.329,
+      "maxDrawdown": -0.491
+    },
+    "dynamic": {
+      "annualizedReturn": 0.261,
+      "maxDrawdown": -0.273,
+      "annualizedSharpe": 1.38
+    }
+  },
+  "authorNew": {
+    "end": "20261218",
+    "annualizedReturn": 0.1945,
+    "maxDrawdown": -0.3924,
+    "annualizedSharpe": 1.029
+  },
+  "authorExactWindow": {
+    "start": "20140102",
+    "end": "20261127",
+    "full": {
+      "annualizedReturn": 0.2882994834574988,
+      "annualizedVolatility": 0.28083158931029484,
+      "annualizedSharpe": 1.0767635933232187,
+      "totalReturn": 25.280300946107754,
+      "maxDrawdown": -0.4938273628908937,
+      "peakTrough": [
+        "20150612",
+        "20150708"
+      ],
+      "sessions": 3137,
+      "nonRebalanceDaysWithFills": 2057,
+      "return2026": -0.15453511735358538
+    },
+    "dynamic": {
+      "annualizedReturn": 0.2258427023217351,
+      "annualizedVolatility": 0.18273522536420836,
+      "annualizedSharpe": 1.2467858820046138,
+      "totalReturn": 12.840136052432069,
+      "maxDrawdown": -0.35486349027816755,
+      "peakTrough": [
+        "20161122",
+        "20181018"
+      ],
+      "sessions": 3137,
+      "nonRebalanceDaysWithFills": 360,
+      "return2026": -0.07962008064791981
+    },
+    "crisis": {
+      "2015_crash": {
+        "full": {
+          "return": -0.46067193464053524,
+          "maxDrawdown": -0.4938273628908939,
+          "sessions": 64,
+          "end": "20150915"
+        },
+        "dynamic": {
+          "return": -0.21977029629241185,
+          "maxDrawdown": -0.2437788020941638,
+          "sessions": 64,
+          "end": "20150915"
+        }
+      },
+      "2016_circuit": {
+        "full": {
+          "return": -0.2878534035047172,
+          "maxDrawdown": -0.2878534035047172,
+          "sessions": 19,
+          "end": "20160128"
+        },
+        "dynamic": {
+          "return": -0.1295049084269032,
+          "maxDrawdown": -0.1295049084269032,
+          "sessions": 19,
+          "end": "20160128"
+        }
+      },
+      "2024_microcap": {
+        "full": {
+          "return": -0.3323014304554446,
+          "maxDrawdown": -0.3520429088877133,
+          "sessions": 27,
+          "end": "20240207"
+        },
+        "dynamic": {
+          "return": -0.10636863066927849,
+          "maxDrawdown": -0.11516867197060332,
+          "sessions": 27,
+          "end": "20240207"
+        }
+      },
+      "2025_tariff": {
+        "full": {
+          "return": -0.10320640425576355,
+          "maxDrawdown": -0.10466491585659055,
+          "sessions": 3,
+          "end": "20250408"
+        },
+        "dynamic": {
+          "return": -0.07306847429219876,
+          "maxDrawdown": -0.07413628615278556,
+          "sessions": 3,
+          "end": "20250408"
+        }
+      }
+    },
+    "formal": false
+  },
+  "fullV2ContinuousResearch": {
+    "formal": false,
+    "months": 155,
+    "firstExecution": "20140102",
+    "lastSession": "20261130",
+    "preheatMonths": 12,
+    "full": {
+      "2014": {
+        "return": 0.661058409384111,
+        "maxDrawdown": -0.11910234088976568,
+        "sessions": 245,
+        "end": "20141231"
+      },
+      "2015": {
+        "return": 1.139444569453822,
+        "maxDrawdown": -0.4938273628908939,
+        "sessions": 244,
+        "end": "20151231"
+      },
+      "2016": {
+        "return": 0.14338284730635653,
+        "maxDrawdown": -0.2878534035047172,
+        "sessions": 244,
+        "end": "20161230"
+      },
+      "2017": {
+        "return": -0.08425141277347137,
+        "maxDrawdown": -0.21634695129344006,
+        "sessions": 244,
+        "end": "20171229"
+      },
+      "2018": {
+        "return": -0.1398520387142398,
+        "maxDrawdown": -0.2982728737680843,
+        "sessions": 243,
+        "end": "20181228"
+      },
+      "2019": {
+        "return": 0.4306959081270465,
+        "maxDrawdown": -0.1877448423935688,
+        "sessions": 244,
+        "end": "20191231"
+      },
+      "2020": {
+        "return": 0.3588742299795913,
+        "maxDrawdown": -0.1295176431350603,
+        "sessions": 243,
+        "end": "20201231"
+      },
+      "2021": {
+        "return": 0.4356760354951825,
+        "maxDrawdown": -0.09985673174433607,
+        "sessions": 243,
+        "end": "20211231"
+      },
+      "2022": {
+        "return": 0.14660005765406026,
+        "maxDrawdown": -0.23007320492690053,
+        "sessions": 242,
+        "end": "20221230"
+      },
+      "2023": {
+        "return": 0.8784783182091174,
+        "maxDrawdown": -0.15137544088466548,
+        "sessions": 242,
+        "end": "20231229"
+      },
+      "2024": {
+        "return": 0.04792010379666212,
+        "maxDrawdown": -0.3636538103753326,
+        "sessions": 242,
+        "end": "20241231"
+      },
+      "2025": {
+        "return": 0.5416236219285326,
+        "maxDrawdown": -0.12970482830883467,
+        "sessions": 243,
+        "end": "20251231"
+      },
+      "2026": {
+        "return": -0.1274835491088484,
+        "maxDrawdown": -0.29914379209445097,
+        "sessions": 219,
+        "end": "20261130"
+      }
+    },
+    "dynamic": {
+      "2014": {
+        "return": 0.623848437702353,
+        "maxDrawdown": -0.08557188969920315,
+        "sessions": 245,
+        "end": "20141231"
+      },
+      "2015": {
+        "return": 0.5981824401918117,
+        "maxDrawdown": -0.2437788020941638,
+        "sessions": 244,
+        "end": "20151231"
+      },
+      "2016": {
+        "return": 0.09698545152981985,
+        "maxDrawdown": -0.1295049084269032,
+        "sessions": 244,
+        "end": "20161230"
+      },
+      "2017": {
+        "return": -0.11282953004160778,
+        "maxDrawdown": -0.20283267442070652,
+        "sessions": 244,
+        "end": "20171229"
+      },
+      "2018": {
+        "return": -0.10258967069291625,
+        "maxDrawdown": -0.24709767690492523,
+        "sessions": 243,
+        "end": "20181228"
+      },
+      "2019": {
+        "return": 0.31964612271819415,
+        "maxDrawdown": -0.13486578283339667,
+        "sessions": 244,
+        "end": "20191231"
+      },
+      "2020": {
+        "return": 0.2568845929738315,
+        "maxDrawdown": -0.1305896892701267,
+        "sessions": 243,
+        "end": "20201231"
+      },
+      "2021": {
+        "return": 0.3820337554100015,
+        "maxDrawdown": -0.09014855028457291,
+        "sessions": 243,
+        "end": "20211231"
+      },
+      "2022": {
+        "return": 0.0571199287548414,
+        "maxDrawdown": -0.11620205585886001,
+        "sessions": 242,
+        "end": "20221230"
+      },
+      "2023": {
+        "return": 0.750940126662228,
+        "maxDrawdown": -0.1512477134633421,
+        "sessions": 242,
+        "end": "20231229"
+      },
+      "2024": {
+        "return": 0.16205280026454627,
+        "maxDrawdown": -0.1554961927600219,
+        "sessions": 242,
+        "end": "20241231"
+      },
+      "2025": {
+        "return": 0.3455796548305463,
+        "maxDrawdown": -0.08988522362026985,
+        "sessions": 243,
+        "end": "20251231"
+      },
+      "2026": {
+        "return": -0.0623700514770561,
+        "maxDrawdown": -0.20321710987847286,
+        "sessions": 219,
+        "end": "20261130"
+      }
+    },
+    "2024JanuaryTarget": 0.3,
+    "remainingGates": [
+      "historical source identity and industry vintage",
+      "dividend no-event coverage and financial version provenance",
+      "window-edge last valid cap/quote completeness"
+    ]
+  }
+}

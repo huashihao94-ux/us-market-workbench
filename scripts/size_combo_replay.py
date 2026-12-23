@@ -177,14 +177,14 @@ def main(root,end):
             s["signals"].append({"date":d,"small":small,"full":combined})
             print(json.dumps({"completedSignal":d,"small":len(small),"large":len(combined)-20 if combined else 0,"newSourceQueries":trading.queries,**counts}),flush=True)
         s["day"]=d
-        # Safe checkpoint at the end of each full year; preserve source query cache too.
-        if d==lastmonth[d[:6]] and d[4:6]=="12":save(path,s)
+        # Save completed quarter boundaries so failures cannot discard an entire year.
+        if d==lastmonth[d[:6]] and d[4:6] in {"03","06","09","12"}:save(path,s)
     save(path,s)
     if s["rows"]:
         rows=s["rows"];cut=[r for r in rows if r["date"]<="20261127"]
         report={"end":end,"formalSignals":sum(x["full"] is not None for x in s["signals"]),
                 "referenceSignals":len(s["signals"]),"sessions":len(rows),"firstDay":rows[0],
-                "full":metrics(rows),"yearly":yearly(rows),"commonCutoff":metrics(cut) if cut else None,
+                "full":metrics(rows),"yearly":yearly(rows),"commonCutoff":metrics(cut) if cut else None,"commonCutoffEnd":cut[-1]["date"] if cut else None,"commonCutoffYearly":yearly(cut) if cut else None,
                 "authorSample":s["check"],"newExecutionQueries":trading.queries,
                 "scope":"independent replay from source data; original provider versions not independently certified"}
         Path("size-combo-replay-result.json").write_text(json.dumps(report,ensure_ascii=False,allow_nan=False,indent=2))

@@ -22,11 +22,12 @@
     "no_browser_script_errors"
   ],
   "asof": "2026-12-21",
-  "sourceArchiveId": "17522852073",
-  "artifactId": "17562400656",
-  "runId": "51093030033",
-  "checkedAt": "2026-12-22T15:17:55.776528+00:00",
+  "sourceArchiveId": "17562400656",
+  "artifactId": "17642112650",
+  "runId": "51285696941",
+  "checkedAt": "2026-12-23T08:24:03.765288+00:00",
   "localPrivateDashboardReady": true,
+  "encryptedOnlineViewBrowserPassed": true,
   "publicDashboardReady": false,
   "fullAuthorUIAcceptance": false
 }

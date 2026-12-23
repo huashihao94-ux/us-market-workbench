@@ -1,109 +1,109 @@
 {
-  "checkedAt": "2026-12-22T03:28:29.225180+00:00",
+  "checkedAt": "2026-12-23T03:26:49.645601+00:00",
   "state": "sample_failed",
   "checks": {
     "A_catalog": {
       "state": "pass",
-      "rows": 2171
+      "rows": 2172
     },
     "A_calendar": {
       "state": "pass",
-      "rows": 2035
+      "rows": 2036
     },
     "A_512890.SH_price": {
       "state": "pass",
-      "rows": 1920,
+      "rows": 1921,
       "firstDate": "20190118",
-      "lastDate": "20261221",
-      "distinctDates": 1920
+      "lastDate": "20261222",
+      "distinctDates": 1921
     },
     "A_512890.SH_factor": {
       "state": "pass",
-      "rows": 1921,
+      "rows": 1922,
       "firstDate": "20190118",
-      "lastDate": "20261221",
-      "distinctDates": 1921,
-      "positiveFactors": 1921
+      "lastDate": "20261222",
+      "distinctDates": 1922,
+      "positiveFactors": 1922
     },
     "A_512890.SH_join": {
       "state": "pass",
-      "priceRows": 1920,
-      "matchedRows": 1920
+      "priceRows": 1921,
+      "matchedRows": 1921
     },
     "A_510300.SH_price": {
       "state": "pass",
-      "rows": 2035,
+      "rows": 2036,
       "firstDate": "20180801",
-      "lastDate": "20261221",
-      "distinctDates": 2035
+      "lastDate": "20261222",
+      "distinctDates": 2036
     },
     "A_510300.SH_factor": {
       "state": "pass",
-      "rows": 2035,
+      "rows": 2036,
       "firstDate": "20180801",
-      "lastDate": "20261221",
-      "distinctDates": 2035,
-      "positiveFactors": 2035
+      "lastDate": "20261222",
+      "distinctDates": 2036,
+      "positiveFactors": 2036
     },
     "A_510300.SH_join": {
+      "state": "pass",
+      "priceRows": 2036,
+      "matchedRows": 2036
+    },
+    "A_510210.SH_price": {
+      "state": "pass",
+      "rows": 2035,
+      "firstDate": "20180801",
+      "lastDate": "20261222",
+      "distinctDates": 2035
+    },
+    "A_510210.SH_factor": {
+      "state": "pass",
+      "rows": 2036,
+      "firstDate": "20180801",
+      "lastDate": "20261222",
+      "distinctDates": 2036,
+      "positiveFactors": 2036
+    },
+    "A_510210.SH_join": {
       "state": "pass",
       "priceRows": 2035,
       "matchedRows": 2035
     },
-    "A_510210.SH_price": {
-      "state": "pass",
-      "rows": 2034,
-      "firstDate": "20180801",
-      "lastDate": "20261221",
-      "distinctDates": 2034
-    },
-    "A_510210.SH_factor": {
+    "A_159915.SZ_price": {
       "state": "pass",
       "rows": 2035,
       "firstDate": "20180801",
-      "lastDate": "20261221",
-      "distinctDates": 2035,
-      "positiveFactors": 2035
-    },
-    "A_510210.SH_join": {
-      "state": "pass",
-      "priceRows": 2034,
-      "matchedRows": 2034
-    },
-    "A_159915.SZ_price": {
-      "state": "pass",
-      "rows": 2034,
-      "firstDate": "20180801",
-      "lastDate": "20261221",
-      "distinctDates": 2034
+      "lastDate": "20261222",
+      "distinctDates": 2035
     },
     "A_159915.SZ_factor": {
       "state": "pass",
-      "rows": 2035,
+      "rows": 2036,
       "firstDate": "20180801",
-      "lastDate": "20261221",
-      "distinctDates": 2035,
-      "positiveFactors": 2035
+      "lastDate": "20261222",
+      "distinctDates": 2036,
+      "positiveFactors": 2036
     },
     "A_159915.SZ_join": {
       "state": "pass",
-      "priceRows": 2034,
-      "matchedRows": 2034
+      "priceRows": 2035,
+      "matchedRows": 2035
     },
     "US_catalog": {
       "state": "pass",
-      "rows": 4905
+      "rows": 4903
     },
     "US_calendar": {
       "state": "pass",
-      "rows": 2758
+      "rows": 2759
     },
     "US_SPY_price": {
       "state": "pass",
-      "rows": 2758,
+      "rows": 2759,
       "firstDate": "20160104",
-      "lastDate": "20261221",
-      "distinctDates": 2758
+      "lastDate": "20261222",
+      "distinctDates": 2759
     },
     "US_SPY_adjusted": {
       "state": "fail",

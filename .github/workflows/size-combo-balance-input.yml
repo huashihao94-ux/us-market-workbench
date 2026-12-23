@@ -1,0 +1,56 @@
+name: Size combo - targeted balance input
+on:
+  push:
+    branches: ['research/ashare-size-combo-20261223']
+    paths: ['.github/workflows/size-combo-balance-input.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: size-combo-balance-input
+  cancel-in-progress: false
+jobs:
+  supplemental-balance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas tushare six cryptography numpy
+      - name: Collect only the supplemental balance fields required by the December 21 guide
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          python - <<'PY'
+          import sys,os,sqlite3,json,pathlib
+          import pandas as pd
+          sys.path.insert(0,"scripts")
+          from smallcap_v2_bulk_collect import FIELDS,pagewalk,encrypt
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          db=root/"size-combo-balance.sqlite"
+          # Keep the existing identifying fields to match disclosure versions;
+          # add only total liabilities and other equity instruments.
+          ep="balancesheet_vip"
+          FIELDS[ep]+=",total_liab,oth_eqt_tools"
+          periods=[q.end_time.strftime("%Y%m%d") for q in pd.period_range("2006Q1","2026Q3",freq="Q")]
+          with sqlite3.connect(db) as c:
+              c.execute("CREATE TABLE source_data(endpoint TEXT,query_key TEXT,raw TEXT,rows INTEGER,codes INTEGER,PRIMARY KEY(endpoint,query_key))")
+              for d in reversed(periods):
+                  f=pagewalk(os.environ["TUSHARE_TOKEN"],ep,{"period":d})
+                  if f.empty: raise ValueError("Empty required balance partition "+d)
+                  raw=f.to_json(orient="records",double_precision=15,force_ascii=False)
+                  c.execute("INSERT INTO source_data VALUES(?,?,?,?,?)",(ep,d,raw,len(f),f.ts_code.nunique()))
+                  c.commit()
+                  print("Supplemental balance",d,"rows",len(f),flush=True)
+          encrypt(db,root/"size-combo-balance.enc")
+          print("Collected quarterly partitions:",len(periods))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-size-combo-balance
+          path: ${{ runner.temp }}/size-combo-balance.enc
+          if-no-files-found: error
+          retention-days: 90

@@ -1,0 +1,140 @@
+name: Size combo - full historical replay
+on:
+  push:
+    branches: ['research/ashare-size-combo-20261223']
+    paths: ['.github/workflows/size-combo-replay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: size-combo-full-replay
+  cancel-in-progress: false
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - name: Wait for already-running real sample, do not repeat its data collection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            result=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/51234108202" --jq '[.status,.conclusion] | @tsv')
+            echo "$result"
+            if [[ "$result" == completed* ]]; then
+              [[ "$result" == *success ]] && exit 0
+              exit 1
+            fi
+            sleep 20
+          done
+          exit 1
+      - name: Restore existing historical archives and ST checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/size-combo"
+          mkdir -p "$root"
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          get_artifact() {
+            local name="$1" file="$2" target="$3" id
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$file" > "$root/$target"
+            test -s "$root/$target"
+            rm "$root/input.zip"
+            echo "Restored $name"
+          }
+          for part in 2002-2006 2007-2013 2014-2016 2017-2021 2022-2026; do
+            get_artifact "private-v2-bulk-market-$part" v2-bulk.enc "market-$part.enc"
+          done
+          for kind in finance dividend; do
+            for part in 2002-2006 2007-2011 2012-2016 2017-2021 2022-2026; do
+              get_artifact "private-v2-bulk-$kind-$part" v2-bulk.enc "$kind-$part.enc"
+            done
+          done
+          for part in 2014-2016 2017-2021 2022-2026; do
+            get_artifact "private-v2-bulk-execution-$part" v2-bulk.enc "execution-$part.enc"
+          done
+          get_artifact private-size-combo-balance size-combo-balance.enc size-combo-balance.enc
+          get_artifact private-size-combo-st-monthends st-monthends.enc st-monthends.enc
+          if grep -q '^private-size-combo-replay-checkpoint[[:space:]]' "$root/inventory"; then
+            get_artifact private-size-combo-replay-checkpoint size-combo-replay-checkpoint.enc size-combo-replay-checkpoint.enc
+          fi
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          git fetch -q --depth 1 origin audit/a-smallcap-v2-strict-20261216
+          git worktree add --detach "$RUNNER_TEMP/old-v2" FETCH_HEAD
+          cp "$RUNNER_TEMP/old-v2/scripts/smallcap_v2_bse_official_codes.json" scripts/
+          python - <<'PY'
+          import sys,os,json,sqlite3,pathlib
+          sys.path.insert(0,"scripts")
+          from smallcap_v2_bulk_collect import restore
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"size-combo"
+          restore(root/"st-monthends.enc",root/"st-monthends.sqlite")
+          with sqlite3.connect(root/"st-monthends.sqlite") as c:
+              out={d:json.loads(v) for d,v in c.execute("SELECT date,codes FROM snapshots")}
+          (root/"st-monthends.json").write_text(json.dumps(out))
+          PY
+      - name: Extend existing market archive by only the five author comparison sessions
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          python - <<'PY'
+          import sys,os,pathlib,sqlite3
+          sys.path.insert(0,"scripts")
+          from smallcap_v2_bulk_collect import pagewalk,encrypt
+          from tushare_data_center import query
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"size-combo";token=os.environ["TUSHARE_TOKEN"]
+          db=root/"market-2026-tail.sqlite"
+          cal=query(token,"trade_cal",exchange="SSE",start_date="20261212",end_date="20261218",is_open="1",fields="cal_date,is_open")
+          dates=sorted(set(cal.cal_date.astype(str)))
+          assert len(dates)==5 and dates[-1]=="20261218"
+          with sqlite3.connect(db) as c:
+              c.execute("CREATE TABLE source_data(endpoint TEXT,query_key TEXT,raw TEXT,rows INTEGER,codes INTEGER,PRIMARY KEY(endpoint,query_key))")
+              for d in dates:
+                  for ep in ("daily","adj_factor","daily_basic"):
+                      f=pagewalk(token,ep,{"trade_date":d})
+                      if f.empty or f.ts_code.duplicated().any():raise ValueError("Invalid market tail "+ep+" "+d)
+                      c.execute("INSERT INTO source_data VALUES(?,?,?,?,?)",(ep,d,f.to_json(orient="records",double_precision=15),len(f),f.ts_code.nunique()))
+              c.commit()
+          encrypt(db,root/"market-2026-tail.enc")
+          print("Market tail sessions:",len(dates),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-size-combo-market-tail
+          path: ${{ runner.temp }}/size-combo/market-2026-tail.enc
+          retention-days: 90
+      - name: Execute sequential 2008-2013 reference then 2014-2026 paired historical accounts
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          PYTHONPATH: ${{ runner.temp }}/old-v2/scripts
+        run: |
+          python -m py_compile scripts/size_combo_replay.py
+          python -u scripts/size_combo_replay.py "$RUNNER_TEMP/size-combo" --end 20261218
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: private-size-combo-replay-checkpoint
+          path: ${{ runner.temp }}/size-combo/size-combo-replay-checkpoint.enc
+          if-no-files-found: ignore
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: size-combo-replay-result
+          path: size-combo-replay-result.json
+          if-no-files-found: error
+          retention-days: 90

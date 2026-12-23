@@ -67,6 +67,7 @@ jobs:
           done
           get_artifact private-size-combo-balance size-combo-balance.enc size-combo-balance.enc
           get_artifact private-size-combo-st-monthends st-monthends.enc st-monthends.enc
+          get_artifact private-size-combo-market-tail market-2026-tail.enc market-2026-tail.enc
           if grep -q '^private-size-combo-replay-checkpoint[[:space:]]' "$root/inventory"; then
             get_artifact private-size-combo-replay-checkpoint size-combo-replay-checkpoint.enc size-combo-replay-checkpoint.enc
           fi
@@ -85,37 +86,36 @@ jobs:
               out={d:json.loads(v) for d,v in c.execute("SELECT date,codes FROM snapshots")}
           (root/"st-monthends.json").write_text(json.dumps(out))
           PY
-      - name: Extend existing market archive by only the five author comparison sessions
+      - name: Fill only the missing 20071031 fundamental-momentum ST observation
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
           python - <<'PY'
-          import sys,os,pathlib,sqlite3
+          import sys,os,json,pathlib,sqlite3
           sys.path.insert(0,"scripts")
-          from smallcap_v2_bulk_collect import pagewalk,encrypt
-          from tushare_data_center import query
-          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"size-combo";token=os.environ["TUSHARE_TOKEN"]
-          db=root/"market-2026-tail.sqlite"
-          cal=query(token,"trade_cal",exchange="SSE",start_date="20261212",end_date="20261218",is_open="1",fields="cal_date,is_open")
-          dates=sorted(set(cal.cal_date.astype(str)))
-          assert len(dates)==5 and dates[-1]=="20261218"
-          with sqlite3.connect(db) as c:
-              c.execute("CREATE TABLE source_data(endpoint TEXT,query_key TEXT,raw TEXT,rows INTEGER,codes INTEGER,PRIMARY KEY(endpoint,query_key))")
-              for d in dates:
-                  for ep in ("daily","adj_factor","daily_basic"):
-                      f=pagewalk(token,ep,{"trade_date":d})
-                      if f.empty or f.ts_code.duplicated().any():raise ValueError("Invalid market tail "+ep+" "+d)
-                      c.execute("INSERT INTO source_data VALUES(?,?,?,?,?)",(ep,d,f.to_json(orient="records",double_precision=15),len(f),f.ts_code.nunique()))
-              c.commit()
-          encrypt(db,root/"market-2026-tail.enc")
-          print("Market tail sessions:",len(dates),flush=True)
+          from smallcap_v2_bulk_collect import bulk_query,encrypt
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"size-combo"
+          day="20071031"
+          path=root/"st-monthends.json"
+          out=json.loads(path.read_text())
+          if day not in out:
+              f=bulk_query(os.environ["TUSHARE_TOKEN"],"stock_st",trade_date=day,fields="ts_code,trade_date,type,type_name")
+              if f.empty or len(f)>=1000 or not f.trade_date.astype(str).eq(day).all():
+                  raise ValueError("Unverified ST snapshot "+day)
+              out[day]=sorted(set(f.ts_code.astype(str)))
+              with sqlite3.connect(root/"st-monthends.sqlite") as conn:
+                  conn.execute("INSERT INTO snapshots VALUES(?,?)",(day,json.dumps(out[day])))
+              encrypt(root/"st-monthends.sqlite",root/"st-monthends.enc")
+              path.write_text(json.dumps(out))
+          print("Verified history snapshots:",len(out),"earliest:",min(out),flush=True)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: private-size-combo-market-tail
-          path: ${{ runner.temp }}/size-combo/market-2026-tail.enc
+          name: private-size-combo-st-monthends
+          path: ${{ runner.temp }}/size-combo/st-monthends.enc
           retention-days: 90
+          if-no-files-found: error
       - name: Execute sequential 2008-2013 reference then 2014-2026 paired historical accounts
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}

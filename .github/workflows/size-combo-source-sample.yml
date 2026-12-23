@@ -1,0 +1,100 @@
+name: Size combo - real source sample and ST
+on:
+  push:
+    branches: ['research/ashare-size-combo-20261223']
+    paths: ['.github/workflows/size-combo-source-sample.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: size-combo-source-sample
+  cancel-in-progress: false
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - name: Collect only historical risk warning snapshots at strategy signal dates
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          python - <<'PY'
+          import sys,os,json,pathlib,sqlite3
+          import pandas as pd
+          sys.path.insert(0,"scripts")
+          from smallcap_v2_bulk_collect import bulk_query,encrypt
+          from tushare_data_center import query
+          token=os.environ["TUSHARE_TOKEN"]
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"size-combo"
+          root.mkdir(exist_ok=True)
+          days=[]
+          for start,end in (("20080201","20131231"),("20140101","20201231"),("20210101","20261130")):
+              f=query(token,"trade_cal",exchange="SSE",start_date=start,end_date=end,is_open="1",fields="cal_date,is_open")
+              days.extend(f.cal_date.astype(str))
+          signals={}
+          for d in sorted(set(days)):signals[d[:6]]=d
+          assert len(signals)==226 and signals["200802"]=="20080229" and signals["202611"]=="20261130",len(signals)
+          out={}
+          for d in signals.values():
+              f=bulk_query(token,"stock_st",trade_date=d,fields="ts_code,trade_date,type,type_name")
+              if f.empty or len(f)>=1000 or not f.trade_date.astype(str).eq(d).all():
+                  raise ValueError("Unverified ST snapshot "+d)
+              out[d]=sorted(set(f.ts_code.astype(str)))
+          (root/"st-monthends.json").write_text(json.dumps(out,separators=(",",":")))
+          db=root/"st-monthends.sqlite"
+          with sqlite3.connect(db) as c:
+              c.execute("CREATE TABLE snapshots(date TEXT PRIMARY KEY,codes TEXT)")
+              c.executemany("INSERT INTO snapshots VALUES(?,?)",[(d,json.dumps(v)) for d,v in out.items()])
+          encrypt(db,root/"st-monthends.enc")
+          print("ST snapshots:",len(out), "latest:",max(out),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-size-combo-st-monthends
+          path: ${{ runner.temp }}/size-combo/st-monthends.enc
+          retention-days: 90
+          if-no-files-found: error
+      - name: Restore authenticated existing market, income, dividend and supplemental balance inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/size-combo"
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false) | [.name,.created_at,.id] | @tsv' > "$root/inventory"
+          for kind in market finance dividend; do
+            name="private-v2-bulk-$kind-2022-2026"
+            id=$(awk -F '\t' -v name="$name" '$1==name' "$root/inventory" | sort -k2,2r | head -1 | cut -f3)
+            test -n "$id"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" v2-bulk.enc > "$root/$kind-2022-2026.enc"
+            test -s "$root/$kind-2022-2026.enc"
+            rm "$root/input.zip"
+          done
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/17615649637/zip" > "$root/input.zip"
+          unzip -p "$root/input.zip" size-combo-balance.enc > "$root/size-combo-balance.enc"
+          rm "$root/input.zip"
+          git fetch -q --depth 1 origin b9b6f201bc028f701705c6f511c8508cc866b1a4
+          git show FETCH_HEAD:private-pdf-metadata.enc.json > "$root/metadata.enc.json"
+          git fetch -q --depth 1 origin audit/a-smallcap-v2-strict-20261216
+          git worktree add --detach "$RUNNER_TEMP/old-v2" FETCH_HEAD
+          cp "$RUNNER_TEMP/old-v2/scripts/smallcap_v2_bse_official_codes.json" scripts/
+      - name: Execute actual guide sample from archived observations
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          PYTHONPATH: ${{ runner.temp }}/old-v2/scripts
+        run: |
+          python -m py_compile scripts/size_combo_core.py scripts/size_combo_pit.py scripts/size_combo_sample.py
+          python -u scripts/size_combo_sample.py "$RUNNER_TEMP/size-combo"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-combo-real-sample-result
+          path: size-combo-sample-result.json
+          if-no-files-found: error
+          retention-days: 90

@@ -66,7 +66,7 @@ class TradingSource:
         f=bulk_query(self.token,ep,trade_date=d,fields=fields)
         self.queries+=1
         if not f.empty and not f.trade_date.astype(str).eq(d).all():raise ValueError("Unexpected trading state dates "+d)
-        if ep=="stk_limit" and (f.empty or f.ts_code.duplicated().any()):raise ValueError("Missing or duplicate official limit observations "+d)
+        if ep=="stk_limit" and not f.empty and f.ts_code.duplicated().any():raise ValueError("Duplicate official limit observations "+d)
         if ep=="stock_st" and (f.empty or len(f)>=1000):raise ValueError("Missing or capped ST observation "+d)
         obj=json.loads(f.to_json(orient="records"));self.cache[(ep,d)]=obj
         return obj
@@ -104,7 +104,7 @@ def yearly(rows):
     return result
 
 def main(root,end):
-    market=shard(root,"market",MARKET);fin=shard(root,"finance",FIN);div=shard(root,"dividend",FIN)
+    market=shard(root,"market",MARKET+(("2026-tail",) if (root/"market-2026-tail.enc").exists() else ()));fin=shard(root,"finance",FIN);div=shard(root,"dividend",FIN)
     ex=shard(root,"execution",EXEC);meta=metadata(root);listing=historical_listings(meta)
     bal=root/"size-combo-balance.sqlite";restore(root/"size-combo-balance.enc",bal)
     reports=Reports(fin,sqlite3.connect(bal),lift)
@@ -112,6 +112,7 @@ def main(root,end):
     calendar=set(d for d, in market.execute("SELECT query_key FROM raw_source_data WHERE endpoint='daily' AND query_key<=? ORDER BY query_key",(end,)))
     dates=sorted(calendar)
     if not dates or dates[-1]!=end:raise ValueError("End date unavailable "+end)
+    if "20080229" not in calendar or "20140102" not in calendar:raise ValueError("Initial reference or official trading session unavailable")
     next_day={a:b for a,b in zip(dates,dates[1:])}
     lastmonth={d[:6]:d for d in dates}
     delists=defaultdict(list)

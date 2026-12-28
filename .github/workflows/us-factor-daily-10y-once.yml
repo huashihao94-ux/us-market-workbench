@@ -42,6 +42,7 @@ jobs:
       - name: Existing monthly subset, then daily comparison
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          SHARADAR_API_KEY: ${{ secrets.SHARADAR_API_KEY }}
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
         run: |
@@ -164,7 +165,39 @@ jobs:
                       old=prices[t];new={};matched=seen[t]
                       n1=tokens(names.get(t));n2=tokens(matched[0].get('name')) if len(matched)==1 else []
                       if len(matched)!=1 or not n1 or not n2 or n1[0]!=n2[0] or t not in info or info[t][0]!=i:
-                          fail['identity_name_or_original_id']+=1;continue
+                          # Do not relax the alternate-source identity gate. Query only this rejected security
+                          # directly from the original licensed provider, using its permanent security ID.
+                          if t not in info or info[t][0]!=i:
+                              fail['archive_original_id']+=1;continue
+                          meta,mt=query('TICKERS',{'ticker':t,'table':'SEP','qopts.columns':'ticker,permaticker,firstpricedate,lastpricedate'})
+                          if mt!='ok':
+                              fail['original_metadata_'+mt]+=1;continue
+                          original=[r for r in meta if r.get('ticker')==t]
+                          if len(original)!=1 or str(original[0].get('permaticker','')).strip()!=i or not original[0].get('firstpricedate') or original[0]['firstpricedate']>'2026-11-30' or (original[0].get('lastpricedate') or '')<END:
+                              fail['original_identity_not_confirmed']+=1;continue
+                          rows,st=query('SEP',{'ticker':t,'date.gte':'2026-11-30','date.lte':END,'qopts.columns':'ticker,date,closeadj'})
+                          if st!='ok':
+                              fail['original_price_'+st]+=1;continue
+                          duplicate=False
+                          for row in rows:
+                              d=row.get('date')
+                              if row.get('ticker')!=t or not d or d in new:duplicate=True;continue
+                              if pos(row.get('closeadj')):new[d]=float(row['closeadj'])
+                          common=sorted(set(old)&set(new))
+                          if duplicate or len(common)<5:
+                              fail['original_overlap_or_duplicate']+=1;continue
+                          ratios=[old[d]/new[d] for d in common]
+                          scale=statistics.median(ratios)
+                          if max(abs(r/scale-1) for r in ratios)>0.0005:
+                              fail['original_adjustment_overlap_mismatch']+=1;continue
+                          lastold=max(old)
+                          if not all(day in new for day in expected if lastold<day<=END):
+                              fail['original_missing_sessions']+=1;continue
+                          for d in sorted(new):
+                              if d>lastold:old[d]=new[d]*scale
+                          repaired+=1
+                          update_status['originalSourceFallbackConfirmed']=update_status.get('originalSourceFallbackConfirmed',0)+1
+                          continue
                       duplicate=False
                       for row in rawbars.get(t,[]):
                           day=dt.datetime.fromisoformat(row['t'].replace('Z','+00:00')).astimezone(ZoneInfo('America/New_York')).date().isoformat()
@@ -245,7 +278,7 @@ jobs:
                   nav=gross[-1];fee_nav=net[-1]
                   units_prev={k:weight*series[-1]/rel[-1] for k,(weight,series) in book.items()}
                   month_checks.append({'month':mo,'return':rel[-1]-1})
-              result={'stage':'result','complete':bool(dates and dates[-1]==END and dates==[d for d in expected if START<=d<=END]),'expectedSessions':sum(START<=d<=END for d in expected),'observedSessions':len(dates),'missing':missing,'gross':stats(gross,dates),'feeAdjusted':stats(net,dates),'comparisonAuthor':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'extension':update_status,'note':'monthly allocation unchanged; daily adjusted marks; turnover fee per side 5bp; initial holdings at start and research terminal marks, not live execution. Latest bars only when current asset name and adjusted overlap pass; no results extrapolated.'}
+              result={'stage':'result','complete':bool(dates and dates[-1]==END and dates==[d for d in expected if START<=d<=END]),'expectedSessions':sum(START<=d<=END for d in expected),'observedSessions':len(dates),'missing':missing,'gross':stats(gross,dates),'feeAdjusted':stats(net,dates),'comparisonAuthor':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'extension':update_status,'note':'monthly allocation unchanged; daily adjusted marks; turnover fee per side 5bp; initial holdings at start and research terminal marks, not live execution. Latest bars only with current asset name and adjusted overlap or original-source permanent-ID plus overlap; no results extrapolated.'}
               report(result)
               pathlib.Path('ten-year-daily-status.json').write_text(json.dumps(result,allow_nan=False))
           if __name__=='__main__':

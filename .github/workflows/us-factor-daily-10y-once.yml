@@ -1,4 +1,4 @@
-name: One-time KOLD 2/3/5 percent weight study
+name: One-time KOLD 7/10 percent weight study
 on:
   push:
     branches: [research/us-factor-daily-10y-20261228]
@@ -110,15 +110,13 @@ jobs:
               return out
           i=months.index('2011-11')
           results={}
-          for target in (.02,.03,.05):
+          for target in (.07,.10):
               overlay,meta=overlay_for(target)
               full=summarize(months,base,overlay)
               for key in ('cagr','maxDrawdown','sharpe'):
                   assert abs(full['base'][key]-original[key])<1e-9, 'original baseline mismatch'
               post=summarize(months[i:],base[i:],overlay[i:])
               results[str(int(target*100))]={'full':full,'sinceFirstAllocation':{'start':'2011-11','end':months[-1],'months':len(months)-i,**post},**meta}
-          assert abs(results['2']['full']['overlay']['cagr']-.14549373050769687)<1e-10
-          assert abs(results['2']['sinceFirstAllocation']['overlay']['maxDrawdown']-(-.27592989650828637))<1e-10
           out={'stage':'long_kold_weight_result','start':months[0],'end':months[-1],'months':len(months),'results':results,'firstRebalance':ends['2011-10'],'koldRequiredMonthEnds':len(required),'koldVerifiedMonthEnds':len(required)-len(missing),'originalBaselineReconciled':True,'rf':rfstatus,'note':'Original monthly NAV, before base trading costs; overlay expenses 5bp each side. KOLD first month-end after inception 2011-10-04. Monthly endpoint drawdown, not daily MDD.'}
           pathlib.Path('long-kold-summary.json').write_text(json.dumps(out,allow_nan=False))
           print(json.dumps(out,allow_nan=False),flush=True)
@@ -349,11 +347,10 @@ jobs:
               result['overlay']={'complete':bool(ds and ds[-1]==END and ds==[d for d in expected if START<=d<=END]),'commonSessions':len(ds),'start':ds[0] if ds else None,'end':ds[-1] if ds else None,'expectedSessions':result['expectedSessions'],'baseline':stats(net[:common_n],ds),'baselineGross':stats(gross[:common_n],ds),'strategies':{},'author':{'baseline':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'RWM':{'annualized':.1842,'maxDrawdown':-.1527,'sharpe':1.460},'KOLD':{'annualized':.1931,'maxDrawdown':-.1572,'sharpe':1.490}},'note':'same-date fee-adjusted base with 2% separately, month-end target, 5bp each side overlay, actual day count, fixed 2% risk-free; PDF growth base internal fees not disclosed; missing dates are not imputed'}
               assert common_n==2505 and ds[0]=='2016-12-23' and ds[-1]=='2026-12-11'
               assert abs(result['overlay']['baseline']['annualized']-.17831335924448166)<1e-10
-              for target in (.02,.03,.05):
+              for target in (.07,.10):
                   values=[etf_prices['KOLD'][day] for day in ds]
                   curve,meta=simulate_overlay(net[:common_n],values,ds,monthends,target=target)
                   result['overlay']['strategies'][str(int(target*100))]={'metrics':stats(curve,ds),**meta}
-              assert abs(result['overlay']['strategies']['2']['metrics']['annualized']-.18240446434504065)<1e-10
               result['overlay']['intendedFullWindowEnd']='2026-12-24'
               result['overlay']['expectedFullWindowSessions']=2514
               result['overlay']['completeOriginalWindow']=False

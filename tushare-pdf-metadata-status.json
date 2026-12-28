@@ -22,17 +22,17 @@
   "industryIntervals": {
     "801010.SI": {
       "name": "农林牧渔",
-      "rows": 185,
-      "entryDates": 185,
-      "exitDates": 72,
+      "rows": 186,
+      "entryDates": 186,
+      "exitDates": 73,
       "earliest": "19920921",
       "failedFlags": []
     },
     "801030.SI": {
       "name": "基础化工",
-      "rows": 785,
-      "entryDates": 785,
-      "exitDates": 320,
+      "rows": 815,
+      "entryDates": 815,
+      "exitDates": 350,
       "earliest": "19900901",
       "failedFlags": []
     },
@@ -46,41 +46,41 @@
     },
     "801050.SI": {
       "name": "有色金属",
-      "rows": 241,
-      "entryDates": 241,
-      "exitDates": 84,
+      "rows": 251,
+      "entryDates": 251,
+      "exitDates": 94,
       "earliest": "19881230",
       "failedFlags": []
     },
     "801080.SI": {
       "name": "电子",
-      "rows": 718,
-      "entryDates": 718,
-      "exitDates": 184,
-      "earliest": "19901219",
+      "rows": 726,
+      "entryDates": 726,
+      "exitDates": 192,
+      "earliest": "19860926",
       "failedFlags": []
     },
     "801880.SI": {
       "name": "汽车",
-      "rows": 372,
-      "entryDates": 372,
-      "exitDates": 38,
+      "rows": 373,
+      "entryDates": 373,
+      "exitDates": 39,
       "earliest": "19901219",
       "failedFlags": []
     },
     "801110.SI": {
       "name": "家用电器",
-      "rows": 142,
-      "entryDates": 142,
-      "exitDates": 34,
+      "rows": 143,
+      "entryDates": 143,
+      "exitDates": 35,
       "earliest": "19920327",
       "failedFlags": []
     },
     "801120.SI": {
       "name": "食品饮料",
-      "rows": 191,
-      "entryDates": 191,
-      "exitDates": 61,
+      "rows": 193,
+      "entryDates": 193,
+      "exitDates": 63,
       "earliest": "19920929",
       "failedFlags": []
     },
@@ -102,49 +102,49 @@
     },
     "801150.SI": {
       "name": "医药生物",
-      "rows": 653,
-      "entryDates": 653,
-      "exitDates": 123,
+      "rows": 661,
+      "entryDates": 661,
+      "exitDates": 131,
       "earliest": "19890301",
       "failedFlags": []
     },
     "801160.SI": {
       "name": "公用事业",
-      "rows": 192,
-      "entryDates": 192,
-      "exitDates": 50,
+      "rows": 195,
+      "entryDates": 195,
+      "exitDates": 53,
       "earliest": "19890325",
       "failedFlags": []
     },
     "801170.SI": {
       "name": "交通运输",
-      "rows": 183,
-      "entryDates": 183,
-      "exitDates": 39,
+      "rows": 184,
+      "entryDates": 184,
+      "exitDates": 40,
       "earliest": "19920619",
       "failedFlags": []
     },
     "801180.SI": {
       "name": "房地产",
-      "rows": 249,
-      "entryDates": 249,
-      "exitDates": 137,
+      "rows": 250,
+      "entryDates": 250,
+      "exitDates": 138,
       "earliest": "19880101",
       "failedFlags": []
     },
     "801200.SI": {
       "name": "商贸零售",
-      "rows": 190,
-      "entryDates": 190,
-      "exitDates": 73,
+      "rows": 197,
+      "entryDates": 197,
+      "exitDates": 80,
       "earliest": "19920327",
       "failedFlags": []
     },
     "801210.SI": {
       "name": "社会服务",
-      "rows": 146,
-      "entryDates": 146,
-      "exitDates": 52,
+      "rows": 148,
+      "entryDates": 148,
+      "exitDates": 54,
       "earliest": "19840509",
       "failedFlags": []
     },
@@ -166,49 +166,49 @@
     },
     "801230.SI": {
       "name": "综合",
-      "rows": 189,
-      "entryDates": 189,
-      "exitDates": 150,
+      "rows": 190,
+      "entryDates": 190,
+      "exitDates": 151,
       "earliest": "19861220",
       "failedFlags": []
     },
     "801710.SI": {
       "name": "建筑材料",
-      "rows": 136,
-      "entryDates": 136,
-      "exitDates": 56,
+      "rows": 139,
+      "entryDates": 139,
+      "exitDates": 59,
       "earliest": "19920228",
       "failedFlags": []
     },
     "801720.SI": {
       "name": "建筑装饰",
-      "rows": 230,
-      "entryDates": 230,
-      "exitDates": 61,
+      "rows": 233,
+      "entryDates": 233,
+      "exitDates": 64,
       "earliest": "19931018",
       "failedFlags": []
     },
     "801730.SI": {
       "name": "电力设备",
-      "rows": 494,
-      "entryDates": 494,
-      "exitDates": 61,
+      "rows": 496,
+      "entryDates": 496,
+      "exitDates": 63,
       "earliest": "19930118",
       "failedFlags": []
     },
     "801890.SI": {
       "name": "机械设备",
-      "rows": 866,
-      "entryDates": 866,
-      "exitDates": 234,
+      "rows": 878,
+      "entryDates": 878,
+      "exitDates": 246,
       "earliest": "19920805",
       "failedFlags": []
     },
     "801740.SI": {
       "name": "国防军工",
-      "rows": 194,
-      "entryDates": 194,
-      "exitDates": 46,
+      "rows": 195,
+      "entryDates": 195,
+      "exitDates": 47,
       "earliest": "19931028",
       "failedFlags": []
     },
@@ -222,9 +222,9 @@
     },
     "801760.SI": {
       "name": "传媒",
-      "rows": 178,
-      "entryDates": 178,
-      "exitDates": 26,
+      "rows": 179,
+      "entryDates": 179,
+      "exitDates": 27,
       "earliest": "19930304",
       "failedFlags": []
     },
@@ -274,7 +274,7 @@
     "D": 347,
     "P": 0
   },
-  "generatedAt": "2026-12-26T01:41:24.504872+08:00",
+  "generatedAt": "2026-12-29T05:28:58.110890+08:00",
   "issues": [
     "chinext100 2026-12: No monthly observations",
     "star50 2026-12: No monthly observations"

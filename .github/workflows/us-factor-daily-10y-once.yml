@@ -1,4 +1,4 @@
-name: One-time 10-year daily US factor research comparison
+name: One-time RWM and KOLD daily overlay comparison
 on:
   push:
     branches: [research/us-factor-daily-10y-20261228]
@@ -33,13 +33,12 @@ jobs:
             test -s "$root/$dest"
             rm "$root/input.zip"
           }
-          restore_input 49970196711 us-author-last-trade-replay private-factor-replay.enc prior.enc
           restore_input 49163735396 sharadar-factor-joined-encrypted joined.enc joined.enc
           restore_input 49108154412 sharadar-encrypted-stocks stocks.enc stocks.enc
           restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
           restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
           restore_input 49108154412 sharadar-encrypted-actions actions.enc actions.enc
-      - name: Existing monthly subset, then daily comparison
+      - name: Daily baseline and independent two-percent overlays
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
           SHARADAR_API_KEY: ${{ secrets.SHARADAR_API_KEY }}
@@ -49,20 +48,6 @@ jobs:
           set -euo pipefail
           umask 077
           export PYTHONPATH="$PWD/scripts"
-          python - "$RUNNER_TEMP/factor-10y" <<'PY'
-          import pathlib,sys,json,statistics,math
-          from sharadar_private_read import restore
-          r=pathlib.Path(sys.argv[1]);restore(r/'prior.enc',r/'prior.json')
-          d=json.loads((r/'prior.json').read_text());(r/'prior.json').unlink()
-          curve=d['metrics']['triple']['curve']
-          chunk=[x for x in curve if '2016-12'<=x['month']<='2026-06']
-          assert len(chunk)==115
-          v=[x['nav']/chunk[0]['nav'] for x in chunk]
-          rets=[b/a-1 for a,b in zip(v,v[1:])]
-          peak=1.;dd=0.
-          for n in v:peak=max(peak,n);dd=min(dd,n/peak-1)
-          print(json.dumps({'stage':'existing_monthly_subset','startMonth':'2017-01','endMonth':'2026-06','months':len(rets),'annualized':v[-1]**(12/len(rets))-1,'monthEndMDD':dd,'monthlySharpeFixed2pct':statistics.mean([x-.02/12 for x in rets])/statistics.stdev(rets)*math.sqrt(12),'note':'monthly endpoints only; no daily ten-year claim'}))
-          PY
           cat > "$RUNNER_TEMP/factor-10y/daily.py" <<'PY'
           import sys,pathlib,os,json,math,statistics,datetime as dt,collections,csv,io,urllib.request,urllib.parse,urllib.error
           import pandas_market_calendars as mcal
@@ -149,7 +134,7 @@ jobs:
                           with urllib.request.urlopen(req,timeout=40) as f:return json.load(f),'ok'
                       except urllib.error.HTTPError as e:return None,'http_'+str(e.code)
                       except Exception as e:return None,type(e).__name__
-                  bars,status=get('https://data.alpaca.markets/v2/stocks/bars',{'symbols':','.join(ts),'timeframe':'1Day','start':'2026-11-30','end':END+'T23:59:59-05:00','feed':'sip','adjustment':'all','asof':END,'limit':10000,'sort':'asc'})
+                  bars,status=get('https://data.alpaca.markets/v2/stocks/bars',{'symbols':','.join(sorted(set(ts)|{'RWM','KOLD'})),'timeframe':'1Day','start':'2026-11-30','end':END+'T23:59:59-05:00','feed':'sip','adjustment':'all','asof':END,'limit':10000,'sort':'asc'})
                   assets,identity_status=get('https://paper-api.alpaca.markets/v2/assets',{'asset_class':'us_equity','status':'active'})
                   update_status.update(price=status,identity=identity_status,neededSymbols=len(ts))
                   names={t:n for t,n in db.execute("SELECT ticker,name FROM joined WHERE month='2026-11' AND ticker IN (SELECT unnest(?))",[ts]).fetchall()}
@@ -158,7 +143,7 @@ jobs:
                   seen=collections.defaultdict(list)
                   if isinstance(assets,list):
                       for asset in assets:
-                          if asset.get('symbol') in ts:seen[asset['symbol']].append(asset)
+                          if asset.get('symbol') in set(ts)|{'RWM','KOLD'}:seen[asset['symbol']].append(asset)
                   repaired=0;fail=collections.Counter()
                   rawbars=bars.get('bars',{}) if isinstance(bars,dict) and not bars.get('next_page_token') else {}
                   for t,i in lastp:
@@ -215,6 +200,40 @@ jobs:
                       else:fail['missing_end']+=1
                   update_status['fullyExtendedSymbols']=repaired;update_status['unextendedReasons']=dict(fail)
               report({'stage':'daily_prices','latestExtension':update_status})
+              # Original adjusted ETF history: a valid observation is unique, finite and positive.
+              etf_prices={t:{} for t in ('RWM','KOLD')}
+              for t,d,p in db.execute("""SELECT ticker,date,min(try_cast(closeadj AS DOUBLE))
+                FROM funds WHERE ticker IN ('RWM','KOLD') AND date BETWEEN ? AND ?
+                GROUP BY ticker,date HAVING count(*)=1""",[START,END]).fetchall():
+                  if pos(p):etf_prices[t][d]=float(p)
+              # Extend only the two named ETFs if they are needed, using issuer/title plus overlap.
+              # RWM and KOLD refer to the ProShares instruments, not other ticker classes.
+              etf_extension={}
+              for t,q in etf_prices.items():
+                  if not q:etf_extension[t]='archive_missing';continue
+                  if END in q:etf_extension[t]='archive_complete';continue
+                  asset=seen.get(t,[]) if '2026-11' in picks else []
+                  title=' '.join(tokens(asset[0].get('name'))) if len(asset)==1 else ''
+                  title_ok=('proshares' in title and (('russell' in title and '2000' in title) if t=='RWM' else ('natural' in title and 'gas' in title)))
+                  if not title_ok:etf_extension[t]='issuer_identity_unverified';continue
+                  new={};duplicate=False
+                  for row in rawbars.get(t,[]):
+                      day=dt.datetime.fromisoformat(row['t'].replace('Z','+00:00')).astimezone(ZoneInfo('America/New_York')).date().isoformat()
+                      if day in new:duplicate=True
+                      if pos(row.get('c')):new[day]=float(row['c'])
+                  common=sorted(set(q)&set(new))
+                  if duplicate or len(common)<5:etf_extension[t]='overlap_missing';continue
+                  ratios=[q[d]/new[d] for d in common];scale=statistics.median(ratios)
+                  if max(abs(r/scale-1) for r in ratios)>0.0005:
+                      etf_extension[t]='adjustment_overlap_mismatch';continue
+                  last=max(q)
+                  if not all(day in new for day in expected if last<day<=END):
+                      etf_extension[t]='tail_missing';continue
+                  for d in sorted(new):
+                      if d>last:q[d]=new[d]*scale
+                  etf_extension[t]='verified_alpaca_adjusted_tail'
+              report({'stage':'etf_coverage','etfs':{t:{'dates':len(q),'first':min(q) if q else None,'last':max(q) if q else None,'extension':etf_extension.get(t)} for t,q in etf_prices.items()}})
+
               gross=[];net=[];dates=[];missing=[];units_prev=None; nav=1.;fee_nav=1.;month_checks=[]
               # Independently revalue unchanged monthly selections at every expected exchange session.
               # For an author-certified terminal quote, retain its final research mark, no actual cash settlement claimed.
@@ -279,6 +298,46 @@ jobs:
                   units_prev={k:weight*series[-1]/rel[-1] for k,(weight,series) in book.items()}
                   month_checks.append({'month':mo,'return':rel[-1]-1})
               result={'stage':'result','complete':bool(dates and dates[-1]==END and dates==[d for d in expected if START<=d<=END]),'expectedSessions':sum(START<=d<=END for d in expected),'observedSessions':len(dates),'missing':missing,'gross':stats(gross,dates),'feeAdjusted':stats(net,dates),'comparisonAuthor':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'extension':update_status,'note':'monthly allocation unchanged; daily adjusted marks; turnover fee per side 5bp; initial holdings at start and research terminal marks, not live execution. Latest bars only with current asset name and adjusted overlap or original-source permanent-ID plus overlap; no results extrapolated.'}
+              # All three scenarios must use exactly the same continuous dates.
+              # The base sleeve follows the unchanged fee-adjusted three-factor NAV; outer
+              # rebalancing is at exchange month-end, 5 bp per side, no leverage or extra ETF.
+              def simulate_overlay(base,etf,ds,monthends,target=.02,fee=.0005):
+                  if not (len(base)==len(etf)==len(ds) and len(ds)>1):raise ValueError('overlay lengths')
+                  eq=1-target;hedge=target;curve=[1.];count=0;total_fee=0.;buys=0;sells=0
+                  for k in range(1,len(ds)):
+                      eq*=base[k]/base[k-1];hedge*=etf[k]/etf[k-1]
+                      total=eq+hedge
+                      if ds[k] in monthends and k<len(ds)-1:
+                          after=total
+                          for _ in range(12):
+                              after=total-fee*(abs((1-target)*after-eq)+abs(target*after-hedge))
+                          cost=total-after
+                          if target*after>hedge:buys+=1
+                          elif target*after<hedge:sells+=1
+                          eq=(1-target)*after;hedge=target*after
+                          if abs(eq+hedge-after)>1e-10 or cost<0:raise ValueError('fee conservation')
+                          count+=1;total_fee+=cost
+                      curve.append(eq+hedge)
+                  return curve,{'rebalances':count,'buys':buys,'sells':sells,'feeInInitialNAVUnits':total_fee}
+              # Replicate the PDF's two-month symmetric example and zero-drift constant case.
+              c,_=simulate_overlay([100,125,100],[100,80,100],['a','b','c'],{'b'},target=.5,fee=0)
+              assert abs(c[-1]-1.050625)<1e-10
+              c,_=simulate_overlay([1,1,1],[1,1,1],['a','b','c'],{'b'})
+              assert c==[1.,1.,1.]
+              common_n=0
+              for day in dates:
+                  if any(day not in q for q in etf_prices.values()):break
+                  common_n+=1
+              ds=dates[:common_n]
+              monthends={d[-1] for m,d in monthdays.items() if d and m<END[:7]}
+              result['overlay']={'complete':bool(ds and ds[-1]==END and ds==[d for d in expected if START<=d<=END]),'commonSessions':len(ds),'start':ds[0] if ds else None,'end':ds[-1] if ds else None,'expectedSessions':result['expectedSessions'],'baseline':stats(net[:common_n],ds),'baselineGross':stats(gross[:common_n],ds),'strategies':{},'author':{'baseline':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'RWM':{'annualized':.1842,'maxDrawdown':-.1527,'sharpe':1.460},'KOLD':{'annualized':.1931,'maxDrawdown':-.1572,'sharpe':1.490}},'note':'same-date fee-adjusted base with 2% separately, month-end target, 5bp each side overlay, actual day count, fixed 2% risk-free; PDF growth base internal fees not disclosed; missing dates are not imputed'}
+              if common_n>1:
+                  for t,q in etf_prices.items():
+                      values=[q[d] for d in ds]
+                      curve,meta=simulate_overlay(net[:common_n],values,ds,monthends)
+                      grosscurve,_=simulate_overlay(gross[:common_n],values,ds,monthends)
+                      result['overlay']['strategies'][t]={'metrics':stats(curve,ds),'grossBaseSensitivity':stats(grosscurve,ds),'etfStandaloneCumulative':values[-1]/values[0]-1,**meta}
+              report({'stage':'overlay_result',**result['overlay']})
               report(result)
               pathlib.Path('ten-year-daily-status.json').write_text(json.dumps(result,allow_nan=False))
           if __name__=='__main__':
@@ -291,7 +350,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: ten-year-daily-comparison-summary
+          name: rwm-kold-daily-overlay-summary
           path: ten-year-daily-status.json
           if-no-files-found: error
       - if: always()

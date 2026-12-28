@@ -1,0 +1,136 @@
+name: Size combo - one-time trailing 12 months
+on:
+  push:
+    branches: ['research/ashare-size-combo-20261223']
+    paths: ['.github/workflows/size-combo-last12-once.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy tushare six cryptography
+      - name: Restore the verified December 18 account
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/size-combo-last12"
+          mkdir -p "$root"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/51242489172" --jq '.conclusion' | grep -Fx success
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/17627931777/zip" > "$root/input.zip"
+          unzip -p "$root/input.zip" size-combo-replay-checkpoint.enc > "$root/size-combo-replay-checkpoint.enc"
+          rm "$root/input.zip"
+          git fetch -q --depth 1 origin audit/a-smallcap-v2-strict-20261216
+          git worktree add --detach "$RUNNER_TEMP/old-v2" FETCH_HEAD
+          cp "$RUNNER_TEMP/old-v2/scripts/smallcap_v2_bse_official_codes.json" scripts/
+      - name: Slice and extend only the six latest sessions
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          PYTHONPATH: ${{ runner.temp }}/old-v2/scripts
+        run: |
+          set -euo pipefail
+          umask 077
+          export PYTHONPATH="$PWD/scripts:$PYTHONPATH"
+          cat > "$RUNNER_TEMP/size-combo-last12/last12.py" <<'PY'
+          import sys,os,json,math,sqlite3,pathlib,datetime
+          import pandas as pd
+          import numpy as np
+          from size_combo_replay import load,TradingSource,pos
+          from smallcap_v2_bulk_collect import bulk_query
+          from smallcap_v2_2024_minimal_research import lift,canonical_values
+          from smallcap_v2_halt_fixed_roster import classify
+          root=pathlib.Path(sys.argv[1]); s=load(root/"size-combo-replay-checkpoint.enc")
+          rows=s["rows"];assert s["day"]=="20261218" and len(rows)==3152 and rows[-1]["date"]=="20261218" and abs(rows[-1]["nav"]-9.86498607365091)<1e-9
+          def period(allrows, cutoff, end):
+              base=max((r for r in allrows if r["date"]<=cutoff),key=lambda r:r["date"])
+              seq=[r for r in allrows if base["date"]<r["date"]<=end]
+              assert seq and seq[-1]["date"]==end
+              vals=[base["nav"]]+[r["nav"] for r in seq]
+              ds=[base["date"]]+[r["date"] for r in seq]
+              peak=vals[0];pk=ds[0];dd=0.;worst=(pk,pk)
+              for d,v in zip(ds,vals):
+                  if v>peak:peak=v;pk=d
+                  if v/peak-1<dd:dd=v/peak-1;worst=(pk,d)
+              return {"baseDate":base["date"],"firstReturnDate":seq[0]["date"],"endDate":end,"sessions":len(seq),"return":vals[-1]/vals[0]-1,"maxDrawdown":dd,"peakDate":worst[0],"troughDate":worst[1]}
+          archive=period(rows,"20251218","20261218")
+          target="20261228";token=os.environ["TUSHARE_TOKEN"]
+          fetched=[];failure=None
+          try:
+              cal=bulk_query(token,"trade_cal",exchange="SSE",start_date="20261219",end_date=target,is_open="1",fields="cal_date,is_open")
+              dates=sorted(set(cal.cal_date.astype(str)))
+              assert dates and dates[-1]==target and len(dates)<=8 and all("20261218"<d<=target for d in dates) and cal.is_open.astype(str).eq("1").all()
+              full=s["full"];assert not s["pending"]
+              names=set(full.h)|set(full.buy)|set(full.sell)
+              # Only carry the existing December holdings and unfilled orders: no new signals.
+              basic=bulk_query(token,"stock_basic",list_status="L",fields="ts_code,list_date,list_status,delist_date")
+              records={}
+              for r in basic.to_dict("records"):
+                  c=lift(r.get("ts_code"))
+                  if c in names:records.setdefault(c,[]).append(r)
+              for c in names:
+                  rs=records.get(c,[])
+                  if len(rs)!=1 or c not in s["prior"] or str(rs[0].get("list_date"))!=s["prior"][c][1] or str(rs[0].get("list_status"))!="L":
+                      raise ValueError("current listed identity not verified")
+              db=sqlite3.connect(":memory:");db.execute("CREATE TABLE raw_source_data(endpoint TEXT,query_key TEXT,raw TEXT)")
+              trading=TradingSource(db,s["execCache"])
+              def market_day(ep,day,fields):
+                  frame=bulk_query(token,ep,trade_date=day,fields=fields)
+                  if frame.empty or not frame.trade_date.astype(str).eq(day).all():raise ValueError("source market date empty or mismatched")
+                  wanted=frame.loc[frame.ts_code.map(lift).isin(names)]
+                  if wanted.ts_code.duplicated().any():raise ValueError("duplicate relevant market source rows")
+                  return wanted.to_dict("records")
+              for d in dates:
+                  quote=market_day("daily",d,"ts_code,trade_date,close,pre_close,vol")
+                  factor=market_day("adj_factor",d,"ts_code,trade_date,adj_factor")
+                  factors={r["ts_code"]:float(r["adj_factor"]) for r in factor if pos(r.get("adj_factor"))}
+                  raw={r["ts_code"]:r for r in quote if pos(r.get("vol")) and pos(r.get("close")) and r["ts_code"] in factors}
+                  qr=canonical_values(raw)
+                  adj=canonical_values({c:float(r["close"])*factors[c] for c,r in raw.items()})
+                  missing=names-set(adj)
+                  if missing:
+                      susp={}
+                      for x in trading.read("suspend_d",d):
+                          c=lift(x.get("ts_code"))
+                          if c in missing:susp.setdefault(c,[]).append(x)
+                      if any(c not in susp or classify(susp[c]) in {"same_day_resume","intraday_end_before_close"} for c in missing):
+                          raise ValueError("unverified missing held-security price or factor")
+                  rets={}
+                  for c,v in adj.items():
+                      prev=s["prior"][c];ident=records[c][0]["list_date"]
+                      if prev[1]!=ident:raise ValueError("listed identity mismatch")
+                      rets[c]=v/prev[0]-1
+                      if not np.isfinite(rets[c]) or rets[c]<=-1:raise ValueError("invalid price change")
+                      s["prior"][c]=(v,ident)
+                  targets=set(full.buy)|set(full.sell)
+                  buy,sell=trading.marks(targets,d,qr,rets)
+                  result=full.step(d,rets,buy,sell,(),None)
+                  rows.append(result);fetched.append(d)
+          except Exception as e:
+              # No sensitive rows or error text are printed: preserve only the verified prefix.
+              failure=type(e).__name__
+          last=rows[-1]["date"]
+          anniv=(pd.Timestamp(last)-pd.DateOffset(years=1)).strftime("%Y%m%d")
+          report={"stage":"ashare_last12","target":target,"verifiedEnd":last,"complete":last==target,"checkpointEnd":"20261218","extensionSessions":len(fetched),"extensionFailure":failure,"archivedTrailingYear":archive,"trailingYear":period(rows,anniv,last),"yearToDate":period(rows,"20251231",last),"note":"Existing formal 30-stock research account, same month-end selections and fee/stock constraints, only post-checkpoint daily marks. No new signal, no data imputation."}
+          print(json.dumps(report,ensure_ascii=False,allow_nan=False),flush=True)
+          pathlib.Path("size-combo-last12.json").write_text(json.dumps(report,allow_nan=False))
+          
+          PY
+          python -m py_compile "$RUNNER_TEMP/size-combo-last12/last12.py"
+          python -u "$RUNNER_TEMP/size-combo-last12/last12.py" "$RUNNER_TEMP/size-combo-last12"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: size-combo-last12-summary
+          path: size-combo-last12.json
+          if-no-files-found: error
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/size-combo-last12"

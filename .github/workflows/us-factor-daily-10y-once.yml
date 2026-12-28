@@ -1,4 +1,4 @@
-name: One-time KOLD overlay on original 26-year monthly research replay
+name: One-time RWM overlay on original 26-year monthly research replay
 on:
   push:
     branches: [research/us-factor-daily-10y-20261228]
@@ -35,7 +35,7 @@ jobs:
           }
           restore_input 49970196711 us-author-last-trade-replay private-factor-replay.enc prior.enc
           restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
-      - name: Exact original monthly base and KOLD overlay
+      - name: Exact original monthly base and RWM overlay
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
@@ -61,17 +61,17 @@ jobs:
           rf,rfstatus=monthly_rf(months)
           assert rf is not None and len([m for m in months if m in rf])==312
           db=duckdb.connect();db.execute("SET memory_limit='2GB'");db.execute("SET threads=2");attach(db,root,'funds')
-          sessions=[d.strftime('%Y-%m-%d') for d in mcal.get_calendar('NYSE').schedule(start_date='2011-10-04',end_date='2026-06-30').index]
+          sessions=[d.strftime('%Y-%m-%d') for d in mcal.get_calendar('NYSE').schedule(start_date='2007-01-23',end_date='2026-06-30').index]
           ends={}
           for day in sessions:ends[day[:7]]=day
           rows=db.execute("""SELECT date,min(try_cast(closeadj AS DOUBLE)) FROM funds
-            WHERE ticker='KOLD' AND date BETWEEN '2011-10-04' AND '2026-06-30'
+            WHERE ticker='RWM' AND date BETWEEN '2007-01-23' AND '2026-06-30'
             GROUP BY date HAVING count(*)=1""").fetchall()
           prices={d:float(p) for d,p in rows if p is not None and math.isfinite(float(p)) and float(p)>0}
-          required=[ends[m] for m in months if m>='2011-10']
+          required=[ends[m] for m in months if m>='2007-01']
           missing=[d for d in required if d not in prices]
-          assert not missing, 'KOLD month-end prices incomplete'
-          assert min(prices)>='2011-10-04' and min(prices)<='2011-10-31'
+          assert not missing, 'RWM month-end prices incomplete'
+          assert min(prices)>='2007-01-23' and min(prices)<='2007-01-31'
           target=.02;fee=.0005;eq=1.;hedge=0.;prev=1.;overlay=[];count=0;buys=0;sells=0;fee_total=0.;previous_etf=None
           def rebalance(eq,hedge,target,fee):
               total=eq+hedge;after=total
@@ -84,7 +84,7 @@ jobs:
           assert abs(e+h+c-1.)<1e-12 and abs(h/(e+h)-.02)<1e-12
           for m,r in zip(months,base):
               eq*=1+r
-              if m>='2011-10':
+              if m>='2007-01':
                   p=prices[ends[m]]
                   if previous_etf is not None:hedge*=p/previous_etf
                   previous_etf=p
@@ -96,7 +96,7 @@ jobs:
                       elif hedge<old_h:sells+=1
               total=eq+hedge
               overlay.append(total/prev-1);prev=total
-              if m<'2011-10':assert abs(total-nav[months.index(m)+1])<1e-8
+              if m<'2007-01':assert abs(total-nav[months.index(m)+1])<1e-8
           def summarize(ms,b,o):
               rows=[{'month':m,'returns':{'base':r,'overlay':x}} for m,r,x in zip(ms,b,o)]
               out=metrics(rows,['base','overlay'],rf)
@@ -111,10 +111,10 @@ jobs:
           full=summarize(months,base,overlay)
           for key in ('cagr','maxDrawdown','sharpe'):
               assert abs(full['base'][key]-original[key])<1e-9, 'original baseline mismatch'
-          i=months.index('2011-11')
+          i=months.index('2007-02')
           post=summarize(months[i:],base[i:],overlay[i:])
-          out={'stage':'long_kold_result','start':months[0],'end':months[-1],'months':len(months),'full':full,'sinceFirstAllocation':{'start':'2011-11','end':months[-1],'months':len(months)-i,**post},'firstRebalance':ends['2011-10'],'rebalances':count,'buys':buys,'sells':sells,'feeTotalInitialNavUnits':fee_total,'koldRequiredMonthEnds':len(required),'koldVerifiedMonthEnds':len(required)-len(missing),'originalBaselineReconciled':True,'rf':rfstatus,'note':'Original research monthly NAV; baseline excludes internal trading costs per original author replay. KOLD introduced only at first month-end after 2011-10-04 inception. ETF overlay buys and sells each 5 bp. Monthly endpoint drawdown and original monthly RF convention, not daily MDD.'}
-          pathlib.Path('long-kold-summary.json').write_text(json.dumps(out,allow_nan=False))
+          out={'stage':'long_rwm_result','start':months[0],'end':months[-1],'months':len(months),'full':full,'sinceFirstAllocation':{'start':'2007-02','end':months[-1],'months':len(months)-i,**post},'firstRebalance':ends['2007-01'],'rebalances':count,'buys':buys,'sells':sells,'feeTotalInitialNavUnits':fee_total,'rwmRequiredMonthEnds':len(required),'rwmVerifiedMonthEnds':len(required)-len(missing),'originalBaselineReconciled':True,'rf':rfstatus,'note':'Original research monthly NAV; baseline excludes internal trading costs per original author replay. RWM introduced only at first month-end after 2007-01-23 inception. ETF overlay buys and sells each 5 bp. Monthly endpoint drawdown and original monthly RF convention, not daily MDD.'}
+          pathlib.Path('long-rwm-summary.json').write_text(json.dumps(out,allow_nan=False))
           print(json.dumps(out,allow_nan=False),flush=True)
           PY
           python -m py_compile "$RUNNER_TEMP/factor-10y/long.py"
@@ -122,8 +122,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: long-kold-summary
-          path: long-kold-summary.json
+          name: long-rwm-summary
+          path: long-rwm-summary.json
           if-no-files-found: error
       - if: always()
         run: rm -rf "$RUNNER_TEMP/factor-10y"

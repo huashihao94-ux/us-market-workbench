@@ -1,4 +1,4 @@
-name: One-time RWM overlay on original 26-year monthly research replay
+name: One-time KOLD 2/3/5 percent weight study
 on:
   push:
     branches: [research/us-factor-daily-10y-20261228]
@@ -7,7 +7,7 @@ permissions:
   contents: read
   actions: read
 jobs:
-  compare:
+  long_monthly:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -35,7 +35,7 @@ jobs:
           }
           restore_input 49970196711 us-author-last-trade-replay private-factor-replay.enc prior.enc
           restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
-      - name: Exact original monthly base and RWM overlay
+      - name: Exact original monthly base and KOLD overlay
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
@@ -61,42 +61,42 @@ jobs:
           rf,rfstatus=monthly_rf(months)
           assert rf is not None and len([m for m in months if m in rf])==312
           db=duckdb.connect();db.execute("SET memory_limit='2GB'");db.execute("SET threads=2");attach(db,root,'funds')
-          sessions=[d.strftime('%Y-%m-%d') for d in mcal.get_calendar('NYSE').schedule(start_date='2007-01-23',end_date='2026-06-30').index]
+          sessions=[d.strftime('%Y-%m-%d') for d in mcal.get_calendar('NYSE').schedule(start_date='2011-10-04',end_date='2026-06-30').index]
           ends={}
           for day in sessions:ends[day[:7]]=day
           rows=db.execute("""SELECT date,min(try_cast(closeadj AS DOUBLE)) FROM funds
-            WHERE ticker='RWM' AND date BETWEEN '2007-01-23' AND '2026-06-30'
+            WHERE ticker='KOLD' AND date BETWEEN '2011-10-04' AND '2026-06-30'
             GROUP BY date HAVING count(*)=1""").fetchall()
           prices={d:float(p) for d,p in rows if p is not None and math.isfinite(float(p)) and float(p)>0}
-          required=[ends[m] for m in months if m>='2007-01']
+          required=[ends[m] for m in months if m>='2011-10']
           missing=[d for d in required if d not in prices]
-          assert not missing, 'RWM month-end prices incomplete'
-          assert min(prices)>='2007-01-23' and min(prices)<='2007-01-31'
-          target=.02;fee=.0005;eq=1.;hedge=0.;prev=1.;overlay=[];count=0;buys=0;sells=0;fee_total=0.;previous_etf=None
+          assert not missing, 'KOLD month-end prices incomplete'
+          assert min(prices)>='2011-10-04' and min(prices)<='2011-10-31'
+          fee=.0005
           def rebalance(eq,hedge,target,fee):
               total=eq+hedge;after=total
               for _ in range(12):
                   after=total-fee*(abs((1-target)*after-eq)+abs(target*after-hedge))
               assert total>=after>0
               return (1-target)*after,target*after,total-after
-          # A first rebalance buys the ETF and sells the main sleeve, paying both costs.
-          e,h,c=rebalance(1.,0.,.02,.0005)
-          assert abs(e+h+c-1.)<1e-12 and abs(h/(e+h)-.02)<1e-12
-          for m,r in zip(months,base):
-              eq*=1+r
-              if m>='2007-01':
-                  p=prices[ends[m]]
-                  if previous_etf is not None:hedge*=p/previous_etf
-                  previous_etf=p
-                  if m!=months[-1]:
-                      old_h=hedge
-                      eq,hedge,cost=rebalance(eq,hedge,target,fee)
-                      fee_total+=cost;count+=1
-                      if hedge>old_h:buys+=1
-                      elif hedge<old_h:sells+=1
-              total=eq+hedge
-              overlay.append(total/prev-1);prev=total
-              if m<'2007-01':assert abs(total-nav[months.index(m)+1])<1e-8
+          def overlay_for(target):
+              eq=1.;hedge=0.;prev=1.;overlay=[];count=0;buys=0;sells=0;fee_total=0.;previous_etf=None
+              for m,r in zip(months,base):
+                  eq*=1+r
+                  if m>='2011-10':
+                      p=prices[ends[m]]
+                      if previous_etf is not None:hedge*=p/previous_etf
+                      previous_etf=p
+                      if m!=months[-1]:
+                          old_h=hedge
+                          eq,hedge,cost=rebalance(eq,hedge,target,fee)
+                          fee_total+=cost;count+=1
+                          if hedge>old_h:buys+=1
+                          elif hedge<old_h:sells+=1
+                  total=eq+hedge
+                  overlay.append(total/prev-1);prev=total
+                  if m<'2011-10':assert abs(total-nav[months.index(m)+1])<1e-8
+              return overlay,{'rebalances':count,'buys':buys,'sells':sells,'feeTotalInitialNavUnits':fee_total}
           def summarize(ms,b,o):
               rows=[{'month':m,'returns':{'base':r,'overlay':x}} for m,r,x in zip(ms,b,o)]
               out=metrics(rows,['base','overlay'],rf)
@@ -108,13 +108,19 @@ jobs:
                       if n/peak-1<dd:dd=n/peak-1;worst=(peakmonth,m)
                   a['peakMonth'],a['troughMonth']=worst
               return out
-          full=summarize(months,base,overlay)
-          for key in ('cagr','maxDrawdown','sharpe'):
-              assert abs(full['base'][key]-original[key])<1e-9, 'original baseline mismatch'
-          i=months.index('2007-02')
-          post=summarize(months[i:],base[i:],overlay[i:])
-          out={'stage':'long_rwm_result','start':months[0],'end':months[-1],'months':len(months),'full':full,'sinceFirstAllocation':{'start':'2007-02','end':months[-1],'months':len(months)-i,**post},'firstRebalance':ends['2007-01'],'rebalances':count,'buys':buys,'sells':sells,'feeTotalInitialNavUnits':fee_total,'rwmRequiredMonthEnds':len(required),'rwmVerifiedMonthEnds':len(required)-len(missing),'originalBaselineReconciled':True,'rf':rfstatus,'note':'Original research monthly NAV; baseline excludes internal trading costs per original author replay. RWM introduced only at first month-end after 2007-01-23 inception. ETF overlay buys and sells each 5 bp. Monthly endpoint drawdown and original monthly RF convention, not daily MDD.'}
-          pathlib.Path('long-rwm-summary.json').write_text(json.dumps(out,allow_nan=False))
+          i=months.index('2011-11')
+          results={}
+          for target in (.02,.03,.05):
+              overlay,meta=overlay_for(target)
+              full=summarize(months,base,overlay)
+              for key in ('cagr','maxDrawdown','sharpe'):
+                  assert abs(full['base'][key]-original[key])<1e-9, 'original baseline mismatch'
+              post=summarize(months[i:],base[i:],overlay[i:])
+              results[str(int(target*100))]={'full':full,'sinceFirstAllocation':{'start':'2011-11','end':months[-1],'months':len(months)-i,**post},**meta}
+          assert abs(results['2']['full']['overlay']['cagr']-.14549373050769687)<1e-10
+          assert abs(results['2']['sinceFirstAllocation']['overlay']['maxDrawdown']-(-.27592989650828637))<1e-10
+          out={'stage':'long_kold_weight_result','start':months[0],'end':months[-1],'months':len(months),'results':results,'firstRebalance':ends['2011-10'],'koldRequiredMonthEnds':len(required),'koldVerifiedMonthEnds':len(required)-len(missing),'originalBaselineReconciled':True,'rf':rfstatus,'note':'Original monthly NAV, before base trading costs; overlay expenses 5bp each side. KOLD first month-end after inception 2011-10-04. Monthly endpoint drawdown, not daily MDD.'}
+          pathlib.Path('long-kold-summary.json').write_text(json.dumps(out,allow_nan=False))
           print(json.dumps(out,allow_nan=False),flush=True)
           PY
           python -m py_compile "$RUNNER_TEMP/factor-10y/long.py"
@@ -122,8 +128,250 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: long-rwm-summary
-          path: long-rwm-summary.json
+          name: long-kold-summary
+          path: long-kold-summary.json
+          if-no-files-found: error
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/factor-10y"
+
+  recent_daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography pandas_market_calendars
+      - name: Restore privately authenticated source archives and existing monthly results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/factor-10y"
+          mkdir -p "$root"
+          restore_input() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion' | grep -Fx success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          restore_input 49163735396 sharadar-factor-joined-encrypted joined.enc joined.enc
+          restore_input 49108154412 sharadar-encrypted-stocks stocks.enc stocks.enc
+          restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
+          restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
+          restore_input 49108154412 sharadar-encrypted-actions actions.enc actions.enc
+      - name: Daily baseline and independent two-percent overlays
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export PYTHONPATH="$PWD/scripts"
+          cat > "$RUNNER_TEMP/factor-10y/daily.py" <<'PY'
+          import sys,pathlib,os,json,math,statistics,datetime as dt,collections,csv,io,urllib.request,urllib.parse,urllib.error
+          import pandas_market_calendars as mcal
+          import duckdb
+          from sharadar_private_read import restore,attach
+          from sharadar_factor_replay import select,monthindex,author_last_trade_return
+          START='2016-12-23'; END='2026-12-11'
+          root=pathlib.Path(sys.argv[1])
+          def report(obj): print(json.dumps(obj,ensure_ascii=False,allow_nan=False),flush=True)
+          def stats(vals,dates):
+              if len(vals)<2:return None
+              daily=[b/a-1 for a,b in zip(vals,vals[1:])]
+              excess=[v-.02/252 for v in daily]
+              peak=vals[0];dd=0.
+              for v in vals: peak=max(peak,v);dd=min(dd,v/peak-1)
+              years=(dt.date.fromisoformat(dates[-1])-dt.date.fromisoformat(dates[0])).days/365.25
+              return {'start':dates[0],'end':dates[-1],'sessions':len(vals),'annualized':(vals[-1]/vals[0])**(1/years)-1,'maxDrawdown':dd,'sharpe':statistics.mean(excess)/statistics.stdev(daily)*math.sqrt(252) if len(daily)>1 and statistics.stdev(daily)>0 else None}
+          def query(table,params):
+              key=os.environ.get('SHARADAR_API_KEY','').strip()
+              if not key: return [],'no_key'
+              params=dict(params,api_key=key)
+              url='https://data.nasdaq.com/api/v3/datatables/SHARADAR/'+table+'.csv?'+urllib.parse.urlencode(params)
+              try:
+                  with urllib.request.urlopen(url,timeout=35) as f: raw=f.read(4000000)
+                  rows=list(csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))))
+                  if len(rows)>=10000: return [],'pagination_required'
+                  return rows,'ok'
+              except urllib.error.HTTPError as e:return [],'http_'+str(e.code)
+              except Exception as e:return [],type(e).__name__
+          def pos(v):
+              try:return float(v)>0 and math.isfinite(float(v))
+              except (TypeError,ValueError):return False
+          def main():
+              restore(root/'joined.enc',root/'joined.parquet')
+              db=duckdb.connect();db.execute("SET memory_limit='3GB'");db.execute("SET threads=2");db.execute("SET temp_directory='"+str(root/'spill').replace("'","''")+"'")
+              p=str(root/'joined.parquet').replace("'","''");db.execute(f"CREATE VIEW joined AS SELECT * FROM read_parquet('{p}')")
+              for table in ('stocks','funds','tickers','actions'):attach(db,root,table)
+              expected=[d.strftime('%Y-%m-%d') for d in mcal.get_calendar('NYSE').schedule(start_date='2016-11-01',end_date=END).index]
+              monthdays=collections.defaultdict(list)
+              for d in expected:monthdays[d[:7]].append(d)
+              report({'stage':'archive_ready','stocksLatest':db.execute('SELECT max(date) FROM stocks').fetchone()[0],'joinedLatest':db.execute('SELECT max(date) FROM joined').fetchone()[0],'spyLatest':db.execute("SELECT max(date) FROM funds WHERE ticker='SPY'").fetchone()[0]})
+              history={(t,monthindex(m)):float(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall() if pos(v)}
+              picks={}; allids=set(); selection_gaps=[]
+              for m,asof in db.execute("SELECT DISTINCT month,date FROM joined WHERE month BETWEEN '2016-11' AND '2026-11' ORDER BY month").fetchall():
+                  # A truncated monthly archive is not a valid signal.
+                  if m not in monthdays or asof!=monthdays[m][-1]:selection_gaps.append(m);continue
+                  c=db.execute('SELECT * FROM joined WHERE month=?',[m]); cols=[x[0] for x in c.description]
+                  try:legs=select([dict(zip(cols,r)) for r in c.fetchall()],history,asof)
+                  except ValueError:selection_gaps.append(m);continue
+                  w=collections.defaultdict(float)
+                  for rows in legs.values():
+                      for h in rows:w[(h['ticker'],str(h['permaticker']).strip())]+=h['weight']/3
+                  if abs(sum(w.values())-1)>1e-9: raise ValueError('weight integrity')
+                  picks[m]=(asof,dict(w));allids.update(i for t,i in w)
+              report({'stage':'selections','months':len(picks),'missingMonths':selection_gaps})
+              db.execute("""CREATE TEMP TABLE execution_identity AS
+              WITH meta AS (SELECT trim(ticker) ticker,nullif(trim(permaticker),'') id,try_cast(firstpricedate AS DATE) first_date,try_cast(lastpricedate AS DATE) last_date
+                FROM tickers WHERE lower("table") IN ('stocks','sep','sharadar/sep'))
+              SELECT ticker,min(id) id,min(first_date) first_date,max(last_date) last_date FROM meta GROUP BY ticker
+              HAVING count(DISTINCT id)=1 AND count(*)=count(id) AND count(*)=count(first_date) AND count(*)=count(last_date) AND min(first_date)<=max(last_date)""")
+              aliases=collections.defaultdict(list); info={}
+              for ticker,identity,first,last in db.execute('SELECT ticker,id,first_date,last_date FROM execution_identity WHERE id IN (SELECT unnest(?))',[sorted(allids)]).fetchall():
+                  aliases[identity].append(ticker);info[ticker]=(identity,first.isoformat(),last.isoformat())
+              prices=collections.defaultdict(dict)
+              for t,d,p in db.execute("""SELECT s.ticker,s.date,min(try_cast(s.closeadj AS DOUBLE))
+              FROM stocks s JOIN execution_identity i ON s.ticker=i.ticker
+              WHERE i.id IN (SELECT unnest(?)) AND s.date BETWEEN '2016-11-01' AND '2026-12-24'
+                AND try_cast(s.date AS DATE) BETWEEN i.first_date AND i.last_date
+              GROUP BY s.ticker,s.date HAVING count(*)=1""",[sorted(allids)]).fetchall():
+                  if pos(p):prices[t][d]=float(p)
+              update_status={'source':'unchanged archived daily prices through 2026-12-11; no repeat of incomplete tail retrieval'}
+              # Original adjusted ETF history: a valid observation is unique, finite and positive.
+              etf_prices={'KOLD':{}}
+              for t,d,p in db.execute("""SELECT ticker,date,min(try_cast(closeadj AS DOUBLE))
+                FROM funds WHERE ticker='KOLD' AND date BETWEEN ? AND ?
+                GROUP BY ticker,date HAVING count(*)=1""",[START,END]).fetchall():
+                  if pos(p):etf_prices[t][d]=float(p)
+              report({'stage':'etf_coverage','etfs':{t:{'dates':len(q),'first':min(q) if q else None,'last':max(q) if q else None} for t,q in etf_prices.items()}})
+              gross=[];net=[];dates=[];missing=[];units_prev=None; nav=1.;fee_nav=1.;month_checks=[]
+              # Independently revalue unchanged monthly selections at every expected exchange session.
+              # For an author-certified terminal quote, retain its final research mark, no actual cash settlement claimed.
+              for mo,ds in sorted(monthdays.items()):
+                  if mo<'2016-12' or mo>'2026-12':continue
+                  y,m=map(int,mo.split('-'));sm=f'{y-1 if m==1 else y:04d}-{12 if m==1 else m-1:02d}'
+                  if sm not in picks:missing.append({'month':mo,'reason':'missing_signal'});break
+                  a,w=picks[sm]; days=[a]+ds; end=days[-1]
+                  if mo=='2026-12':
+                      lengths=[]
+                      for (t,i),weight in w.items():
+                          best=0
+                          for alias in aliases[i]:
+                              n=0
+                              for d in days:
+                                  if d not in prices[alias]:break
+                                  n+=1
+                              best=max(best,n)
+                          lengths.append(best)
+                      prefix=min(lengths)
+                      if prefix<len(days):
+                          missing.append({'month':mo,'reason':'recent_daily_source_incomplete','remainingSessions':len(days)-prefix})
+                          if prefix<=1:break
+                          days=days[:prefix];end=days[-1]
+                  book={};fail=collections.Counter()
+                  # use complete consistent same-class daily series, never mix levels.
+                  for (t,i),weight in w.items():
+                      candidates=[]
+                      for alias in aliases[i]:
+                          q=prices[alias]
+                          if a in q and all(d in q for d in days):candidates.append(alias)
+                      chosen=t if t in candidates else candidates[0] if len(candidates)==1 else None
+                      terminal=None
+                      if chosen is None:
+                          term,reason=author_last_trade_return(db,t,i,a,end)
+                          if term:
+                              alias,last,_=term;q=prices[alias]
+                              if all(d in q for d in days if d<=last) and last in q:
+                                  chosen=alias;terminal=last
+                      if chosen is None:
+                          fail['missing_daily_or_identity']+=1;continue
+                      q=prices[chosen]
+                      levels=[q[d] if terminal is None or d<=terminal else q[terminal] for d in days]
+                      # match original research extreme-return acceptance.
+                      if levels[-1]/levels[0]-1>2:fail['extreme_month']+=1;continue
+                      book[(t,i)]=(weight,[p/levels[0] for p in levels])
+                  if fail:
+                      missing.append({'month':mo,'missingPositions':sum(fail.values()),'reasons':dict(fail)});break
+                  rel=[sum(weight*series[j] for weight,series in book.values()) for j in range(len(days))]
+                  if mo=='2016-12':
+                      offset=days.index(START);base=rel[offset]
+                      dates.append(START);gross.append(1.);net.append(1.)
+                  else:
+                      offset=0;base=1.
+                      if units_prev is not None:
+                          # turnover between combined overlapping positions, per-side 5bp.
+                          turnover=sum(abs(w.get(k,0.)-units_prev.get(k,0.)) for k in set(w)|set(units_prev))
+                          fee_nav*=1-0.0005*turnover
+                  for j in range(offset+1,len(days)):
+                      dates.append(days[j]);gross.append(nav*rel[j]/base);net.append(fee_nav*rel[j]/base)
+                  nav=gross[-1];fee_nav=net[-1]
+                  units_prev={k:weight*series[-1]/rel[-1] for k,(weight,series) in book.items()}
+                  month_checks.append({'month':mo,'return':rel[-1]-1})
+              result={'stage':'result','complete':bool(dates and dates[-1]==END and dates==[d for d in expected if START<=d<=END]),'expectedSessions':sum(START<=d<=END for d in expected),'observedSessions':len(dates),'missing':missing,'gross':stats(gross,dates),'feeAdjusted':stats(net,dates),'comparisonAuthor':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'extension':update_status,'note':'monthly allocation unchanged; daily adjusted marks; turnover fee per side 5bp; initial holdings at start and research terminal marks, not live execution. Latest bars only with current asset name and adjusted overlap or original-source permanent-ID plus overlap; no results extrapolated.'}
+              # All three scenarios must use exactly the same continuous dates.
+              # The base sleeve follows the unchanged fee-adjusted three-factor NAV; outer
+              # rebalancing is at exchange month-end, 5 bp per side, no leverage or extra ETF.
+              def simulate_overlay(base,etf,ds,monthends,target=.02,fee=.0005):
+                  if not (len(base)==len(etf)==len(ds) and len(ds)>1):raise ValueError('overlay lengths')
+                  eq=1-target;hedge=target;curve=[1.];count=0;total_fee=0.;buys=0;sells=0
+                  for k in range(1,len(ds)):
+                      eq*=base[k]/base[k-1];hedge*=etf[k]/etf[k-1]
+                      total=eq+hedge
+                      if ds[k] in monthends and k<len(ds)-1:
+                          after=total
+                          for _ in range(12):
+                              after=total-fee*(abs((1-target)*after-eq)+abs(target*after-hedge))
+                          cost=total-after
+                          if target*after>hedge:buys+=1
+                          elif target*after<hedge:sells+=1
+                          eq=(1-target)*after;hedge=target*after
+                          if abs(eq+hedge-after)>1e-10 or cost<0:raise ValueError('fee conservation')
+                          count+=1;total_fee+=cost
+                      curve.append(eq+hedge)
+                  return curve,{'rebalances':count,'buys':buys,'sells':sells,'feeInInitialNAVUnits':total_fee}
+              # Replicate the PDF's two-month symmetric example and zero-drift constant case.
+              c,_=simulate_overlay([100,125,100],[100,80,100],['a','b','c'],{'b'},target=.5,fee=0)
+              assert abs(c[-1]-1.050625)<1e-10
+              c,_=simulate_overlay([1,1,1],[1,1,1],['a','b','c'],{'b'})
+              assert c==[1.,1.,1.]
+              common_n=0
+              for day in dates:
+                  if any(day not in q for q in etf_prices.values()):break
+                  common_n+=1
+              ds=dates[:common_n]
+              monthends={d[-1] for m,d in monthdays.items() if d and m<END[:7]}
+              result['overlay']={'complete':bool(ds and ds[-1]==END and ds==[d for d in expected if START<=d<=END]),'commonSessions':len(ds),'start':ds[0] if ds else None,'end':ds[-1] if ds else None,'expectedSessions':result['expectedSessions'],'baseline':stats(net[:common_n],ds),'baselineGross':stats(gross[:common_n],ds),'strategies':{},'author':{'baseline':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'RWM':{'annualized':.1842,'maxDrawdown':-.1527,'sharpe':1.460},'KOLD':{'annualized':.1931,'maxDrawdown':-.1572,'sharpe':1.490}},'note':'same-date fee-adjusted base with 2% separately, month-end target, 5bp each side overlay, actual day count, fixed 2% risk-free; PDF growth base internal fees not disclosed; missing dates are not imputed'}
+              assert common_n==2505 and ds[0]=='2016-12-23' and ds[-1]=='2026-12-11'
+              assert abs(result['overlay']['baseline']['annualized']-.17831335924448166)<1e-10
+              for target in (.02,.03,.05):
+                  values=[etf_prices['KOLD'][day] for day in ds]
+                  curve,meta=simulate_overlay(net[:common_n],values,ds,monthends,target=target)
+                  result['overlay']['strategies'][str(int(target*100))]={'metrics':stats(curve,ds),**meta}
+              assert abs(result['overlay']['strategies']['2']['metrics']['annualized']-.18240446434504065)<1e-10
+              result['overlay']['intendedFullWindowEnd']='2026-12-24'
+              result['overlay']['expectedFullWindowSessions']=2514
+              result['overlay']['completeOriginalWindow']=False
+              report({'stage':'overlay_result',**result['overlay']})
+              report(result)
+              pathlib.Path('ten-year-daily-status.json').write_text(json.dumps(result,allow_nan=False))
+          if __name__=='__main__':
+              try:main()
+              except Exception as e:
+                  report({'stage':'failed','error_type':type(e).__name__});sys.exit(1)
+          PY
+          python -m py_compile "$RUNNER_TEMP/factor-10y/daily.py"
+          python -u "$RUNNER_TEMP/factor-10y/daily.py" "$RUNNER_TEMP/factor-10y"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: kold-weight-daily-summary
+          path: ten-year-daily-status.json
           if-no-files-found: error
       - if: always()
         run: rm -rf "$RUNNER_TEMP/factor-10y"

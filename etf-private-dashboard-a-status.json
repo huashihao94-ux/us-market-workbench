@@ -21,6 +21,9 @@
     "portfolio_nav",
     "matching_window_portfolio_marker",
     "overview_marker_independent_portfolio_window",
+    "requested_10y_common_history",
+    "young_reference_fixture",
+    "young_reference_does_not_shorten_portfolio",
     "sortable_table",
     "fees",
     "inverse_preserves_budget",
@@ -43,11 +46,10 @@
   "asof": "2026-12-28",
   "sourceArchiveId": "18120572115",
   "artifactId": "18120572115",
-  "runId": "52479681878",
-  "checkedAt": "2026-12-29T08:15:56.454349+00:00",
+  "runId": "52480889565",
+  "checkedAt": "2026-12-29T08:23:23.164907+00:00",
   "localPrivateDashboardReady": true,
   "encryptedOnlineViewBrowserPassed": true,
-  "publicDashboardReady": true,
-  "fullAuthorUIAcceptance": false,
-  "liveBrowserVerified": true
+  "publicDashboardReady": false,
+  "fullAuthorUIAcceptance": false
 }

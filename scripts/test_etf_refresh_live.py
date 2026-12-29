@@ -19,6 +19,7 @@ def main():
         page.locator("#etfUnlock button[type=submit]").click()
         page.wait_for_function("document.querySelector('#etfDataMode').textContent.includes('双市场真实行情已解锁')",timeout=120000)
         def read_market(frame):
+            page.frame_locator(frame).locator("#scatter svg").wait_for(state="attached",timeout=90000)
             return page.frame_locator(frame).locator("html").evaluate("(el)=>({asof:typeof D==='object'?D.asof:null,real:typeof D==='object'&&D.synthetic!==true&&Object.keys(D.etfs).length>0})")
         before={id:read_market(id) for id in ["#af","#uf"]}
         assert all(x["asof"] and x["real"] for x in before.values()),"initial real pages"

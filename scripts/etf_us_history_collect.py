@@ -109,7 +109,8 @@ CREATE TABLE IF NOT EXISTS author_turnover_checks(t TEXT PRIMARY KEY,day TEXT NO
                 raise DataError("latest_session_source_not_ready")
         elif os.getenv("GITHUB_EVENT_NAME")=="schedule":
             print("US ETF no new session; no price acquisition",end,flush=True)
-            raise DataError("no_new_session")
+            (ROOT/"etf-us-no-new-session").touch()
+            return
         # Refresh catalog from existing Tushare subscription; keep authenticated
         # prior catalog if transient provider outage, explicitly mark stale.
         try:
@@ -226,7 +227,7 @@ CREATE TABLE IF NOT EXISTS author_turnover_checks(t TEXT PRIMARY KEY,day TEXT NO
             if time.monotonic()>DEADLINE:break
     except Exception as e:
         rep["failure"]=safe(e)
-        if safe(e) in ("latest_session_source_not_ready","no_new_session"):
+        if safe(e) =="latest_session_source_not_ready":
             # Stop before publishing a replacement archive/status with an unverified date.
             raise
     finally:

@@ -19,6 +19,8 @@
     "reference_fixed_metrics_159915.SZ",
     "search",
     "portfolio_nav",
+    "matching_window_portfolio_marker",
+    "sortable_table",
     "fees",
     "inverse_preserves_budget",
     "inverse_ledger",
@@ -32,16 +34,16 @@
     "load_roundtrip",
     "backup_export",
     "backup_import",
+    "new_combination",
     "no_browser_script_errors"
   ],
   "asof": "2026-12-28",
   "sourceArchiveId": "18120572115",
   "artifactId": "18120572115",
-  "runId": "52463794137",
-  "checkedAt": "2026-12-29T06:23:23.315110+00:00",
+  "runId": "52464247687",
+  "checkedAt": "2026-12-29T06:26:29.767451+00:00",
   "localPrivateDashboardReady": true,
   "encryptedOnlineViewBrowserPassed": true,
-  "publicDashboardReady": true,
-  "fullAuthorUIAcceptance": false,
-  "liveBrowserVerified": true
+  "publicDashboardReady": false,
+  "fullAuthorUIAcceptance": false
 }

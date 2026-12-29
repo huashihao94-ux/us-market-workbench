@@ -41,6 +41,7 @@
   "checkedAt": "2026-12-29T06:23:23.315110+00:00",
   "localPrivateDashboardReady": true,
   "encryptedOnlineViewBrowserPassed": true,
-  "publicDashboardReady": false,
-  "fullAuthorUIAcceptance": false
+  "publicDashboardReady": true,
+  "fullAuthorUIAcceptance": false,
+  "liveBrowserVerified": true
 }

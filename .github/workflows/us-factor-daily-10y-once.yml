@@ -1,4 +1,4 @@
-name: One-time DOG PSQ REK RWM 2/5/7/10 percent overlays
+name: One-time KOLD 4/6 percent marginal allocation study
 on:
   push:
     branches: [research/us-factor-daily-10y-20261228]
@@ -35,7 +35,7 @@ jobs:
           }
           restore_input 49970196711 us-author-last-trade-replay private-factor-replay.enc prior.enc
           restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
-      - name: Original monthly base and four independent ETF overlays
+      - name: Exact original monthly base and KOLD overlay
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
@@ -61,16 +61,17 @@ jobs:
           rf,rfstatus=monthly_rf(months)
           assert rf is not None and len([m for m in months if m in rf])==312
           db=duckdb.connect();db.execute("SET memory_limit='2GB'");db.execute("SET threads=2");attach(db,root,'funds')
-          inception={'DOG':'2006-06-19','PSQ':'2006-06-19','RWM':'2007-01-23','REK':'2010-03-16'}
-          sessions=[d.strftime('%Y-%m-%d') for d in mcal.get_calendar('NYSE').schedule(start_date=min(inception.values()),end_date='2026-06-30').index]
+          sessions=[d.strftime('%Y-%m-%d') for d in mcal.get_calendar('NYSE').schedule(start_date='2011-10-04',end_date='2026-06-30').index]
           ends={}
           for day in sessions:ends[day[:7]]=day
-          rows=db.execute("""SELECT ticker,date,min(try_cast(closeadj AS DOUBLE)) FROM funds
-            WHERE ticker IN ('DOG','PSQ','REK','RWM') AND date BETWEEN '2006-06-19' AND '2026-06-30'
-            GROUP BY ticker,date HAVING count(*)=1""").fetchall()
-          etf_prices={t:{} for t in inception}
-          for t,d,p in rows:
-              if d>=inception[t] and p is not None and math.isfinite(float(p)) and float(p)>0:etf_prices[t][d]=float(p)
+          rows=db.execute("""SELECT date,min(try_cast(closeadj AS DOUBLE)) FROM funds
+            WHERE ticker='KOLD' AND date BETWEEN '2011-10-04' AND '2026-06-30'
+            GROUP BY date HAVING count(*)=1""").fetchall()
+          prices={d:float(p) for d,p in rows if p is not None and math.isfinite(float(p)) and float(p)>0}
+          required=[ends[m] for m in months if m>='2011-10']
+          missing=[d for d in required if d not in prices]
+          assert not missing, 'KOLD month-end prices incomplete'
+          assert min(prices)>='2011-10-04' and min(prices)<='2011-10-31'
           fee=.0005
           def rebalance(eq,hedge,target,fee):
               total=eq+hedge;after=total
@@ -78,11 +79,11 @@ jobs:
                   after=total-fee*(abs((1-target)*after-eq)+abs(target*after-hedge))
               assert total>=after>0
               return (1-target)*after,target*after,total-after
-          def overlay_for(target,prices,firstmonth):
+          def overlay_for(target):
               eq=1.;hedge=0.;prev=1.;overlay=[];count=0;buys=0;sells=0;fee_total=0.;previous_etf=None
               for m,r in zip(months,base):
                   eq*=1+r
-                  if m>=firstmonth:
+                  if m>='2011-10':
                       p=prices[ends[m]]
                       if previous_etf is not None:hedge*=p/previous_etf
                       previous_etf=p
@@ -94,7 +95,7 @@ jobs:
                           elif hedge<old_h:sells+=1
                   total=eq+hedge
                   overlay.append(total/prev-1);prev=total
-                  if m<firstmonth:assert abs(total-nav[months.index(m)+1])<1e-8
+                  if m<'2011-10':assert abs(total-nav[months.index(m)+1])<1e-8
               return overlay,{'rebalances':count,'buys':buys,'sells':sells,'feeTotalInitialNavUnits':fee_total}
           def summarize(ms,b,o):
               rows=[{'month':m,'returns':{'base':r,'overlay':x}} for m,r,x in zip(ms,b,o)]
@@ -107,27 +108,17 @@ jobs:
                       if n/peak-1<dd:dd=n/peak-1;worst=(peakmonth,m)
                   a['peakMonth'],a['troughMonth']=worst
               return out
-          common_i=months.index('2011-11')
-          results={};coverage={}
-          for t,prices in etf_prices.items():
-              firstmonth=inception[t][:7]
-              required=[ends[m] for m in months if m>=firstmonth]
-              missing=[day for day in required if day not in prices]
-              coverage[t]={'firstPrice':min(prices) if prices else None,'firstRebalance':ends[firstmonth],'requiredMonthEnds':len(required),'verifiedMonthEnds':len(required)-len(missing),'missingMonthEnds':missing}
-              if missing:continue
-              first_i=months.index(firstmonth)+1
-              results[t]={}
-              for target in (.02,.05,.07,.10):
-                  overlay,meta=overlay_for(target,prices,firstmonth)
-                  full=summarize(months,base,overlay)
-                  for key in ('cagr','maxDrawdown','sharpe'):
-                      assert abs(full['base'][key]-original[key])<1e-9, 'original baseline mismatch'
-                  post=summarize(months[first_i:],base[first_i:],overlay[first_i:])
-                  common=summarize(months[common_i:],base[common_i:],overlay[common_i:])
-                  results[t][str(int(round(target*100)))]={'full':full,'sinceInception':{'start':months[first_i],'end':months[-1],**post},'sameKoldWindow':{'start':'2011-11','end':months[-1],**common},**meta}
-          assert abs(results['RWM']['2']['full']['overlay']['cagr']-.1399169116659995)<1e-10
-          out={'stage':'other_etf_monthly','start':months[0],'end':months[-1],'months':len(months),'results':results,'coverage':coverage,'originalBaselineReconciled':True,'rf':rfstatus,'note':'Original monthly NAV, before base trading costs; overlay expenses 5bp each side. First month-end after official ETF inception; monthly endpoint drawdown, not daily MDD. SameKoldWindow normalized at 2011-10 month-end.'}
-          pathlib.Path('other-etf-monthly-summary.json').write_text(json.dumps(out,allow_nan=False))
+          i=months.index('2011-11')
+          results={}
+          for target in (.04,.06):
+              overlay,meta=overlay_for(target)
+              full=summarize(months,base,overlay)
+              for key in ('cagr','maxDrawdown','sharpe'):
+                  assert abs(full['base'][key]-original[key])<1e-9, 'original baseline mismatch'
+              post=summarize(months[i:],base[i:],overlay[i:])
+              results[str(int(target*100))]={'full':full,'sinceFirstAllocation':{'start':'2011-11','end':months[-1],'months':len(months)-i,**post},**meta}
+          out={'stage':'long_kold_weight_result','start':months[0],'end':months[-1],'months':len(months),'results':results,'firstRebalance':ends['2011-10'],'koldRequiredMonthEnds':len(required),'koldVerifiedMonthEnds':len(required)-len(missing),'originalBaselineReconciled':True,'rf':rfstatus,'note':'Original monthly NAV, before base trading costs; overlay expenses 5bp each side. KOLD first month-end after inception 2011-10-04. Monthly endpoint drawdown, not daily MDD.'}
+          pathlib.Path('long-kold-summary.json').write_text(json.dumps(out,allow_nan=False))
           print(json.dumps(out,allow_nan=False),flush=True)
           PY
           python -m py_compile "$RUNNER_TEMP/factor-10y/long.py"
@@ -135,8 +126,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: other-etf-monthly-summary
-          path: other-etf-monthly-summary.json
+          name: long-kold-summary
+          path: long-kold-summary.json
           if-no-files-found: error
       - if: always()
         run: rm -rf "$RUNNER_TEMP/factor-10y"
@@ -172,7 +163,7 @@ jobs:
           restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
           restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
           restore_input 49108154412 sharadar-encrypted-actions actions.enc actions.enc
-      - name: Daily baseline and independent four-ETF overlays
+      - name: Daily baseline and independent two-percent overlays
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
@@ -251,9 +242,9 @@ jobs:
                   if pos(p):prices[t][d]=float(p)
               update_status={'source':'unchanged archived daily prices through 2026-12-11; no repeat of incomplete tail retrieval'}
               # Original adjusted ETF history: a valid observation is unique, finite and positive.
-              etf_prices={t:{} for t in ('DOG','PSQ','REK','RWM')}
+              etf_prices={'KOLD':{}}
               for t,d,p in db.execute("""SELECT ticker,date,min(try_cast(closeadj AS DOUBLE))
-                FROM funds WHERE ticker IN ('DOG','PSQ','REK','RWM') AND date BETWEEN ? AND ?
+                FROM funds WHERE ticker='KOLD' AND date BETWEEN ? AND ?
                 GROUP BY ticker,date HAVING count(*)=1""",[START,END]).fetchall():
                   if pos(p):etf_prices[t][d]=float(p)
               report({'stage':'etf_coverage','etfs':{t:{'dates':len(q),'first':min(q) if q else None,'last':max(q) if q else None} for t,q in etf_prices.items()}})
@@ -347,25 +338,23 @@ jobs:
               assert abs(c[-1]-1.050625)<1e-10
               c,_=simulate_overlay([1,1,1],[1,1,1],['a','b','c'],{'b'})
               assert c==[1.,1.,1.]
-              assert len(dates)==2505 and dates[0]=='2016-12-23' and dates[-1]=='2026-12-11'
-              ds=dates
-              monthends={dd[-1] for mm,dd in monthdays.items() if dd and mm<END[:7]}
-              result['overlay']={'commonSessions':len(ds),'start':ds[0],'end':ds[-1],'baseline':stats(net,ds),'strategies':{},'coverage':{},'note':'same-date fee-adjusted base, each ETF separately, month-end target, 5bp each side overlay, actual day count, fixed 2% risk-free; missing dates not imputed'}
+              common_n=0
+              for day in dates:
+                  if any(day not in q for q in etf_prices.values()):break
+                  common_n+=1
+              ds=dates[:common_n]
+              monthends={d[-1] for m,d in monthdays.items() if d and m<END[:7]}
+              result['overlay']={'complete':bool(ds and ds[-1]==END and ds==[d for d in expected if START<=d<=END]),'commonSessions':len(ds),'start':ds[0] if ds else None,'end':ds[-1] if ds else None,'expectedSessions':result['expectedSessions'],'baseline':stats(net[:common_n],ds),'baselineGross':stats(gross[:common_n],ds),'strategies':{},'author':{'baseline':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'RWM':{'annualized':.1842,'maxDrawdown':-.1527,'sharpe':1.460},'KOLD':{'annualized':.1931,'maxDrawdown':-.1572,'sharpe':1.490}},'note':'same-date fee-adjusted base with 2% separately, month-end target, 5bp each side overlay, actual day count, fixed 2% risk-free; PDF growth base internal fees not disclosed; missing dates are not imputed'}
+              assert common_n==2505 and ds[0]=='2016-12-23' and ds[-1]=='2026-12-11'
               assert abs(result['overlay']['baseline']['annualized']-.17831335924448166)<1e-10
-              for t,q in etf_prices.items():
-                  missing=[day for day in ds if day not in q]
-                  result['overlay']['coverage'][t]={'expected':len(ds),'verified':len(ds)-len(missing),'firstMissing':missing[0] if missing else None}
-                  if missing:continue
-                  values=[q[day] for day in ds]
-                  result['overlay']['strategies'][t]={}
-                  for target in (.02,.05,.07,.10):
-                      curve,meta=simulate_overlay(net,values,ds,monthends,target=target)
-                      result['overlay']['strategies'][t][str(int(round(target*100)))]={'metrics':stats(curve,ds),**meta}
-              assert abs(result['overlay']['strategies']['RWM']['2']['metrics']['annualized']-.17380216952181105)<1e-10
+              for target in (.04,.06):
+                  values=[etf_prices['KOLD'][day] for day in ds]
+                  curve,meta=simulate_overlay(net[:common_n],values,ds,monthends,target=target)
+                  result['overlay']['strategies'][str(int(target*100))]={'metrics':stats(curve,ds),**meta}
               result['overlay']['intendedFullWindowEnd']='2026-12-24'
               result['overlay']['expectedFullWindowSessions']=2514
               result['overlay']['completeOriginalWindow']=False
-              report({'stage':'other_etf_daily',**result['overlay']})
+              report({'stage':'overlay_result',**result['overlay']})
               report(result)
               pathlib.Path('ten-year-daily-status.json').write_text(json.dumps(result,allow_nan=False))
           if __name__=='__main__':
@@ -378,7 +367,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: other-etf-daily-summary
+          name: kold-weight-daily-summary
           path: ten-year-daily-status.json
           if-no-files-found: error
       - if: always()

@@ -17,6 +17,8 @@
     "reference_fixed_metrics_510300.SH",
     "reference_fixed_metrics_510210.SH",
     "reference_fixed_metrics_159915.SZ",
+    "actual_index_name_fixture",
+    "search_by_index_name",
     "search",
     "portfolio_nav",
     "matching_window_portfolio_marker",
@@ -46,11 +48,10 @@
   "asof": "2026-12-28",
   "sourceArchiveId": "18120572115",
   "artifactId": "18120572115",
-  "runId": "52480889565",
-  "checkedAt": "2026-12-29T08:23:23.164907+00:00",
+  "runId": "52481683787",
+  "checkedAt": "2026-12-29T08:28:27.833538+00:00",
   "localPrivateDashboardReady": true,
   "encryptedOnlineViewBrowserPassed": true,
-  "publicDashboardReady": true,
-  "fullAuthorUIAcceptance": false,
-  "liveBrowserVerified": true
+  "publicDashboardReady": false,
+  "fullAuthorUIAcceptance": false
 }

@@ -101,7 +101,8 @@ CREATE TABLE IF NOT EXISTS author_turnover_checks(t TEXT PRIMARY KEY,day TEXT NO
         dates=completed_sessions(cal,now)
         if len(dates)<2400:raise DataError("calendar_incomplete")
         end=dates[-1];date_set=set(dates)
-        archived_end=db.execute("SELECT MAX(d) FROM calendar").fetchone()[0]
+        archived_end=db.execute("SELECT MIN(last) FROM coverage WHERE t IN ('SPY','BIL','AGG') HAVING COUNT(*)=3").fetchone()
+        archived_end=archived_end[0] if archived_end else None
         if archived_end is None or end>archived_end:
             # A completed calendar session is not yet proof the vendor has both actual prices.
             raw=bars(sess,BASE,end,"raw",end); adjusted=bars(sess,BASE,end,"all",end)

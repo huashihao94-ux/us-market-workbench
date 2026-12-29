@@ -1,0 +1,22 @@
+name: ETF targeted full author live UI acceptance
+on:
+  push:
+    branches: [research/etf-remaining-ui-acceptance-20261229]
+    paths: ['.github/workflows/etf-remaining-ui-once.yml']
+permissions:
+  contents: read
+jobs:
+  actual_https:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Actual deployed author filter and shared start verification
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: python scripts/test_etf_remaining_live.py

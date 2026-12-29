@@ -41,7 +41,7 @@ for(let o of $('pw').options)o.disabled=cut(o.value)<0;$('pw').value=year;
     s=replace(s,"m.mdd>=-+$('dd').value)","m.mdd>=-+$('dd').value-1e-9)")
     s=replace(s,"[[rows.length,'入图只数']","[[keys.length,'名录总数'],[keys.filter(t=>E[t].metrics[year]).length,'窗口有效数'],[rows.length,'入图只数']")
     s=replace(s,"<th>ETF / 类别</th><th>夏普</th><th>相关性</th><th>年化收益</th><th>最大回撤</th><th>成交额(百万)</th>","<th>ETF / 类别</th><th><button data-sort=sharpe>夏普</button></th><th><button data-sort=corr>相关性</button></th><th><button data-sort=cagr>年化收益</button></th><th><button data-sort=mdd>最大回撤</button></th><th><button data-sort=liq>成交额(百万)</button></th>")
-    s=replace(s,"function scatter(rows,b){let lo=","function scatter(rows,b){let pm=null;try{let i=cut(year),h=hold.filter(x=>x.w>0),w=h.map(x=>x.w/100),r=E[$('ref').value];if($('pw').value===year&&h.length&&sum(w)<=1+1e-10&&dates.length-i>=61&&r&&r.s0<=i&&h.every(x=>E[x.t].s0+(mode==='inverse'?60:0)<=i)){let a=simulate(dates,h.map(x=>E[x.t].p),w,i,$('reb').value,mode,+$('fee').value/10000),m=stats(a.nav,dates.slice(i),r.p.slice(i));if(Number.isFinite(m.sharpe)&&Number.isFinite(m.corr))pm=m}}catch(e){}let lo=")
+    s=replace(s,"function scatter(rows,b){let lo=","function scatter(rows,b){let pm=null;try{let i=cut(year),h=hold.filter(x=>x.w>0),w=h.map(x=>x.w/100),r=E[$('ref').value];if(h.length&&sum(w)<=1+1e-10&&dates.length-i>=61&&r&&r.s0<=i&&h.every(x=>E[x.t].s0+(mode==='inverse'?60:0)<=i)){let a=simulate(dates,h.map(x=>E[x.t].p),w,i,$('reb').value,mode,+$('fee').value/10000),m=stats(a.nav,dates.slice(i),r.p.slice(i));if(Number.isFinite(m.sharpe)&&Number.isFinite(m.corr))pm=m}}catch(e){}let lo=")
     s=replace(s,"...rows.map(x=>x.m.sharpe))-.1","...rows.map(x=>x.m.sharpe),pm?.sharpe??0)-.1")
     s=replace(s,"...rows.map(x=>x.m.sharpe),b.sharpe)+.1","...rows.map(x=>x.m.sharpe),b.sharpe,pm?.sharpe??0)+.1")
     s=replace(s,"h+='<text x=\"440\"","if(pm)h+=`<circle id=\"portfolioMarker\" cx=\"${X(pm.sharpe)}\" cy=\"${Y(pm.corr)}\" r=\"7\" stroke=\"#b27359\" stroke-width=\"2\" fill=\"white\"><title>当前组合（同窗口）</title></circle>`;h+='<text x=\"440\"")
@@ -79,6 +79,20 @@ def patch_us(s,pack):
     s=replace(s,'<button id="clear">清空</button>','<button id="clear">清空</button><button id="newCombo">新建组合</button>')
     s=replace(s,"$('clear').onclick=()=>{hold=[];auto=true;portfolio()};","$('clear').onclick=()=>{hold=[];auto=true;portfolio()};$('newCombo').onclick=()=>{hold=[];auto=true;$('pname').value='';portfolio()};")
     s=replace(s,"if(!n||!hold.length)return;saved[n]","if(!n||!hold.length||['__proto__','constructor','prototype'].includes(n))return;saved[n]")
+    # Author §9: explain automatic filters changed by exact search navigation.
+    s=replace(s,"function locate(t){if(!E[t].metrics[year])", "function locate(t){const old={year,liq:$('liq').value,dd:$('dd').value,cat:cats.has(E[t].category)};if(!E[t].metrics[year])")
+    s=replace(s,"$('search').value=t;detail(t)}$('search').oninput", """$('search').value=t;detail(t);let changes=[];if(old.year!==year)changes.push('窗口 '+old.year+'年 → '+year+'年');if(old.liq!==$('liq').value)changes.push('成交额门槛 '+old.liq+' → '+$('liq').value+' 百万美元');if(old.dd!==$('dd').value)changes.push('最大回撤上限取消');if(!old.cat)changes.push('已勾选类别 '+E[t].category);if(changes.length){const note=document.createElement('p');note.id='locateNote';note.textContent='搜索定位已调整：'+changes.join('；');$('detail').prepend(note)}}$('search').oninput""")
+    # Author §15: calculate on the overview window, do not clip valid portfolio points.
+    start=s.index("let pos=hold.filter(x=>x.w>0),i=cut(year);")
+    end=s.index("a+='<text x=",start)
+    marker=s[start:end]
+    pre=marker[:marker.index("if(Number.isFinite(m[0])")]
+    pre=pre.replace("let pos=", "let pm=null,pos=")
+    pre+="if(Number.isFinite(m[0])&&Number.isFinite(m[1]))pm=m}"
+    s=s[:start]+"""if(pm)a+=`<path id="portfolioMarker" d="M${X(pm[0])} ${Y(pm[1])-7}l7 7 -7 7 -7 -7z" fill="#e0a13d"><title>当前组合（全景窗口）</title></path>`;"""+s[end:]
+    s=replace(s,"function scatter(ts,b){let vals=", "function scatter(ts,b){"+pre+"let vals=")
+    s=replace(s,"...vals,b?.[0]??0)-.1","...vals,b?.[0]??0,pm?.[0]??0)-.1")
+    s=replace(s,"...vals,b?.[0]??0)+.1","...vals,b?.[0]??0,pm?.[0]??0)+.1")
     s=s.replace("etfdash.v1","etfdash.real.v1")
     return s
 

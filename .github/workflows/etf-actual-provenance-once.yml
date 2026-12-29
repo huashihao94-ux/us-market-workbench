@@ -1,0 +1,39 @@
+name: ETF actual authenticated source provenance audit
+on:
+  push:
+    branches: [research/etf-actual-provenance-20261229]
+    paths: ['.github/workflows/etf-actual-provenance-once.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {market: A, id: '18120572115', file: 'private-etf-history.enc'}
+          - {market: US, id: '18122480168', file: 'private-etf-us-history.enc'}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: pip install cryptography numpy pandas
+      - name: Authenticate archive and audit actual prices without vendor calls
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+          ARCHIVE_ID: ${{ matrix.id }}
+          ARCHIVE_FILE: ${{ matrix.file }}
+          MARKET: ${{ matrix.market }}
+        run: |
+          set -euo pipefail
+          umask 077
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARCHIVE_ID/zip" > "$RUNNER_TEMP/source.zip"
+          unzip -p "$RUNNER_TEMP/source.zip" "$ARCHIVE_FILE" > "$RUNNER_TEMP/source.enc"
+          python scripts/private_history_store.py decrypt "$RUNNER_TEMP/source.enc" "$RUNNER_TEMP/local.sqlite"
+          python scripts/test_etf_actual_provenance.py "$MARKET" "$RUNNER_TEMP/local.sqlite"
+      - if: always()
+        run: rm -f "$RUNNER_TEMP"/source.zip "$RUNNER_TEMP"/source.enc "$RUNNER_TEMP"/local.sqlite*

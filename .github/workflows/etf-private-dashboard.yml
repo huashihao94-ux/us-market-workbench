@@ -1,6 +1,12 @@
 name: ETF author private dashboard validation
 on:
   workflow_dispatch:
+  # A UI-only edits can be rendered against the current archive, without collection.
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/etf_render_private.py'
+      - 'scripts/test_etf_private_browser.py'
   workflow_run:
     workflows: ["ETF private history acquisition", "US ETF Alpaca private history", "US ETF Sharadar primary integration"]
     types: [completed]
@@ -9,11 +15,11 @@ permissions:
   contents: write
   actions: read
 concurrency:
-  group: etf-author-private-dashboard-${{ github.event.workflow_run.name || 'manual' }}
+  group: etf-author-private-dashboard-${{ github.event.workflow_run.name || (github.event_name == 'push' && 'ETF private history acquisition') || 'manual' }}
   cancel-in-progress: false
 jobs:
   render:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -42,11 +48,11 @@ jobs:
           p=pathlib.Path("etf-private-dashboard-"+e["SUFFIX"]+"-status.json")
           old=json.loads(p.read_text()) if p.exists() else {}
           w=source.get("authorWindows",{})
-          relevant=e["EVENT"]=="workflow_dispatch" or (e["MARKET"]=="A")==("ETF private history acquisition"==e["WORKFLOW"])
+          relevant=(e["EVENT"]=="workflow_dispatch" or (e["EVENT"]=="push" and e["MARKET"]=="A") or (e["EVENT"]=="workflow_run" and (e["MARKET"]=="A")==("ETF private history acquisition"==e["WORKFLOW"])))
           expected=(source.get("markets",{}).get("A",{}).get("latestExpectedSession") if e["MARKET"]=="A" else source.get("latestExpectedSession"))
           ready=bool(w.get("privatePackWritten") and source.get("archiveId") and expected and w.get("asof","").replace("-","")==expected.replace("-",""))
           changed=source.get("archiveId")!=old.get("sourceArchiveId") or not old.get("publicDashboardReady")
-          with open(e["GITHUB_OUTPUT"],"a") as f:f.write("run="+str(relevant and ready and (changed or e["EVENT"]=="workflow_dispatch")).lower()+"\n")
+          with open(e["GITHUB_OUTPUT"],"a") as f:f.write("run="+str(relevant and ready and (changed or e["EVENT"] in ("workflow_dispatch","push"))).lower()+"\n")
           PY
       - uses: actions/setup-python@v5
         if: steps.gate.outputs.run == 'true'

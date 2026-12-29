@@ -72,6 +72,10 @@ def merge_increment(old,raw,adj,start):
     out.update({d:(c,amt if amt is not None else old.get(d,(None,None,None))[1] if old.get(d,(None,None,None))[0]==c else None,adj[d]) for d,(c,amt) in raw.items()})
     return out
 
+def completed_sessions(calendar, now):
+    # Official calendar close (including half-days), plus one hour for SIP delivery.
+    return sorted({r['date'] for r in calendar if dt.datetime.combine(dt.date.fromisoformat(r['date']),dt.time.fromisoformat(r['close']),NY)+dt.timedelta(hours=1)<=now})
+
 def main():
     db=sqlite3.connect(ROOT/"etf-us-history.sqlite")
     db.executescript("""CREATE TABLE IF NOT EXISTS daily(t TEXT,d TEXT,close REAL,amount REAL,adj_close REAL,PRIMARY KEY(t,d));
@@ -93,11 +97,21 @@ CREATE TABLE IF NOT EXISTS author_turnover_checks(t TEXT PRIMARY KEY,day TEXT NO
         sess=requests.Session()
         sess.headers.update({"APCA-API-KEY-ID":key,"APCA-API-SECRET-KEY":secret})
         now=dt.datetime.now(NY)
-        end=(now.date() if now.hour>=20 else now.date()-dt.timedelta(days=1)).isoformat()
-        cal=get(sess,"https://paper-api.alpaca.markets/v2/calendar",{"start":START,"end":end})
-        dates=sorted({r["date"] for r in cal})
+        cal=get(sess,"https://paper-api.alpaca.markets/v2/calendar",{"start":START,"end":now.date().isoformat()})
+        dates=completed_sessions(cal,now)
         if len(dates)<2400:raise DataError("calendar_incomplete")
         end=dates[-1];date_set=set(dates)
+        archived_end=db.execute("SELECT MIN(last) FROM coverage WHERE t IN ('SPY','BIL','AGG') HAVING COUNT(*)=3").fetchone()
+        archived_end=archived_end[0] if archived_end else None
+        if archived_end is None or end>archived_end:
+            # A completed calendar session is not yet proof the vendor has both actual prices.
+            raw=bars(sess,BASE,end,"raw",end); adjusted=bars(sess,BASE,end,"all",end)
+            if not all(end in raw[t] and raw[t][end][1] is not None and end in adjusted[t] for t in BASE):
+                raise DataError("latest_session_source_not_ready")
+        elif os.getenv("GITHUB_EVENT_NAME")=="schedule":
+            print("US ETF no new session; no price acquisition",end,flush=True)
+            (ROOT/"etf-us-no-new-session").touch()
+            return
         # Refresh catalog from existing Tushare subscription; keep authenticated
         # prior catalog if transient provider outage, explicitly mark stale.
         try:
@@ -212,7 +226,11 @@ CREATE TABLE IF NOT EXISTS author_turnover_checks(t TEXT PRIMARY KEY,day TEXT NO
                 n+=1
             print("US groups processed:",i//BATCH+1,"symbols persisted this run:",n,flush=True)
             if time.monotonic()>DEADLINE:break
-    except Exception as e:rep["failure"]=safe(e)
+    except Exception as e:
+        rep["failure"]=safe(e)
+        if safe(e) =="latest_session_source_not_ready":
+            # Stop before publishing a replacement archive/status with an unverified date.
+            raise
     finally:
         rows=[r for r in db.execute("SELECT t,first,last,rows,state FROM coverage") if r[0] in syms]
         latest=dates[-1] if dates else None

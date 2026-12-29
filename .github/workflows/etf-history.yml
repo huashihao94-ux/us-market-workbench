@@ -2,7 +2,7 @@ name: ETF private history acquisition
 on:
   workflow_dispatch:
   schedule:
-    - cron: '42 12 * * 1-5'
+    - cron: '0 23 * * 1-5'
   push:
     branches: [main]
     paths:
@@ -19,6 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   acquire:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[ETF schedule-only]')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -53,13 +54,18 @@ jobs:
             python -c 'import json; d=json.load(open("etf-history-status.json")); assert sum(x.get("priceRows",0) for x in d.get("markets",{}).values())==0, "Previous history exists but archive is unavailable"'
           fi
       - name: Collect historical ETF records using existing secret
+        id: collect_data
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           ETF_BATCH_DAYS: '20'
-        run: python -u scripts/etf_history_collect.py
+        run: |
+          python -u scripts/etf_history_collect.py
+          if [ -f "$RUNNER_TEMP/etf-a-no-new-session" ]; then echo "unchanged=true" >> "$GITHUB_OUTPUT"; fi
       - name: Build actual author-defined ETF windows inside private archive
+        if: steps.collect_data.outputs.unchanged != 'true'
         run: python -u scripts/etf_author_windows.py A "$RUNNER_TEMP/etf-history.sqlite" "$RUNNER_TEMP/etf-history-status.json"
       - name: Encrypt private database before upload
+        if: steps.collect_data.outputs.unchanged != 'true'
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
@@ -67,6 +73,7 @@ jobs:
             python scripts/private_history_store.py encrypt "$RUNNER_TEMP/etf-history.sqlite" "$RUNNER_TEMP/private-etf-history.enc"
           fi
       - uses: actions/upload-artifact@v4
+        if: steps.collect_data.outputs.unchanged != 'true'
         id: archive
         with:
           name: private-etf-history
@@ -74,6 +81,7 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
       - name: Publish only coverage counts and dates
+        if: steps.collect_data.outputs.unchanged != 'true'
         env:
           ARCHIVE_ID: ${{ steps.archive.outputs.artifact-id }}
         run: |

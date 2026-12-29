@@ -129,6 +129,10 @@ def a_batch(start="20180801",limit=6000):
         db.execute("DELETE FROM calendar WHERE m='A'")
         db.executemany("INSERT INTO calendar VALUES(?,?)",[("A",d) for d in days])
     done={d for (d,) in db.execute("SELECT d FROM etf_batch_dates WHERE m='A'")}
+    if os.getenv("GITHUB_EVENT_NAME")=="schedule" and end in done:
+        print("A ETF no new session; no price acquisition",end,flush=True)
+        (root/"etf-a-no-new-session").touch()
+        raise SystemExit(0)
     pending=[d for d in reversed(days) if d not in done]
     # Verified sessions are retained. Provider corrections require explicit
     # evidence and a targeted repair, rather than repeated blind queries.

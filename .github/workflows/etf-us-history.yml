@@ -71,6 +71,7 @@ jobs:
             exit 1
           fi
       - name: Collect real US ETF history (read-only)
+        id: collect_data
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
@@ -79,9 +80,12 @@ jobs:
         run: |
           python -m py_compile scripts/etf_us_history_collect.py
           python -u scripts/etf_us_history_collect.py
+          if [ -f "$RUNNER_TEMP/etf-us-no-new-session" ]; then echo "unchanged=true" >> "$GITHUB_OUTPUT"; fi
       - name: Build actual author-defined ETF windows inside private archive
+        if: steps.collect_data.outputs.unchanged != 'true'
         run: python -u scripts/etf_author_windows.py US "$RUNNER_TEMP/etf-us-history.sqlite" "$RUNNER_TEMP/etf-us-history-status.json"
       - name: Authenticate and encrypt US database
+        if: steps.collect_data.outputs.unchanged != 'true'
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
@@ -89,6 +93,7 @@ jobs:
             python scripts/private_history_store.py encrypt "$RUNNER_TEMP/etf-us-history.sqlite" "$RUNNER_TEMP/private-etf-us-history.enc"
           fi
       - uses: actions/upload-artifact@v4
+        if: steps.collect_data.outputs.unchanged != 'true'
         id: archive
         with:
           name: private-etf-us-history
@@ -96,6 +101,7 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
       - name: Publish coverage metadata only
+        if: steps.collect_data.outputs.unchanged != 'true'
         env:
           ARCHIVE_ID: ${{ steps.archive.outputs.artifact-id }}
         run: |
@@ -126,6 +132,7 @@ jobs:
           done
           exit 1
       - name: Reject a zero-progress first acquisition
+        if: steps.collect_data.outputs.unchanged != 'true'
         run: python -c 'import json,os,pathlib; d=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"etf-us-history-status.json").read_text()); assert d["priceRows"]>0 and not d.get("failure"),d.get("failure","no actual data")'
       - name: Remove private plaintext
         if: always()

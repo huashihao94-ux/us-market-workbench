@@ -20,6 +20,7 @@
     "search",
     "portfolio_nav",
     "matching_window_portfolio_marker",
+    "overview_marker_independent_portfolio_window",
     "sortable_table",
     "fees",
     "inverse_preserves_budget",
@@ -40,11 +41,10 @@
   "asof": "2026-12-28",
   "sourceArchiveId": "18120572115",
   "artifactId": "18120572115",
-  "runId": "52464247687",
-  "checkedAt": "2026-12-29T06:26:29.767451+00:00",
+  "runId": "52479272589",
+  "checkedAt": "2026-12-29T08:12:39.003763+00:00",
   "localPrivateDashboardReady": true,
   "encryptedOnlineViewBrowserPassed": true,
-  "publicDashboardReady": true,
-  "fullAuthorUIAcceptance": false,
-  "liveBrowserVerified": true
+  "publicDashboardReady": false,
+  "fullAuthorUIAcceptance": false
 }

@@ -149,6 +149,12 @@ def a_batch(start="20180801",limit=6000):
     queue=list(dict.fromkeys(([end] if end not in done or end in need_base else [])+
         [d for d in recent if d>=recent_cut or d in need_base or retries.get(d,0)==0]+
         sorted(need_base)))
+    # A source push is an emergency/latest-session trigger, not a historical repair run.
+    # Scheduled and manually dispatched runs retain their existing maintenance queues.
+    latest_only=os.getenv("GITHUB_EVENT_NAME")=="push"
+    if latest_only:
+        queue=[d for d in queue if d==end]
+        print("A ETF push latest-session-only:",end,"queued",len(queue),flush=True)
     db.executescript("""
     CREATE TABLE IF NOT EXISTS etf_pending_factor(t TEXT,d TEXT,close REAL,amount REAL,PRIMARY KEY(t,d));
     CREATE TABLE IF NOT EXISTS etf_factor_cache(t TEXT,d TEXT,factor REAL,PRIMARY KEY(t,d));
@@ -166,7 +172,7 @@ def a_batch(start="20180801",limit=6000):
         WHERE EXISTS (SELECT 1 FROM catalog c WHERE c.m='A' AND c.t=p.t)
           AND (p.d>=? OR (p.t='512890.SH' AND p.d>=?))
         GROUP BY p.t ORDER BY COALESCE(MAX(r.attempted),''),COUNT(*) DESC LIMIT 100""",(recent_cut,base_cut)))
-    for code,_ in repair_queue:
+    for code,_ in ([] if latest_only else repair_queue):
         if time.monotonic()-started>550:break
         try:
             pages=[];seen=set();offset=0

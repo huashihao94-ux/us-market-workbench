@@ -1,10 +1,14 @@
 name: US ETF Alpaca private history
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '42 12 * * 2-6'
   push:
     branches: [main]
     paths:
+      - '.github/workflows/etf-us-history.yml'
       - 'scripts/etf_us_history_collect.py'
+      - 'scripts/test_etf_us_increment.py'
       # Shared engine changes are verified by ETF Sharadar integration, not by re-downloading Alpaca data.
 permissions:
   contents: write
@@ -24,6 +28,8 @@ jobs:
       - run: pip install 'requests>=2.31,<3' tushare six pandas cryptography
       - name: Verify author-window rules
         run: python scripts/test_etf_author_windows.py
+      - name: Verify incremental merge without vendor requests
+        run: python scripts/test_etf_us_increment.py
       - name: Restore latest authenticated US history
         env:
           GH_TOKEN: ${{ github.token }}

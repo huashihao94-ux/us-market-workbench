@@ -1,9 +1,12 @@
 name: ETF private history acquisition
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '42 12 * * 1-5'
   push:
     branches: [main]
     paths:
+      - '.github/workflows/etf-history.yml'
       - 'scripts/etf_history_collect.py'
       - 'scripts/etf_author_windows.py'
       - 'scripts/etf_us_classification.py'
@@ -52,7 +55,7 @@ jobs:
       - name: Collect historical ETF records using existing secret
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
-          ETF_BATCH_DAYS: '6000'
+          ETF_BATCH_DAYS: '20'
         run: python -u scripts/etf_history_collect.py
       - name: Build actual author-defined ETF windows inside private archive
         run: python -u scripts/etf_author_windows.py A "$RUNNER_TEMP/etf-history.sqlite" "$RUNNER_TEMP/etf-history-status.json"

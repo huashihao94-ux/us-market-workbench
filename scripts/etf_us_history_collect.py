@@ -56,6 +56,22 @@ def bars(s,syms,end,adj,start=START):
         seen.add(token);p["page_token"]=token
     return result
 
+def merge_increment(old,raw,adj,start):
+    """Preserve history; only rebase when all overlapping adjusted closes agree."""
+    if not old:return {d:(v[0],v[1],adj[d]) for d,v in raw.items()} if raw and set(raw)==set(adj) else None
+    overlap=[d for d in sorted(old) if d>=start]
+    if not overlap or not set(overlap).issubset(raw) or set(raw)!=set(adj):return None
+    ratios=[]
+    for d in overlap:
+        c,amt,p=old[d]
+        if not p or not positive(p) or not math.isclose(c,raw[d][0],rel_tol=1e-7,abs_tol=1e-7):return None
+        ratios.append(adj[d]/p)
+    ratio=ratios[-1]
+    if not all(math.isclose(x,ratio,rel_tol=1e-5,abs_tol=1e-8) for x in ratios):return None
+    out={d:(c,amt,p*ratio) for d,(c,amt,p) in old.items() if d<start}
+    out.update({d:(c,amt if amt is not None else old.get(d,(None,None,None))[1] if old.get(d,(None,None,None))[0]==c else None,adj[d]) for d,(c,amt) in raw.items()})
+    return out
+
 def main():
     db=sqlite3.connect(ROOT/"etf-us-history.sqlite")
     db.executescript("""CREATE TABLE IF NOT EXISTS daily(t TEXT,d TEXT,close REAL,amount REAL,adj_close REAL,PRIMARY KEY(t,d));
@@ -126,7 +142,11 @@ CREATE TABLE IF NOT EXISTS author_turnover_checks(t TEXT PRIMARY KEY,day TEXT NO
         rep.update(liquidityScopeProducts=len(scope),liquidityRefreshQueued=len(recent),liquidityRefreshAttempted=0)
         for j in range(0,len(recent),BATCH):
             group=recent[j:j+BATCH]
-            try: current=bars(sess,group,end,"raw",recent_start)
+            try:
+                starts={t:max(recent_start,(dt.date.fromisoformat(checked[t])-dt.timedelta(days=14)).isoformat()) if checked.get(t) else recent_start for t in group}
+                current={}
+                for st in sorted(set(starts.values())):
+                    current.update(bars(sess,[t for t in group if starts[t]==st],end,"raw",st))
             except Exception as e:
                 cat=safe(e);rep["errors"][cat]=rep["errors"].get(cat,0)+1
                 print("Author 91-day turnover request interrupted:",cat,flush=True);break
@@ -142,11 +162,10 @@ CREATE TABLE IF NOT EXISTS author_turnover_checks(t TEXT PRIMARY KEY,day TEXT NO
         liquidity=dict(db.execute("SELECT t,AVG(amount) FROM author_turnover WHERE d>? GROUP BY t",(recent_start,)))
         checked=dict(db.execute("SELECT t,day FROM author_turnover_checks"))
         scope=[t for t in scope if t in BASE or checked.get(t)==end and (liquidity.get(t) or 0)>=1000000]
-        stale_cut=(td-dt.timedelta(days=5)).isoformat()
-        todo=[t for t in scope if attempted.get(t)!=end and (t not in cov or not cov[t][0] or cov[t][0]<(end if t in BASE else stale_cut))]
+        todo=[t for t in scope if attempted.get(t)!=end and (t not in cov or not cov[t][0] or cov[t][0]<end)]
         todo.sort(key=lambda t:(t not in BASE,t in cov,cov.get(t,("",))[0] or "",t))
         repair_set=set()
-        rep.update(freshQueueProducts=len(todo),repairEligibleProducts=0,repairQueuedProducts=0,repairAttemptedProducts=0,turnoverRowsRecovered=0)
+        rep.update(freshQueueProducts=len(todo),repairEligibleProducts=0,repairQueuedProducts=0,repairAttemptedProducts=0,turnoverRowsRecovered=0,incrementalProducts=0,fullRefreshProducts=0)
         for i in range(0,min(len(todo),BATCH*GROUPS),BATCH):
             group=todo[i:i+BATCH]
             retrying=[t for t in group if t in repair_set]
@@ -155,41 +174,41 @@ CREATE TABLE IF NOT EXISTS author_turnover_checks(t TEXT PRIMARY KEY,day TEXT NO
                 with db:db.executemany("INSERT OR REPLACE INTO repair_attempts VALUES(?,?)",[(t,stamp) for t in retrying])
                 rep["repairAttemptedProducts"]+=len(retrying)
             try:
-                raw=bars(sess,group,end,"raw")
-                adj=bars(sess,group,end,"all")
+                starts={t:max(START,(dt.date.fromisoformat(cov[t][0])-dt.timedelta(days=14)).isoformat()) if t in cov and cov[t][0] else START for t in group}
+                raw={};adj={}
+                for st in sorted(set(starts.values())):
+                    sub=[t for t in group if starts[t]==st]
+                    raw.update(bars(sess,sub,end,"raw",st))
+                    adj.update(bars(sess,sub,end,"all",st))
             except Exception as e:
                 cat=safe(e);rep["errors"][cat]=rep["errors"].get(cat,0)+1
                 print("US batch interrupted:",cat,flush=True);break
             for t in group:
                 r,a=raw[t],adj[t]
-                old_values={d:(c,amount) for d,c,amount in db.execute("SELECT d,close,amount FROM daily WHERE t=?",(t,))}
-                old_dates=set(old_values)
+                old_values={d:(c,amount,p) for d,c,amount,p in db.execute("SELECT d,close,amount,adj_close FROM daily WHERE t=?",(t,))}
                 expected={d for d in dates if d>=max(START,syms[t])}
-                if not r or set(r)!=set(a) or not set(r).issubset(date_set) or not old_dates.issubset(r):
+                merged=merge_increment(old_values,r,a,starts[t])
+                full=starts[t]==START
+                if merged is None and not full:
+                    try:
+                        r=bars(sess,[t],end,"raw")[t];a=bars(sess,[t],end,"all")[t];full=True
+                    except Exception as e:
+                        cat=safe(e);rep["errors"][cat]=rep["errors"].get(cat,0)+1
+                        continue
+                if full:
+                    merged={d:(c,amount if amount is not None else old_values.get(d,(None,None,None))[1] if old_values.get(d,(None,None,None))[0]==c else None,a[d]) for d,(c,amount) in r.items()} if r and set(r)==set(a) and set(old_values).issubset(r) else None
+                if not merged or not set(merged).issubset(date_set) or not set(old_values).issubset(merged):
                     state="no_bars" if not r else "unmatched_or_regression"
                     rep["errors"][state]=rep["errors"].get(state,0)+1
-                    with db:db.execute("INSERT OR REPLACE INTO attempts VALUES(?,?,?)",(t,end,state))
                     continue
-                state="complete" if set(r)==expected else "gaps"
+                state="complete" if set(merged)==expected else "gaps"
                 with db:
-                    db.executemany("INSERT OR REPLACE INTO author_turnover VALUES(?,?,?)",[(t,d,v[1]) for d,v in r.items() if d>recent_start])
-
-                # Preserve an already authenticated turnover value if the new
-                # response omits it and the raw close is unchanged. Never infer
-                # missing amounts from adjacent dates or an adjusted price.
-                values=[]
-                for d in sorted(r):
-                    close,amount=r[d]
-                    if d in old_values:
-                        old_close,old_amount=old_values[d]
-                        if amount is None and old_amount is not None and close==old_close:amount=old_amount
-                        elif amount is not None and old_amount is None:rep["turnoverRowsRecovered"]+=1
-                    values.append((t,d,close,amount,a[d]))
-                with db:
-                    db.execute("DELETE FROM daily WHERE t=?",(t,))
-                    db.executemany("INSERT INTO daily VALUES(?,?,?,?,?)",values)
-                    db.execute("INSERT OR REPLACE INTO coverage VALUES(?,?,?,?,?,?)",(t,min(r),max(r),len(r),state,end))
-                    db.execute("INSERT OR REPLACE INTO attempts VALUES(?,?,?)",(t,end,state))
+                    db.executemany("INSERT OR REPLACE INTO author_turnover VALUES(?,?,?)",[(t,d,v[1]) for d,v in r.items() if d>recent_start and v[1] is not None])
+                    values=[(t,d,*v) for d,v in sorted(merged.items()) if old_values.get(d)!=v]
+                    db.executemany("INSERT OR REPLACE INTO daily VALUES(?,?,?,?,?)",values)
+                    db.execute("INSERT OR REPLACE INTO coverage VALUES(?,?,?,?,?,?)",(t,min(merged),max(merged),len(merged),state,end))
+                    if max(merged)==end:db.execute("INSERT OR REPLACE INTO attempts VALUES(?,?,?)",(t,end,state))
+                rep["fullRefreshProducts" if full else "incrementalProducts"]+=1
                 n+=1
             print("US groups processed:",i//BATCH+1,"symbols persisted this run:",n,flush=True)
             if time.monotonic()>DEADLINE:break

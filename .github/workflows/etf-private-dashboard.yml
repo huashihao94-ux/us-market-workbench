@@ -1,26 +1,19 @@
 name: ETF author private dashboard validation
 on:
   workflow_dispatch:
-  push:
+  workflow_run:
+    workflows: ["ETF private history acquisition", "US ETF Alpaca private history", "US ETF Sharadar primary integration"]
+    types: [completed]
     branches: [main]
-    paths:
-      - 'scripts/etf_render_private.py'
-      - 'scripts/test_etf_private_browser.py'
-      - 'scripts/etf_publish_encrypted_view.py'
-      - 'scripts/test_etf_encrypted_browser.py'
-      - 'scripts/test_etf_author_ledger.py'
-      - 'scripts/etf_author_ledger_expected.b64'
-      - 'etf-private-view.js'
-      - 'etf.html'
-      - '.github/workflows/etf-private-dashboard.yml'
 permissions:
   contents: write
   actions: read
 concurrency:
-  group: etf-author-private-dashboard
+  group: etf-author-private-dashboard-${{ github.event.workflow_run.name || 'manual' }}
   cancel-in-progress: false
 jobs:
   render:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -28,19 +21,47 @@ jobs:
           - {market: A, suffix: a, status: etf-history-status.json, archive: private-etf-history.enc}
           - {market: US, suffix: us, status: etf-us-history-status.json, archive: private-etf-us-history.enc}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Select changed market; never regenerate unchanged data
+        id: gate
+        env:
+          MARKET: ${{ matrix.market }}
+          SUFFIX: ${{ matrix.suffix }}
+          SOURCE_STATUS: ${{ matrix.status }}
+          EVENT: ${{ github.event_name }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+        run: |
+          python - <<'PY'
+          import os,json,pathlib
+          e=os.environ
+          source=json.load(open(e["SOURCE_STATUS"]))
+          p=pathlib.Path("etf-private-dashboard-"+e["SUFFIX"]+"-status.json")
+          old=json.loads(p.read_text()) if p.exists() else {}
+          w=source.get("authorWindows",{})
+          relevant=e["EVENT"]=="workflow_dispatch" or (e["MARKET"]=="A")==("ETF private history acquisition"==e["WORKFLOW"])
+          expected=(source.get("markets",{}).get("A",{}).get("latestExpectedSession") if e["MARKET"]=="A" else source.get("latestExpectedSession"))
+          ready=bool(w.get("privatePackWritten") and source.get("archiveId") and expected and w.get("asof","").replace("-","")==expected.replace("-",""))
+          changed=source.get("archiveId")!=old.get("sourceArchiveId") or not old.get("publicDashboardReady")
+          with open(e["GITHUB_OUTPUT"],"a") as f:f.write("run="+str(relevant and ready and (changed or e["EVENT"]=="workflow_dispatch")).lower()+"\n")
+          PY
       - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
         with:
           python-version: '3.11'
       - name: Install private render and browser test dependencies
+        if: steps.gate.outputs.run == 'true'
         run: |
           python -m pip install cryptography playwright
           python -m playwright install --with-deps chromium
       - name: Verify synthetic author appendix ledgers
+        if: steps.gate.outputs.run == 'true'
         run: python scripts/test_etf_author_ledger.py
       - name: Restore existing verified encrypted author data pack (no new acquisition)
+        if: steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
@@ -54,6 +75,7 @@ jobs:
           unzip -p "$RUNNER_TEMP/source.zip" "$SOURCE_ARCHIVE" > "$RUNNER_TEMP/source.enc"
           python scripts/private_history_store.py decrypt "$RUNNER_TEMP/source.enc" "$RUNNER_TEMP/local.sqlite"
       - name: Generate local HTML and verify author data in real browser
+        if: steps.gate.outputs.run == 'true'
         env:
           MARKET: ${{ matrix.market }}
         run: |
@@ -62,6 +84,7 @@ jobs:
           python scripts/etf_render_private.py "$MARKET" "$RUNNER_TEMP/local.sqlite" "$RUNNER_TEMP/local.html"
           python scripts/test_etf_private_browser.py "$MARKET" "$RUNNER_TEMP/local.html" "$RUNNER_TEMP/browser-status.json"
       - name: Encrypt verified dashboard for the existing workbench password
+        if: steps.gate.outputs.run == 'true'
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
           MARKET: ${{ matrix.market }}
@@ -72,21 +95,9 @@ jobs:
           python scripts/etf_publish_encrypted_view.py "$MARKET" "$RUNNER_TEMP/local.html" "$SOURCE_STATUS" "$RUNNER_TEMP/view.enc.json"
           asof=$(python -c 'import json,os;print(json.load(open(os.environ["SOURCE_STATUS"]))["authorWindows"]["asof"])')
           python scripts/test_etf_encrypted_browser.py "$MARKET" "$RUNNER_TEMP/view.enc.json" "$asof"
-      - name: Encrypt validated HTML and source data, never upload plaintext
-        env:
-          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-        run: python scripts/private_history_store.py encrypt "$RUNNER_TEMP/local.sqlite" "$RUNNER_TEMP/private-dashboard.enc"
-      - uses: actions/upload-artifact@v4
-        id: archive
-        with:
-          name: private-etf-dashboard-${{ matrix.suffix }}
-          path: ${{ runner.temp }}/private-dashboard.enc
-          retention-days: 30
-          if-no-files-found: error
-          compression-level: 0
       - name: Publish acceptance metadata and authenticated ciphertext only
+        if: steps.gate.outputs.run == 'true'
         env:
-          ARTIFACT_ID: ${{ steps.archive.outputs.artifact-id }}
           SOURCE_STATUS: ${{ matrix.status }}
           MARKET_SUFFIX: ${{ matrix.suffix }}
         run: |
@@ -96,7 +107,7 @@ jobs:
           d=json.load(open(os.environ["SOURCE_STATUS"]))
           p=pathlib.Path(os.environ["RUNNER_TEMP"])
           s=json.loads((p/"browser-status.json").read_text())
-          s.update(asof=d["authorWindows"]["asof"],sourceArchiveId=d["archiveId"],artifactId=os.environ["ARTIFACT_ID"],runId=os.environ["GITHUB_RUN_ID"],checkedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),localPrivateDashboardReady=True,encryptedOnlineViewBrowserPassed=True,publicDashboardReady=False,fullAuthorUIAcceptance=False)
+          s.update(asof=d["authorWindows"]["asof"],sourceArchiveId=d["archiveId"],artifactId=d["archiveId"],runId=os.environ["GITHUB_RUN_ID"],checkedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),localPrivateDashboardReady=True,encryptedOnlineViewBrowserPassed=True,publicDashboardReady=False,fullAuthorUIAcceptance=False)
           (p/"dashboard-status.json").write_text(json.dumps(s,ensure_ascii=False,indent=2))
           PY
           git config user.name 'github-actions[bot]'
@@ -114,6 +125,34 @@ jobs:
             if git diff --cached --quiet; then exit 0; fi
             git commit -m "Verify private ETF dashboard ${MARKET_SUFFIX} with real author-window data"
             if git push origin HEAD:main; then exit 0; fi
+          done
+          exit 1
+      - name: Verify actual deployed ETF page, then record public readiness
+        if: steps.gate.outputs.run == 'true'
+        env:
+          MARKET: ${{ matrix.market }}
+          MARKET_SUFFIX: ${{ matrix.suffix }}
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          python scripts/test_etf_live.py "$MARKET" "$RUNNER_TEMP/dashboard-status.json" "$RUNNER_TEMP/view.enc.json"
+          file="etf-private-dashboard-${MARKET_SUFFIX}-status.json"
+          for n in 1 2 3 4; do
+            git fetch origin main
+            git reset --hard origin/main
+            python - "$file" <<'PY'
+          import os,json,pathlib,sys
+          p=pathlib.Path(sys.argv[1]);d=json.loads(p.read_text())
+          assert str(d["runId"])==os.environ["GITHUB_RUN_ID"],"newer view already published"
+          d["publicDashboardReady"]=True
+          d["liveBrowserVerified"]=True
+          p.write_text(json.dumps(d,ensure_ascii=False,indent=2))
+          PY
+            git add "$file"
+            git diff --cached --quiet && exit 0
+            git commit -m "Verify deployed ETF dashboard ${MARKET_SUFFIX}"
+            git push origin HEAD:main && exit 0
+            sleep 3
           done
           exit 1
       - if: always()

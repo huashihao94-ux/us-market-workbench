@@ -40,6 +40,7 @@ jobs:
           SOURCE_STATUS: ${{ matrix.status }}
           EVENT: ${{ github.event_name }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
+          PUSH_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           python - <<'PY'
           import os,json,pathlib
@@ -48,7 +49,7 @@ jobs:
           p=pathlib.Path("etf-private-dashboard-"+e["SUFFIX"]+"-status.json")
           old=json.loads(p.read_text()) if p.exists() else {}
           w=source.get("authorWindows",{})
-          relevant=(e["EVENT"]=="workflow_dispatch" or e["EVENT"]=="push" or (e["EVENT"]=="workflow_run" and (e["MARKET"]=="A")==("ETF private history acquisition"==e["WORKFLOW"])))
+          relevant=(e["EVENT"]=="workflow_dispatch" or (e["EVENT"]=="push" and ("[ETF-A]" not in e["PUSH_MESSAGE"] or e["MARKET"]=="A")) or (e["EVENT"]=="workflow_run" and (e["MARKET"]=="A")==("ETF private history acquisition"==e["WORKFLOW"])))
           expected=(source.get("markets",{}).get("A",{}).get("latestExpectedSession") if e["MARKET"]=="A" else source.get("latestExpectedSession"))
           ready=bool(w.get("privatePackWritten") and source.get("archiveId") and expected and w.get("asof","").replace("-","")==expected.replace("-",""))
           market_status=source.get("markets",{}).get("A",{}) if e["MARKET"]=="A" else source

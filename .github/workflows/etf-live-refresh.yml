@@ -1,0 +1,29 @@
+name: ETF live refresh regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'etf-private-view.js'
+      - 'scripts/test_etf_refresh_live.py'
+permissions:
+  contents: read
+concurrency:
+  group: etf-live-refresh-regression
+  cancel-in-progress: false
+jobs:
+  actual_https:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Test actual deployed dual-market refresh
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: python scripts/test_etf_refresh_live.py

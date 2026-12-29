@@ -113,7 +113,16 @@ def main():
     with sqlite3.connect(a.db) as db:
         row=db.execute("SELECT asof,payload FROM author_etf_snapshot WHERE market=?",(a.market,)).fetchone()
         if not row:raise ValueError("author_pack_missing")
-        pack=json.loads(row[1]);html=render(a.template,a.market,pack)
+        pack=json.loads(row[1])
+        # §10: raw catalog index names are part of the searchable full roster.
+        # Enrich the rendered private pack directly from the authenticated archive;
+        # no vendor refresh is required to repair older snapshots.
+        if a.market=="A":
+            for code,raw_info in db.execute("SELECT t,info FROM catalog WHERE m='A'"):
+                if code in pack["etfs"]:
+                    info=json.loads(raw_info)
+                    pack["etfs"][code]["indexName"]=str(info.get("index_name") or "")
+        html=render(a.template,a.market,pack)
         a.output.write_text(html,encoding="utf-8")
         # The original SQLite holds the HTML until encryption. No public prices.
         with db:

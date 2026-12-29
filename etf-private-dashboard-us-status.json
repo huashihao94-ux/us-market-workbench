@@ -15,6 +15,8 @@
     "asset_classes_master_manual_all",
     "asset_classes_restore",
     "search",
+    "search_explains_changed_category",
+    "overview_portfolio_marker",
     "portfolio_nav",
     "rebalance",
     "static_inverse_weight_sum",
@@ -32,11 +34,10 @@
   "asof": "2026-12-28",
   "sourceArchiveId": "18122480168",
   "artifactId": "18122480168",
-  "runId": "52465919810",
-  "checkedAt": "2026-12-29T06:39:19.921753+00:00",
+  "runId": "52479272589",
+  "checkedAt": "2026-12-29T08:12:40.386928+00:00",
   "localPrivateDashboardReady": true,
   "encryptedOnlineViewBrowserPassed": true,
-  "publicDashboardReady": true,
-  "fullAuthorUIAcceptance": false,
-  "liveBrowserVerified": true
+  "publicDashboardReady": false,
+  "fullAuthorUIAcceptance": false
 }

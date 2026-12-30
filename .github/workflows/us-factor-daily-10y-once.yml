@@ -1,4 +1,4 @@
-name: One-time KOLD 4/6 percent marginal allocation study
+name: One-time 70 percent SPY and factor KOLD portfolio study
 on:
   push:
     branches: [research/us-factor-daily-10y-20261228]
@@ -35,7 +35,7 @@ jobs:
           }
           restore_input 49970196711 us-author-last-trade-replay private-factor-replay.enc prior.enc
           restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
-      - name: Exact original monthly base and KOLD overlay
+      - name: Exact original monthly base, SPY and KOLD allocation
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
@@ -43,7 +43,7 @@ jobs:
           umask 077
           export PYTHONPATH="$PWD/scripts"
           cat > "$RUNNER_TEMP/factor-10y/long.py" <<'PY'
-          import sys,pathlib,json,statistics,math
+          import sys,pathlib,json,math
           import duckdb
           import pandas_market_calendars as mcal
           from sharadar_private_read import restore,attach
@@ -51,7 +51,7 @@ jobs:
           root=pathlib.Path(sys.argv[1])
           restore(root/'prior.enc',root/'prior.json')
           prior=json.loads((root/'prior.json').read_text());(root/'prior.json').unlink()
-          original=prior['metrics']['triple'];curve=original['curve']
+          original=prior['metrics']['triple']; curve=original['curve']
           months=[x['month'] for x in curve]
           assert len(months)==312 and months[0]=='2000-07' and months[-1]=='2026-06'
           assert all(monthindex(b)==monthindex(a)+1 for a,b in zip(months,months[1:]))
@@ -59,75 +59,68 @@ jobs:
           base=[b/a-1 for a,b in zip(nav,nav[1:])]
           assert all(math.isfinite(x) and x>-1 for x in base)
           rf,rfstatus=monthly_rf(months)
-          assert rf is not None and len([m for m in months if m in rf])==312
+          assert rf is not None and all(m in rf for m in months)
           db=duckdb.connect();db.execute("SET memory_limit='2GB'");db.execute("SET threads=2");attach(db,root,'funds')
-          sessions=[d.strftime('%Y-%m-%d') for d in mcal.get_calendar('NYSE').schedule(start_date='2011-10-04',end_date='2026-06-30').index]
           ends={}
-          for day in sessions:ends[day[:7]]=day
-          rows=db.execute("""SELECT date,min(try_cast(closeadj AS DOUBLE)) FROM funds
-            WHERE ticker='KOLD' AND date BETWEEN '2011-10-04' AND '2026-06-30'
-            GROUP BY date HAVING count(*)=1""").fetchall()
-          prices={d:float(p) for d,p in rows if p is not None and math.isfinite(float(p)) and float(p)>0}
-          required=[ends[m] for m in months if m>='2011-10']
-          missing=[d for d in required if d not in prices]
-          assert not missing, 'KOLD month-end prices incomplete'
-          assert min(prices)>='2011-10-04' and min(prices)<='2011-10-31'
+          for d in mcal.get_calendar('NYSE').schedule(start_date='2000-06-01',end_date='2026-06-30').index:
+              day=d.strftime('%Y-%m-%d');ends[day[:7]]=day
+          prices={'SPY':{},'KOLD':{}}
+          for t,d,p in db.execute("""SELECT ticker,date,min(try_cast(closeadj AS DOUBLE)) FROM funds
+           WHERE ticker IN ('SPY','KOLD') AND date BETWEEN '2000-06-01' AND '2026-06-30'
+           GROUP BY ticker,date HAVING count(*)=1""").fetchall():
+              if p is not None and math.isfinite(float(p)) and float(p)>0:prices[t][str(d)]=float(p)
+          allm=['2000-06']+months
+          assert all(ends[m] in prices['SPY'] for m in allm)
+          assert all(ends[m] in prices['KOLD'] for m in months if m>='2011-10')
+          spy=[prices['SPY'][ends[b]]/prices['SPY'][ends[a]]-1 for a,b in zip(allm,allm[1:])]
+          targets=sorted(set([i/200 for i in range(61)]+[.006,.009,.012,.018,.021]))
           fee=.0005
-          def rebalance(eq,hedge,target,fee):
-              total=eq+hedge;after=total
+          def rebalance(vals,w):
+              total=sum(vals);after=total
               for _ in range(12):
-                  after=total-fee*(abs((1-target)*after-eq)+abs(target*after-hedge))
-              assert total>=after>0
-              return (1-target)*after,target*after,total-after
-          def overlay_for(target):
-              eq=1.;hedge=0.;prev=1.;overlay=[];count=0;buys=0;sells=0;fee_total=0.;previous_etf=None
-              for m,r in zip(months,base):
-                  eq*=1+r
+                  after=total-fee*sum(abs(wi*after-vi) for wi,vi in zip(w,vals))
+              assert total>=after>0 and abs(sum(w)-1)<1e-9
+              return [wi*after for wi in w]
+          def simulate(w):
+              vals=[.7,.3,0.];prev=1.;out=[];prevp=None
+              for j,(m,s,f) in enumerate(zip(months,spy,base)):
+                  vals[0]*=1+s;vals[1]*=1+f
                   if m>='2011-10':
-                      p=prices[ends[m]]
-                      if previous_etf is not None:hedge*=p/previous_etf
-                      previous_etf=p
-                      if m!=months[-1]:
-                          old_h=hedge
-                          eq,hedge,cost=rebalance(eq,hedge,target,fee)
-                          fee_total+=cost;count+=1
-                          if hedge>old_h:buys+=1
-                          elif hedge<old_h:sells+=1
-                  total=eq+hedge
-                  overlay.append(total/prev-1);prev=total
-                  if m<'2011-10':assert abs(total-nav[months.index(m)+1])<1e-8
-              return overlay,{'rebalances':count,'buys':buys,'sells':sells,'feeTotalInitialNavUnits':fee_total}
-          def summarize(ms,b,o):
-              rows=[{'month':m,'returns':{'base':r,'overlay':x}} for m,r,x in zip(ms,b,o)]
-              out=metrics(rows,['base','overlay'],rf)
-              for k,a in out.items():
-                  peak=1.;peakmonth='start';dd=0.;worst=('start','start')
-                  for item in a.pop('curve'):
-                      n=item['nav'];m=item['month']
-                      if n>peak:peak=n;peakmonth=m
-                      if n/peak-1<dd:dd=n/peak-1;worst=(peakmonth,m)
-                  a['peakMonth'],a['troughMonth']=worst
+                      p=prices['KOLD'][ends[m]]
+                      if prevp is not None: vals[2]*=p/prevp
+                      prevp=p
+                  if j<len(months)-1:
+                      k=w if m>='2011-10' else 0.
+                      vals=rebalance(vals,[.7,.3-k,k])
+                  total=sum(vals);out.append(total/prev-1);prev=total
               return out
+          def summarize(ms,rs):
+              a=metrics([{'month':m,'returns':{'p':r}} for m,r in zip(ms,rs)],['p'],rf)['p']
+              peak=1.;peakm='start';worst=['start','start'];dd=0.
+              for x in a.pop('curve'):
+                  n=x['nav'];m=x['month']
+                  if n>peak:peak=n;peakm=m
+                  if n/peak-1<dd:dd=n/peak-1;worst=[peakm,m]
+              a['peakMonth'],a['troughMonth']=worst
+              return a
+          orig=summarize(months,base)
+          for key in ('cagr','maxDrawdown','sharpe'):
+              assert abs(orig[key]-original[key])<1e-9
           i=months.index('2011-11')
-          results={}
-          for target in (.04,.06):
-              overlay,meta=overlay_for(target)
-              full=summarize(months,base,overlay)
-              for key in ('cagr','maxDrawdown','sharpe'):
-                  assert abs(full['base'][key]-original[key])<1e-9, 'original baseline mismatch'
-              post=summarize(months[i:],base[i:],overlay[i:])
-              results[str(int(target*100))]={'full':full,'sinceFirstAllocation':{'start':'2011-11','end':months[-1],'months':len(months)-i,**post},**meta}
-          out={'stage':'long_kold_weight_result','start':months[0],'end':months[-1],'months':len(months),'results':results,'firstRebalance':ends['2011-10'],'koldRequiredMonthEnds':len(required),'koldVerifiedMonthEnds':len(required)-len(missing),'originalBaselineReconciled':True,'rf':rfstatus,'note':'Original monthly NAV, before base trading costs; overlay expenses 5bp each side. KOLD first month-end after inception 2011-10-04. Monthly endpoint drawdown, not daily MDD.'}
-          pathlib.Path('long-kold-summary.json').write_text(json.dumps(out,allow_nan=False))
-          print(json.dumps(out,allow_nan=False),flush=True)
+          result={'start':months[0],'end':months[-1],'months':len(months),'postStart':months[i],'postMonths':len(months)-i,'factorBaseline':orig,'SPY':{'full':summarize(months,spy),'post':summarize(months[i:],spy[i:])},'results':{},'note':'70% SPY, residual three-factor/KOLD. Monthly outer rebalance, 5bp per side. KOLD from October 2011 rebalance only, before then 30% factors. Existing factor base gross before internal trading cost. Actual adjusted ETF prices and no fabricated pre-inception history. No DCA; targets are whole-account allocations.'}
+          for w in targets:
+              r=simulate(w)
+              result['results'][f'{100*w:g}']={'full':summarize(months,r),'post':summarize(months[i:],r[i:])}
+          pathlib.Path('long-allocation-summary.json').write_text(json.dumps(result,allow_nan=False))
+          print(json.dumps({'stage':'complete','months':len(months),'scenarios':len(targets),'0':result['results']['0'],'1.5':result['results']['1.5'],'5':result['results']['5']},allow_nan=False),flush=True)
           PY
           python -m py_compile "$RUNNER_TEMP/factor-10y/long.py"
           python -u "$RUNNER_TEMP/factor-10y/long.py" "$RUNNER_TEMP/factor-10y"
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: long-kold-summary
-          path: long-kold-summary.json
+          name: long-allocation-summary
+          path: long-allocation-summary.json
           if-no-files-found: error
       - if: always()
         run: rm -rf "$RUNNER_TEMP/factor-10y"
@@ -163,7 +156,7 @@ jobs:
           restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
           restore_input 49108154412 sharadar-encrypted-tickers tickers.enc tickers.enc
           restore_input 49108154412 sharadar-encrypted-actions actions.enc actions.enc
-      - name: Daily baseline and independent two-percent overlays
+      - name: Same-date SPY plus factors and KOLD allocation
         env:
           WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
         run: |
@@ -242,9 +235,9 @@ jobs:
                   if pos(p):prices[t][d]=float(p)
               update_status={'source':'unchanged archived daily prices through 2026-12-11; no repeat of incomplete tail retrieval'}
               # Original adjusted ETF history: a valid observation is unique, finite and positive.
-              etf_prices={'KOLD':{}}
+              etf_prices={'SPY':{},'KOLD':{}}
               for t,d,p in db.execute("""SELECT ticker,date,min(try_cast(closeadj AS DOUBLE))
-                FROM funds WHERE ticker='KOLD' AND date BETWEEN ? AND ?
+                FROM funds WHERE ticker IN ('SPY','KOLD') AND date BETWEEN ? AND ?
                 GROUP BY ticker,date HAVING count(*)=1""",[START,END]).fetchall():
                   if pos(p):etf_prices[t][d]=float(p)
               report({'stage':'etf_coverage','etfs':{t:{'dates':len(q),'first':min(q) if q else None,'last':max(q) if q else None} for t,q in etf_prices.items()}})
@@ -347,16 +340,33 @@ jobs:
               result['overlay']={'complete':bool(ds and ds[-1]==END and ds==[d for d in expected if START<=d<=END]),'commonSessions':len(ds),'start':ds[0] if ds else None,'end':ds[-1] if ds else None,'expectedSessions':result['expectedSessions'],'baseline':stats(net[:common_n],ds),'baselineGross':stats(gross[:common_n],ds),'strategies':{},'author':{'baseline':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'RWM':{'annualized':.1842,'maxDrawdown':-.1527,'sharpe':1.460},'KOLD':{'annualized':.1931,'maxDrawdown':-.1572,'sharpe':1.490}},'note':'same-date fee-adjusted base with 2% separately, month-end target, 5bp each side overlay, actual day count, fixed 2% risk-free; PDF growth base internal fees not disclosed; missing dates are not imputed'}
               assert common_n==2505 and ds[0]=='2016-12-23' and ds[-1]=='2026-12-11'
               assert abs(result['overlay']['baseline']['annualized']-.17831335924448166)<1e-10
-              for target in (.04,.06):
-                  values=[etf_prices['KOLD'][day] for day in ds]
-                  curve,meta=simulate_overlay(net[:common_n],values,ds,monthends,target=target)
-                  result['overlay']['strategies'][str(int(target*100))]={'metrics':stats(curve,ds),**meta}
-              result['overlay']['intendedFullWindowEnd']='2026-12-24'
-              result['overlay']['expectedFullWindowSessions']=2514
-              result['overlay']['completeOriginalWindow']=False
-              report({'stage':'overlay_result',**result['overlay']})
-              report(result)
-              pathlib.Path('ten-year-daily-status.json').write_text(json.dumps(result,allow_nan=False))
+              # Three sleeves: SPY fixed 70%, KOLD weight is a share of whole portfolio.
+              def combo(base,spy,kold,ds,ends,target,fee=.0005):
+                  weights=[.7,.3-target,target]; vals=weights.copy();curve=[1.];fees=0.
+                  assert all(x>=0 for x in weights) and abs(sum(weights)-1)<1e-10
+                  for k in range(1,len(ds)):
+                      vals=[v*s[k]/s[k-1] for v,s in zip(vals,[spy,base,kold])]
+                      total=sum(vals)
+                      if ds[k] in ends and k<len(ds)-1:
+                          after=total
+                          for _ in range(12):
+                              after=total-fee*sum(abs(w*after-v) for w,v in zip(weights,vals))
+                          assert total>=after>0
+                          fees+=total-after
+                          vals=[w*after for w in weights]
+                      curve.append(sum(vals))
+                  return curve,fees
+              spy=[etf_prices['SPY'][day] for day in ds]
+              kold=[etf_prices['KOLD'][day] for day in ds]
+              const,_=combo([1,1,1],[1,1,1],[1,1,1],['a','b','c'],{'b'},.015)
+              assert all(abs(n-1)<1e-10 for n in const)
+              targets=sorted(set([i/200 for i in range(61)]+[.006,.009,.012,.018,.021]))
+              out={'start':ds[0],'end':ds[-1],'sessions':len(ds),'expectedOriginalSessions':2514,'SPY':stats(spy,ds),'factor':stats(net[:common_n],ds),'results':{},'note':'70% SPY, remainder three-factor/KOLD; gross target weights, base fee-adjusted, outer monthly rebalance 5bp per side, no DCA; fixed 2% risk-free on daily Sharpe as previous comparison; observed common window only.'}
+              for t in targets:
+                  cv,fee=combo(net[:common_n],spy,kold,ds,monthends,t)
+                  out['results'][f'{100*t:g}']={'metrics':stats(cv,ds),'feeInInitialNAVUnits':fee}
+              pathlib.Path('daily-allocation-summary.json').write_text(json.dumps(out,allow_nan=False))
+              report({'stage':'allocation_complete','sessions':len(ds),'scenarios':len(targets),'0':out['results']['0'],'1.5':out['results']['1.5'],'5':out['results']['5']})
           if __name__=='__main__':
               try:main()
               except Exception as e:
@@ -367,8 +377,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: kold-weight-daily-summary
-          path: ten-year-daily-status.json
+          name: daily-allocation-summary
+          path: daily-allocation-summary.json
           if-no-files-found: error
       - if: always()
         run: rm -rf "$RUNNER_TEMP/factor-10y"

@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '0 23 * * 1-5'
+    # Backup away from the congested top of the hour; same-session guard skips acquisition.
+    - cron: '23 23 * * 1-5'
   push:
     branches: [main]
     paths:

@@ -1,4 +1,4 @@
-name: One-time 70 percent SPY and factor KOLD portfolio study
+name: One-time SPY-factor-KOLD since inception daily comparison
 on:
   push:
     branches: [research/us-factor-daily-10y-20261228]
@@ -7,124 +7,6 @@ permissions:
   contents: read
   actions: read
 jobs:
-  long_monthly:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install 'duckdb>=1.3,<2' cryptography pandas_market_calendars
-      - name: Restore privately authenticated source archives and existing monthly results
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          umask 077
-          root="$RUNNER_TEMP/factor-10y"
-          mkdir -p "$root"
-          restore_input() {
-            local run="$1" name="$2" member="$3" dest="$4" id
-            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion' | grep -Fx success
-            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
-            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
-            unzip -p "$root/input.zip" "$member" > "$root/$dest"
-            test -s "$root/$dest"
-            rm "$root/input.zip"
-          }
-          restore_input 49970196711 us-author-last-trade-replay private-factor-replay.enc prior.enc
-          restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
-      - name: Exact original monthly base, SPY and KOLD allocation
-        env:
-          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
-        run: |
-          set -euo pipefail
-          umask 077
-          export PYTHONPATH="$PWD/scripts"
-          cat > "$RUNNER_TEMP/factor-10y/long.py" <<'PY'
-          import sys,pathlib,json,math
-          import duckdb
-          import pandas_market_calendars as mcal
-          from sharadar_private_read import restore,attach
-          from sharadar_factor_replay import metrics,monthly_rf,monthindex
-          root=pathlib.Path(sys.argv[1])
-          restore(root/'prior.enc',root/'prior.json')
-          prior=json.loads((root/'prior.json').read_text());(root/'prior.json').unlink()
-          original=prior['metrics']['triple']; curve=original['curve']
-          months=[x['month'] for x in curve]
-          assert len(months)==312 and months[0]=='2000-07' and months[-1]=='2026-06'
-          assert all(monthindex(b)==monthindex(a)+1 for a,b in zip(months,months[1:]))
-          nav=[1.]+[float(x['nav']) for x in curve]
-          base=[b/a-1 for a,b in zip(nav,nav[1:])]
-          assert all(math.isfinite(x) and x>-1 for x in base)
-          rf,rfstatus=monthly_rf(months)
-          assert rf is not None and all(m in rf for m in months)
-          db=duckdb.connect();db.execute("SET memory_limit='2GB'");db.execute("SET threads=2");attach(db,root,'funds')
-          ends={}
-          for d in mcal.get_calendar('NYSE').schedule(start_date='2000-06-01',end_date='2026-06-30').index:
-              day=d.strftime('%Y-%m-%d');ends[day[:7]]=day
-          prices={'SPY':{},'KOLD':{}}
-          for t,d,p in db.execute("""SELECT ticker,date,min(try_cast(closeadj AS DOUBLE)) FROM funds
-           WHERE ticker IN ('SPY','KOLD') AND date BETWEEN '2000-06-01' AND '2026-06-30'
-           GROUP BY ticker,date HAVING count(*)=1""").fetchall():
-              if p is not None and math.isfinite(float(p)) and float(p)>0:prices[t][str(d)]=float(p)
-          allm=['2000-06']+months
-          assert all(ends[m] in prices['SPY'] for m in allm)
-          assert all(ends[m] in prices['KOLD'] for m in months if m>='2011-10')
-          spy=[prices['SPY'][ends[b]]/prices['SPY'][ends[a]]-1 for a,b in zip(allm,allm[1:])]
-          targets=sorted(set([i/200 for i in range(61)]+[.006,.009,.012,.018,.021]))
-          fee=.0005
-          def rebalance(vals,w):
-              total=sum(vals);after=total
-              for _ in range(12):
-                  after=total-fee*sum(abs(wi*after-vi) for wi,vi in zip(w,vals))
-              assert total>=after>0 and abs(sum(w)-1)<1e-9
-              return [wi*after for wi in w]
-          def simulate(w):
-              vals=[.7,.3,0.];prev=1.;out=[];prevp=None
-              for j,(m,s,f) in enumerate(zip(months,spy,base)):
-                  vals[0]*=1+s;vals[1]*=1+f
-                  if m>='2011-10':
-                      p=prices['KOLD'][ends[m]]
-                      if prevp is not None: vals[2]*=p/prevp
-                      prevp=p
-                  if j<len(months)-1:
-                      k=w if m>='2011-10' else 0.
-                      vals=rebalance(vals,[.7,.3-k,k])
-                  total=sum(vals);out.append(total/prev-1);prev=total
-              return out
-          def summarize(ms,rs):
-              a=metrics([{'month':m,'returns':{'p':r}} for m,r in zip(ms,rs)],['p'],rf)['p']
-              peak=1.;peakm='start';worst=['start','start'];dd=0.
-              for x in a.pop('curve'):
-                  n=x['nav'];m=x['month']
-                  if n>peak:peak=n;peakm=m
-                  if n/peak-1<dd:dd=n/peak-1;worst=[peakm,m]
-              a['peakMonth'],a['troughMonth']=worst
-              return a
-          orig=summarize(months,base)
-          for key in ('cagr','maxDrawdown','sharpe'):
-              assert abs(orig[key]-original[key])<1e-9
-          i=months.index('2011-11')
-          result={'start':months[0],'end':months[-1],'months':len(months),'postStart':months[i],'postMonths':len(months)-i,'factorBaseline':orig,'SPY':{'full':summarize(months,spy),'post':summarize(months[i:],spy[i:])},'results':{},'note':'70% SPY, residual three-factor/KOLD. Monthly outer rebalance, 5bp per side. KOLD from October 2011 rebalance only, before then 30% factors. Existing factor base gross before internal trading cost. Actual adjusted ETF prices and no fabricated pre-inception history. No DCA; targets are whole-account allocations.'}
-          for w in targets:
-              r=simulate(w)
-              result['results'][f'{100*w:g}']={'full':summarize(months,r),'post':summarize(months[i:],r[i:])}
-          pathlib.Path('long-allocation-summary.json').write_text(json.dumps(result,allow_nan=False))
-          print(json.dumps({'stage':'complete','months':len(months),'scenarios':len(targets),'0':result['results']['0'],'1.5':result['results']['1.5'],'5':result['results']['5']},allow_nan=False),flush=True)
-          PY
-          python -m py_compile "$RUNNER_TEMP/factor-10y/long.py"
-          python -u "$RUNNER_TEMP/factor-10y/long.py" "$RUNNER_TEMP/factor-10y"
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: long-allocation-summary
-          path: long-allocation-summary.json
-          if-no-files-found: error
-      - if: always()
-        run: rm -rf "$RUNNER_TEMP/factor-10y"
-
   recent_daily:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -168,18 +50,19 @@ jobs:
           import pandas_market_calendars as mcal
           import duckdb
           from sharadar_private_read import restore,attach
-          from sharadar_factor_replay import select,monthindex,author_last_trade_return
-          START='2016-12-23'; END='2026-12-11'
+          from sharadar_factor_replay import select,monthindex,author_last_trade_return,monthly_rf
+          START='2011-10-31'; END='2026-06-30'
           root=pathlib.Path(sys.argv[1])
           def report(obj): print(json.dumps(obj,ensure_ascii=False,allow_nan=False),flush=True)
+          daily_rf={}
           def stats(vals,dates):
               if len(vals)<2:return None
               daily=[b/a-1 for a,b in zip(vals,vals[1:])]
-              excess=[v-.02/252 for v in daily]
+              excess=[v-daily_rf[d] for v,d in zip(daily,dates[1:])] if all(d in daily_rf for d in dates[1:]) else []
               peak=vals[0];dd=0.
               for v in vals: peak=max(peak,v);dd=min(dd,v/peak-1)
               years=(dt.date.fromisoformat(dates[-1])-dt.date.fromisoformat(dates[0])).days/365.25
-              return {'start':dates[0],'end':dates[-1],'sessions':len(vals),'annualized':(vals[-1]/vals[0])**(1/years)-1,'maxDrawdown':dd,'sharpe':statistics.mean(excess)/statistics.stdev(daily)*math.sqrt(252) if len(daily)>1 and statistics.stdev(daily)>0 else None}
+              return {'start':dates[0],'end':dates[-1],'sessions':len(vals),'annualized':(vals[-1]/vals[0])**(1/years)-1,'maxDrawdown':dd,'sharpe':statistics.mean(excess)/statistics.stdev(excess)*math.sqrt(252) if len(excess)>1 and statistics.stdev(excess)>0 else None}
           def query(table,params):
               key=os.environ.get('SHARADAR_API_KEY','').strip()
               if not key: return [],'no_key'
@@ -200,13 +83,19 @@ jobs:
               db=duckdb.connect();db.execute("SET memory_limit='3GB'");db.execute("SET threads=2");db.execute("SET temp_directory='"+str(root/'spill').replace("'","''")+"'")
               p=str(root/'joined.parquet').replace("'","''");db.execute(f"CREATE VIEW joined AS SELECT * FROM read_parquet('{p}')")
               for table in ('stocks','funds','tickers','actions'):attach(db,root,table)
-              expected=[d.strftime('%Y-%m-%d') for d in mcal.get_calendar('NYSE').schedule(start_date='2016-11-01',end_date=END).index]
+              expected=[d.strftime('%Y-%m-%d') for d in mcal.get_calendar('NYSE').schedule(start_date='2011-10-01',end_date=END).index]
               monthdays=collections.defaultdict(list)
               for d in expected:monthdays[d[:7]].append(d)
+              rf,rfstatus=monthly_rf(sorted(m for m in monthdays if '2011-11'<=m<='2026-06'))
+              if rf is not None:
+                  for m,days in monthdays.items():
+                      if m in rf and '2011-11'<=m<='2026-06':
+                          v=(1+rf[m])**(1/len(days))-1
+                          daily_rf.update({d:v for d in days})
               report({'stage':'archive_ready','stocksLatest':db.execute('SELECT max(date) FROM stocks').fetchone()[0],'joinedLatest':db.execute('SELECT max(date) FROM joined').fetchone()[0],'spyLatest':db.execute("SELECT max(date) FROM funds WHERE ticker='SPY'").fetchone()[0]})
               history={(t,monthindex(m)):float(v) for t,m,v in db.execute("SELECT ticker,month,adj FROM joined").fetchall() if pos(v)}
               picks={}; allids=set(); selection_gaps=[]
-              for m,asof in db.execute("SELECT DISTINCT month,date FROM joined WHERE month BETWEEN '2016-11' AND '2026-11' ORDER BY month").fetchall():
+              for m,asof in db.execute("SELECT DISTINCT month,date FROM joined WHERE month BETWEEN '2011-10' AND '2026-05' ORDER BY month").fetchall():
                   # A truncated monthly archive is not a valid signal.
                   if m not in monthdays or asof!=monthdays[m][-1]:selection_gaps.append(m);continue
                   c=db.execute('SELECT * FROM joined WHERE month=?',[m]); cols=[x[0] for x in c.description]
@@ -229,11 +118,11 @@ jobs:
               prices=collections.defaultdict(dict)
               for t,d,p in db.execute("""SELECT s.ticker,s.date,min(try_cast(s.closeadj AS DOUBLE))
               FROM stocks s JOIN execution_identity i ON s.ticker=i.ticker
-              WHERE i.id IN (SELECT unnest(?)) AND s.date BETWEEN '2016-11-01' AND '2026-12-24'
+              WHERE i.id IN (SELECT unnest(?)) AND s.date BETWEEN '2011-10-31' AND '2026-06-30'
                 AND try_cast(s.date AS DATE) BETWEEN i.first_date AND i.last_date
               GROUP BY s.ticker,s.date HAVING count(*)=1""",[sorted(allids)]).fetchall():
                   if pos(p):prices[t][d]=float(p)
-              update_status={'source':'unchanged archived daily prices through 2026-12-11; no repeat of incomplete tail retrieval'}
+              update_status={'source':'unchanged archived daily prices, inception through 2026-06-30; no new downloads from data vendor'}
               # Original adjusted ETF history: a valid observation is unique, finite and positive.
               etf_prices={'SPY':{},'KOLD':{}}
               for t,d,p in db.execute("""SELECT ticker,date,min(try_cast(closeadj AS DOUBLE))
@@ -241,30 +130,14 @@ jobs:
                 GROUP BY ticker,date HAVING count(*)=1""",[START,END]).fetchall():
                   if pos(p):etf_prices[t][d]=float(p)
               report({'stage':'etf_coverage','etfs':{t:{'dates':len(q),'first':min(q) if q else None,'last':max(q) if q else None} for t,q in etf_prices.items()}})
-              gross=[];net=[];dates=[];missing=[];units_prev=None; nav=1.;fee_nav=1.;month_checks=[]
+              gross=[1.];net=[1.];dates=[START];missing=[];units_prev=None; nav=1.;fee_nav=1.;month_checks=[]
               # Independently revalue unchanged monthly selections at every expected exchange session.
               # For an author-certified terminal quote, retain its final research mark, no actual cash settlement claimed.
               for mo,ds in sorted(monthdays.items()):
-                  if mo<'2016-12' or mo>'2026-12':continue
+                  if mo<'2011-11' or mo>'2026-06':continue
                   y,m=map(int,mo.split('-'));sm=f'{y-1 if m==1 else y:04d}-{12 if m==1 else m-1:02d}'
                   if sm not in picks:missing.append({'month':mo,'reason':'missing_signal'});break
                   a,w=picks[sm]; days=[a]+ds; end=days[-1]
-                  if mo=='2026-12':
-                      lengths=[]
-                      for (t,i),weight in w.items():
-                          best=0
-                          for alias in aliases[i]:
-                              n=0
-                              for d in days:
-                                  if d not in prices[alias]:break
-                                  n+=1
-                              best=max(best,n)
-                          lengths.append(best)
-                      prefix=min(lengths)
-                      if prefix<len(days):
-                          missing.append({'month':mo,'reason':'recent_daily_source_incomplete','remainingSessions':len(days)-prefix})
-                          if prefix<=1:break
-                          days=days[:prefix];end=days[-1]
                   book={};fail=collections.Counter()
                   # use complete consistent same-class daily series, never mix levels.
                   for (t,i),weight in w.items():
@@ -290,15 +163,10 @@ jobs:
                   if fail:
                       missing.append({'month':mo,'missingPositions':sum(fail.values()),'reasons':dict(fail)});break
                   rel=[sum(weight*series[j] for weight,series in book.values()) for j in range(len(days))]
-                  if mo=='2016-12':
-                      offset=days.index(START);base=rel[offset]
-                      dates.append(START);gross.append(1.);net.append(1.)
-                  else:
-                      offset=0;base=1.
-                      if units_prev is not None:
-                          # turnover between combined overlapping positions, per-side 5bp.
-                          turnover=sum(abs(w.get(k,0.)-units_prev.get(k,0.)) for k in set(w)|set(units_prev))
-                          fee_nav*=1-0.0005*turnover
+                  offset=0;base=1.
+                  if units_prev is not None:
+                      turnover=sum(abs(w.get(k,0.)-units_prev.get(k,0.)) for k in set(w)|set(units_prev))
+                      fee_nav*=1-0.0005*turnover
                   for j in range(offset+1,len(days)):
                       dates.append(days[j]);gross.append(nav*rel[j]/base);net.append(fee_nav*rel[j]/base)
                   nav=gross[-1];fee_nav=net[-1]
@@ -337,9 +205,13 @@ jobs:
                   common_n+=1
               ds=dates[:common_n]
               monthends={d[-1] for m,d in monthdays.items() if d and m<END[:7]}
-              result['overlay']={'complete':bool(ds and ds[-1]==END and ds==[d for d in expected if START<=d<=END]),'commonSessions':len(ds),'start':ds[0] if ds else None,'end':ds[-1] if ds else None,'expectedSessions':result['expectedSessions'],'baseline':stats(net[:common_n],ds),'baselineGross':stats(gross[:common_n],ds),'strategies':{},'author':{'baseline':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'RWM':{'annualized':.1842,'maxDrawdown':-.1527,'sharpe':1.460},'KOLD':{'annualized':.1931,'maxDrawdown':-.1572,'sharpe':1.490}},'note':'same-date fee-adjusted base with 2% separately, month-end target, 5bp each side overlay, actual day count, fixed 2% risk-free; PDF growth base internal fees not disclosed; missing dates are not imputed'}
-              assert common_n==2505 and ds[0]=='2016-12-23' and ds[-1]=='2026-12-11'
-              assert abs(result['overlay']['baseline']['annualized']-.17831335924448166)<1e-10
+              result['overlay']={'complete':bool(ds and ds[-1]==END and ds==[d for d in expected if START<=d<=END]),'commonSessions':len(ds),'start':ds[0] if ds else None,'end':ds[-1] if ds else None,'expectedSessions':result['expectedSessions'],'baseline':stats(net[:common_n],ds),'baselineGross':stats(gross[:common_n],ds),'strategies':{},'author':{'baseline':{'annualized':.1897,'maxDrawdown':-.1646,'sharpe':1.443},'RWM':{'annualized':.1842,'maxDrawdown':-.1527,'sharpe':1.460},'KOLD':{'annualized':.1931,'maxDrawdown':-.1572,'sharpe':1.490}},'note':'same-date fee-adjusted base with 2% separately, month-end target, 5bp each side overlay, actual day count, official monthly RF compounded to equivalent trading-day RF; PDF growth base internal fees not disclosed; missing dates are not imputed'}
+              if common_n<2:
+                  report({'stage':'daily_unavailable','missing':missing,'priceCoverage':common_n})
+                  raise ValueError('no reproducible daily interval')
+              full_dates=[d for d in expected if START<=d<=END]
+              assert ds==full_dates[:len(ds)] and ds[0]==START
+              report({'stage':'daily_coverage','full':ds==full_dates,'covered':len(ds),'expected':len(full_dates),'last':ds[-1],'missing':missing,'rf':rfstatus})
               # Three sleeves: SPY fixed 70%, KOLD weight is a share of whole portfolio.
               def combo(base,spy,kold,ds,ends,target,fee=.0005):
                   weights=[.7,.3-target,target]; vals=weights.copy();curve=[1.];fees=0.
@@ -361,11 +233,11 @@ jobs:
               const,_=combo([1,1,1],[1,1,1],[1,1,1],['a','b','c'],{'b'},.015)
               assert all(abs(n-1)<1e-10 for n in const)
               targets=sorted(set([i/200 for i in range(61)]+[.006,.009,.012,.018,.021]))
-              out={'start':ds[0],'end':ds[-1],'sessions':len(ds),'expectedOriginalSessions':2514,'SPY':stats(spy,ds),'factor':stats(net[:common_n],ds),'results':{},'note':'70% SPY, remainder three-factor/KOLD; gross target weights, base fee-adjusted, outer monthly rebalance 5bp per side, no DCA; fixed 2% risk-free on daily Sharpe as previous comparison; observed common window only.'}
+              out={'start':ds[0],'end':ds[-1],'sessions':len(ds),'expectedOriginalSessions':len(full_dates),'completeInceptionWindow':ds==full_dates,'missing':missing,'rfStatus':rfstatus,'SPY':stats(spy,ds),'factor':stats(net[:common_n],ds),'results':{},'note':'70% SPY, remainder three-factor/KOLD; gross target weights, base fee-adjusted, outer monthly rebalance 5bp per side, no DCA; Actual official monthly RF matched to the trading days by compounding; daily Sharpe uses excess-return stdev, withheld if missing RF. No implied full coverage when a daily price is missing.'}
               for t in targets:
                   cv,fee=combo(net[:common_n],spy,kold,ds,monthends,t)
                   out['results'][f'{100*t:g}']={'metrics':stats(cv,ds),'feeInInitialNAVUnits':fee}
-              pathlib.Path('daily-allocation-summary.json').write_text(json.dumps(out,allow_nan=False))
+              pathlib.Path('inception-daily-allocation-summary.json').write_text(json.dumps(out,allow_nan=False))
               report({'stage':'allocation_complete','sessions':len(ds),'scenarios':len(targets),'0':out['results']['0'],'1.5':out['results']['1.5'],'5':out['results']['5']})
           if __name__=='__main__':
               try:main()
@@ -377,8 +249,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: daily-allocation-summary
-          path: daily-allocation-summary.json
+          name: inception-daily-allocation-summary
+          path: inception-daily-allocation-summary.json
           if-no-files-found: error
       - if: always()
         run: rm -rf "$RUNNER_TEMP/factor-10y"

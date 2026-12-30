@@ -1,4 +1,4 @@
-name: One-time SPY-factor-KOLD since inception daily comparison
+name: One-time original factor and KOLD inception daily control
 on:
   push:
     branches: [research/us-factor-daily-10y-20261228]
@@ -214,7 +214,7 @@ jobs:
               report({'stage':'daily_coverage','full':ds==full_dates,'covered':len(ds),'expected':len(full_dates),'last':ds[-1],'missing':missing,'rf':rfstatus})
               # Three sleeves: SPY fixed 70%, KOLD weight is a share of whole portfolio.
               def combo(base,spy,kold,ds,ends,target,fee=.0005):
-                  weights=[.7,.3-target,target]; vals=weights.copy();curve=[1.];fees=0.
+                  weights=[0.,1-target,target]; vals=weights.copy();curve=[1.];fees=0.
                   assert all(x>=0 for x in weights) and abs(sum(weights)-1)<1e-10
                   for k in range(1,len(ds)):
                       vals=[v*s[k]/s[k-1] for v,s in zip(vals,[spy,base,kold])]
@@ -232,12 +232,12 @@ jobs:
               kold=[etf_prices['KOLD'][day] for day in ds]
               const,_=combo([1,1,1],[1,1,1],[1,1,1],['a','b','c'],{'b'},.015)
               assert all(abs(n-1)<1e-10 for n in const)
-              targets=sorted(set([i/200 for i in range(61)]+[.006,.009,.012,.018,.021]))
-              out={'start':ds[0],'end':ds[-1],'sessions':len(ds),'expectedOriginalSessions':len(full_dates),'completeInceptionWindow':ds==full_dates,'missing':missing,'rfStatus':rfstatus,'SPY':stats(spy,ds),'factor':stats(net[:common_n],ds),'results':{},'note':'70% SPY, remainder three-factor/KOLD; gross target weights, base fee-adjusted, outer monthly rebalance 5bp per side, no DCA; Actual official monthly RF matched to the trading days by compounding; daily Sharpe uses excess-return stdev, withheld if missing RF. No implied full coverage when a daily price is missing.'}
+              targets=[0.,.015,.02,.03,.05,.065,.07,.10]
+              out={'start':ds[0],'end':ds[-1],'sessions':len(ds),'expectedOriginalSessions':len(full_dates),'completeInceptionWindow':ds==full_dates,'missing':missing,'rfStatus':rfstatus,'SPY':stats(spy,ds),'factor':stats(net[:common_n],ds),'results':{},'note':'Original 100% factor/KOLD sleeve, no SPY; target weights, base fee-adjusted, outer monthly rebalance 5bp per side, no DCA; Actual official monthly RF matched to the trading days by compounding; daily Sharpe uses excess-return stdev, withheld if missing RF. No implied full coverage when a daily price is missing.'}
               for t in targets:
                   cv,fee=combo(net[:common_n],spy,kold,ds,monthends,t)
                   out['results'][f'{100*t:g}']={'metrics':stats(cv,ds),'feeInInitialNAVUnits':fee}
-              pathlib.Path('inception-daily-allocation-summary.json').write_text(json.dumps(out,allow_nan=False))
+              pathlib.Path('original-inception-daily-summary.json').write_text(json.dumps(out,allow_nan=False))
               report({'stage':'allocation_complete','sessions':len(ds),'scenarios':len(targets),'0':out['results']['0'],'1.5':out['results']['1.5'],'5':out['results']['5']})
           if __name__=='__main__':
               try:main()
@@ -249,8 +249,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: inception-daily-allocation-summary
-          path: inception-daily-allocation-summary.json
+          name: original-inception-daily-summary
+          path: original-inception-daily-summary.json
           if-no-files-found: error
       - if: always()
         run: rm -rf "$RUNNER_TEMP/factor-10y"

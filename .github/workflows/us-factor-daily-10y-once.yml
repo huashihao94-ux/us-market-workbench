@@ -1,4 +1,4 @@
-name: One-time original factor and KOLD inception daily control
+name: One-time full SPY-factor-KOLD allocation grid
 on:
   push:
     branches: [research/us-factor-daily-10y-20261228]
@@ -212,33 +212,53 @@ jobs:
               full_dates=[d for d in expected if START<=d<=END]
               assert ds==full_dates[:len(ds)] and ds[0]==START
               report({'stage':'daily_coverage','full':ds==full_dates,'covered':len(ds),'expected':len(full_dates),'last':ds[-1],'missing':missing,'rf':rfstatus})
-              # Three sleeves: SPY fixed 70%, KOLD weight is a share of whole portfolio.
-              def combo(base,spy,kold,ds,ends,target,fee=.0005):
-                  weights=[0.,1-target,target]; vals=weights.copy();curve=[1.];fees=0.
-                  assert all(x>=0 for x in weights) and abs(sum(weights)-1)<1e-10
-                  for k in range(1,len(ds)):
-                      vals=[v*s[k]/s[k-1] for v,s in zip(vals,[spy,base,kold])]
-                      total=sum(vals)
-                      if ds[k] in ends and k<len(ds)-1:
-                          after=total
+              # Whole-account allocation grid; no short positions or borrowing.
+              # Return series are the exact same verified daily archive and prior fee-adjusted base.
+              import numpy as np
+              assert ds==full_dates and len(ds)==3686 and rfstatus['matchedMonths']==176 and all(day in daily_rf for day in ds[1:])
+              spy=np.array([etf_prices['SPY'][day] for day in ds],dtype=float)
+              factor=np.array(net[:common_n],dtype=float)
+              kold=np.array([etf_prices['KOLD'][day] for day in ds],dtype=float)
+              levels=np.stack([spy,factor,kold],axis=1)
+              weights_pct=np.array([(s,100-s-k/2,k/2) for s in range(101) for k in range(2*(100-s)+1)],dtype=float)
+              weights=weights_pct/100.
+              assert len(weights)==10201 and np.all(weights>=0) and np.allclose(weights.sum(axis=1),1)
+              def grid(dates,series,W,ends,rf,fee=.0005):
+                  vals=W.copy();prev=np.ones(len(W));peak=prev.copy();dd=np.zeros(len(W))
+                  sx=np.zeros(len(W));sx2=np.zeros(len(W));n=len(dates)-1
+                  for j in range(1,len(dates)):
+                      vals*=series[j]/series[j-1]
+                      total=vals.sum(axis=1)
+                      if dates[j] in ends and j<len(dates)-1:
+                          after=total.copy()
                           for _ in range(12):
-                              after=total-fee*sum(abs(w*after-v) for w,v in zip(weights,vals))
-                          assert total>=after>0
-                          fees+=total-after
-                          vals=[w*after for w in weights]
-                      curve.append(sum(vals))
-                  return curve,fees
-              spy=[etf_prices['SPY'][day] for day in ds]
-              kold=[etf_prices['KOLD'][day] for day in ds]
-              const,_=combo([1,1,1],[1,1,1],[1,1,1],['a','b','c'],{'b'},.015)
-              assert all(abs(n-1)<1e-10 for n in const)
-              targets=[0.,.015,.02,.03,.05,.065,.07,.10]
-              out={'start':ds[0],'end':ds[-1],'sessions':len(ds),'expectedOriginalSessions':len(full_dates),'completeInceptionWindow':ds==full_dates,'missing':missing,'rfStatus':rfstatus,'SPY':stats(spy,ds),'factor':stats(net[:common_n],ds),'results':{},'note':'Original 100% factor/KOLD sleeve, no SPY; target weights, base fee-adjusted, outer monthly rebalance 5bp per side, no DCA; Actual official monthly RF matched to the trading days by compounding; daily Sharpe uses excess-return stdev, withheld if missing RF. No implied full coverage when a daily price is missing.'}
-              for t in targets:
-                  cv,fee=combo(net[:common_n],spy,kold,ds,monthends,t)
-                  out['results'][f'{100*t:g}']={'metrics':stats(cv,ds),'feeInInitialNAVUnits':fee}
-              pathlib.Path('original-inception-daily-summary.json').write_text(json.dumps(out,allow_nan=False))
-              report({'stage':'allocation_complete','sessions':len(ds),'scenarios':len(targets),'0':out['results']['0'],'1.5':out['results']['1.5'],'5':out['results']['5']})
+                              after=total-fee*np.abs(W*after[:,None]-vals).sum(axis=1)
+                          assert np.all(total+1e-12>=after) and np.all(after>0)
+                          vals=W*after[:,None]
+                      nav=vals.sum(axis=1)
+                      dr=nav/prev-1
+                      ex=dr-rf[dates[j]]
+                      sx+=ex;sx2+=ex*ex
+                      peak=np.maximum(peak,nav);dd=np.minimum(dd,nav/peak-1)
+                      prev=nav
+                  years=(dt.date.fromisoformat(dates[-1])-dt.date.fromisoformat(dates[0])).days/365.25
+                  excess_sd=np.sqrt(np.maximum((sx2-sx*sx/n)/(n-1),0))
+                  sharpe=np.divide(sx/n,excess_sd,out=np.zeros_like(sx),where=excess_sd>0)*math.sqrt(252)
+                  return np.stack([prev**(1/years)-1,dd,sharpe],axis=1)
+              allstats=grid(ds,levels,weights,monthends,daily_rf)
+              # Reconcile existing independently computed portfolios, not a new baseline test.
+              for w,known in [([70,25,5],[.174262,-.333985,.9786]),([0,95,5],[.21354,-.39075,1.101]),([100,0,0],[.149497,-.336998,.827261])]:
+                  ix=np.where(np.all(weights_pct==w,axis=1))[0]
+                  assert len(ix)==1 and np.allclose(allstats[ix[0]],known,atol=.001,rtol=0)
+              cut=ds.index('2018-12-31')
+              early=grid(ds[:cut+1],levels[:cut+1],weights,monthends,daily_rf)
+              late=grid(ds[cut:],levels[cut:],weights,monthends,daily_rf)
+              # Use only summary metrics and target allocations; do not upload source prices, stock picks or daily NAV.
+              rows=np.concatenate([weights_pct,allstats,early,late],axis=1)
+              out={'start':ds[0],'end':ds[-1],'sessions':len(ds),'matchedRFMonths':rfstatus['matchedMonths'],'n':len(rows),'columns':['SPYpct','factorPct','KOLDpct','cagr','mdd','sharpe','earlyCagr','earlyMdd','earlySharpe','lateCagr','lateMdd','lateSharpe'],'earlyEnd':ds[cut],'lateStart':ds[cut],'note':'Long-only whole-account weight grid: SPY 1 percentage point, KOLD half percentage point, factors residual; all three assets use monthly outer rebalance, 5bp per side; factor base fee adjusted; official monthly RF compounded to daily; fixed full allocation, not staged DCA. Early/late windows separately started, no prediction of optimal future weights.','rows':rows.round(10).tolist()}
+              pathlib.Path('joint-allocation-grid-summary.json').write_text(json.dumps(out,allow_nan=False,separators=(',',':')))
+              ii=[int(np.argmax(allstats[:,m])) for m in range(3)]
+              report({'stage':'joint_grid_complete','n':len(rows),'sessions':len(ds),'bestCAGR':rows[ii[0]].tolist(),'bestMDD':rows[ii[1]].tolist(),'bestSharpe':rows[ii[2]].tolist()})
           if __name__=='__main__':
               try:main()
               except Exception as e:
@@ -249,8 +269,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: original-inception-daily-summary
-          path: original-inception-daily-summary.json
+          name: joint-allocation-grid-summary
+          path: joint-allocation-grid-summary.json
           if-no-files-found: error
       - if: always()
         run: rm -rf "$RUNNER_TEMP/factor-10y"

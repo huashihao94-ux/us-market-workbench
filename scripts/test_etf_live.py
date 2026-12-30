@@ -28,6 +28,8 @@ def main():
         frame=page.frame_locator("#"+("af" if a.market=="A" else "uf"))
         frame.locator("#scatter svg").wait_for(timeout=90000)
         assert frame.locator("html").evaluate("(el)=>D.synthetic!==true && Object.keys(D.etfs).length>0 && D.asof") == expected
+        assert page.locator("#etfDate"+a.market).inner_text()==expected
+        assert "当前真实数据" in page.locator("#etfDateNote"+a.market).inner_text()
         browser.close()
     print("PASS: live HTTPS ciphertext matches publication; authenticated actual data and chart",a.market,expected)
 if __name__=="__main__":main()

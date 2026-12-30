@@ -1,0 +1,28 @@
+name: ETF published market dates verification
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'etf.html'
+      - 'etf-private-view.js'
+      - 'scripts/test_etf_date_header.py'
+      - '.github/workflows/etf-date-header.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: node --check etf-private-view.js
+      - name: Check live published and authenticated dates
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: python scripts/test_etf_date_header.py

@@ -1,41 +1,41 @@
 {
   "state": "archive_acquired_not_author_window_validated",
   "source": "Sharadar SFP (verified price primary); Alpaca SIP fallback and verified raw turnover",
-  "checkedAt": "2026-12-30T00:08:04.727348+00:00",
+  "checkedAt": "2026-12-31T03:19:32.680321+00:00",
   "rawDataPublished": false,
-  "dashboardReady": true,
+  "dashboardReady": false,
   "ordersSubmitted": false,
   "errors": {},
   "catalogState": "fresh",
   "liquidityScopeProducts": 2160,
   "liquidityRefreshQueued": 2160,
   "liquidityRefreshAttempted": 2160,
-  "freshQueueProducts": 1426,
+  "freshQueueProducts": 1428,
   "repairEligibleProducts": 0,
   "repairQueuedProducts": 0,
   "repairAttemptedProducts": 0,
   "turnoverRowsRecovered": 0,
-  "incrementalProducts": 1397,
-  "fullRefreshProducts": 29,
-  "archivePriceRows": 5326139,
-  "activeCatalogPriceRows": 5304037,
-  "missingTurnoverRows": 149943,
-  "expectedProducts": 4063,
-  "collectedProducts": 4043,
-  "completeCalendarProducts": 960,
-  "productsThroughLatest": 1426,
-  "priceRows": 5326139,
-  "latestExpectedSession": "2026-12-29",
-  "calendarSessions": 2763,
-  "newlyPersistedProducts": 1426,
+  "incrementalProducts": 1331,
+  "fullRefreshProducts": 97,
+  "archivePriceRows": 5327608,
+  "activeCatalogPriceRows": 5305134,
+  "missingTurnoverRows": 143590,
+  "expectedProducts": 4067,
+  "collectedProducts": 4042,
+  "completeCalendarProducts": 958,
+  "productsThroughLatest": 1428,
+  "priceRows": 5327608,
+  "latestExpectedSession": "2026-12-30",
+  "calendarSessions": 2764,
+  "newlyPersistedProducts": 1428,
   "historyStart": "2016-01-01",
   "benchmarks": [
     {
       "code": "SPY",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-29",
-        "rows": 2763,
+        "last": "2026-12-30",
+        "rows": 2764,
         "state": "complete"
       }
     },
@@ -43,8 +43,8 @@
       "code": "BIL",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-29",
-        "rows": 2763,
+        "last": "2026-12-30",
+        "rows": 2764,
         "state": "complete"
       }
     },
@@ -52,17 +52,17 @@
       "code": "AGG",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-29",
-        "rows": 2763,
+        "last": "2026-12-30",
+        "rows": 2764,
         "state": "complete"
       }
     }
   ],
   "authorLiquidityChecksAtLatest": 2160,
-  "authorTurnoverRowsRecent": 136246,
+  "authorTurnoverRowsRecent": 136242,
   "authorRecentLiquidityAudit": {
-    "asof": "2026-12-29",
-    "exclusiveStart": "2026-09-29",
+    "asof": "2026-12-30",
+    "exclusiveStart": "2026-09-30",
     "currentCatalogProductsChecked": 2160,
     "actualRawRows": 136017,
     "validTurnoverRows": 136017,
@@ -74,17 +74,17 @@
   "authorWindows": {
     "ruleVersion": "2026-12-09",
     "market": "US",
-    "asof": "2026-12-29",
-    "catalogProducts": 4063,
-    "scopeProducts": 1426,
+    "asof": "2026-12-30",
+    "catalogProducts": 4067,
+    "scopeProducts": 1428,
     "windowProducts": {
-      "3": 1424,
-      "5": 1157,
-      "10": 852
+      "3": 1426,
+      "5": 1161,
+      "10": 853
     },
     "windowRejected": {
-      "10:start_or_jump": 573,
-      "5:start_or_jump": 268,
+      "10:start_or_jump": 574,
+      "5:start_or_jump": 266,
       "3:statistics": 1,
       "5:statistics": 1,
       "10:statistics": 1,
@@ -129,10 +129,10 @@
       "rawDataPublished": false
     },
     "recentLiquidityChecked": 2160,
-    "classificationProducts": 1424,
+    "classificationProducts": 1426,
     "cashFallbackWeeks": 492,
     "privatePackWritten": true,
-    "dashboardReady": true
+    "dashboardReady": false
   },
-  "archiveId": "18194449466"
+  "archiveId": "18299174278"
 }

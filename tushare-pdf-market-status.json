@@ -19,7 +19,7 @@
       ]
     }
   },
-  "industryCoverage": 0.9997130793225238,
+  "industryCoverage": 0.9997984960583212,
   "industryLatestCoverage": 1.0,
   "industrySeries": 31,
   "industryMedian": -1.4783315999491815,
@@ -30,50 +30,40 @@
     "verifiedSuspensionMarketCap": 1
   },
   "industrySupplementLookup": {
-    "officialSourceFailure": "ReadTimeout"
+    "officialArchiveVerified": true,
+    "officialArchiveSHA256": "7cf486a6e6de70b2d014f5b17c4dff8afeb0eebb6731dcbacb3de8b2700b70a7",
+    "officialRows": 11803,
+    "officialStocks": 5161,
+    "officialSourceCutoff": "20220929",
+    "officialFilledObservations": 816
   },
-  "industryMissingObservations": 2741,
-  "industryMissingStockCount": 1150,
+  "industryMissingObservations": 1925,
+  "industryMissingStockCount": 607,
   "industryAmbiguousObservations": 0,
   "industryGapLargestCounts": [
     970,
     229,
     29,
-    29,
-    29,
-    29,
-    15,
-    15,
     14,
-    14
+    14,
+    13,
+    7,
+    3,
+    3,
+    3
   ],
   "industryDateCoverage": {
-    "daysBelow995": 7,
+    "daysBelow995": 6,
     "worstDates": [
       {
         "date": "2021-07-29",
-        "known": 3417,
+        "known": 3737,
         "eligible": 3957
-      },
-      {
-        "date": "2022-07-28",
-        "known": 4200,
-        "eligible": 4433
-      },
-      {
-        "date": "2019-07-23",
-        "known": 3323,
-        "eligible": 3422
       },
       {
         "date": "2024-07-29",
         "known": 4812,
         "eligible": 4929
-      },
-      {
-        "date": "2018-07-12",
-        "known": 3132,
-        "eligible": 3198
       },
       {
         "date": "2023-07-03",
@@ -86,9 +76,19 @@
         "eligible": 4939
       },
       {
-        "date": "2018-06-15",
-        "known": 3105,
-        "eligible": 3120
+        "date": "2019-07-23",
+        "known": 3380,
+        "eligible": 3422
+      },
+      {
+        "date": "2018-07-12",
+        "known": 3177,
+        "eligible": 3198
+      },
+      {
+        "date": "2022-07-28",
+        "known": 4420,
+        "eligible": 4433
       },
       {
         "date": "2025-08-08",
@@ -96,9 +96,14 @@
         "eligible": 4930
       },
       {
-        "date": "2017-12-08",
-        "known": 2883,
-        "eligible": 2889
+        "date": "2018-04-19",
+        "known": 3045,
+        "eligible": 3050
+      },
+      {
+        "date": "2018-06-15",
+        "known": 3115,
+        "eligible": 3120
       }
     ]
   },
@@ -292,7 +297,7 @@
   },
   "industryLocalCoverageIdentifiable": false,
   "industryOverallThresholdMet": true,
-  "generatedAt": "2026-12-31T04:31:37.877408+08:00",
+  "generatedAt": "2026-12-31T17:56:54.625504+08:00",
   "state": "partial_pdf_model",
   "moduleAcceptance": {
     "marketAggregates": [

@@ -11,11 +11,9 @@
     },
     "star50": {
       "expectedMonths": 73,
-      "verifiedMonths": 72,
-      "missingMonths": [
-        "2026-12"
-      ],
-      "rows": 3600,
+      "verifiedMonths": 73,
+      "missingMonths": [],
+      "rows": 3650,
       "source": "Tushare index_weight monthly observations; not effective-date membership"
     }
   },
@@ -270,14 +268,13 @@
     }
   },
   "listing": {
-    "L": 5585,
+    "L": 5587,
     "D": 347,
     "P": 0
   },
-  "generatedAt": "2026-12-31T04:15:08.190914+08:00",
+  "generatedAt": "2027-01-01T02:40:36.897053+08:00",
   "issues": [
-    "chinext100 2026-12: No monthly observations",
-    "star50 2026-12: No monthly observations"
+    "chinext100 2026-12: No monthly observations"
   ],
   "officialEffectiveDatesVerified": false,
   "industryCoverageByTradingDayVerified": false,

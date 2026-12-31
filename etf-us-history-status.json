@@ -3,7 +3,7 @@
   "source": "Sharadar SFP (verified price primary); Alpaca SIP fallback and verified raw turnover",
   "checkedAt": "2026-12-31T03:19:32.680321+00:00",
   "rawDataPublished": false,
-  "dashboardReady": false,
+  "dashboardReady": true,
   "ordersSubmitted": false,
   "errors": {},
   "catalogState": "fresh",
@@ -132,7 +132,7 @@
     "classificationProducts": 1426,
     "cashFallbackWeeks": 492,
     "privatePackWritten": true,
-    "dashboardReady": false
+    "dashboardReady": true
   },
   "archiveId": "18299174278"
 }

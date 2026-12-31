@@ -45,14 +45,13 @@
     "new_combination",
     "no_browser_script_errors"
   ],
-  "asof": "2026-12-29",
-  "sourceArchiveId": "18147294487",
-  "artifactId": "18147294487",
-  "runId": "52531626155",
-  "checkedAt": "2026-12-29T13:34:43.176877+00:00",
+  "asof": "2026-12-30",
+  "sourceArchiveId": "18301500602",
+  "artifactId": "18301500602",
+  "runId": "52894459177",
+  "checkedAt": "2026-12-31T03:32:16.396639+00:00",
   "localPrivateDashboardReady": true,
   "encryptedOnlineViewBrowserPassed": true,
-  "publicDashboardReady": true,
-  "fullAuthorUIAcceptance": false,
-  "liveBrowserVerified": true
+  "publicDashboardReady": false,
+  "fullAuthorUIAcceptance": false
 }

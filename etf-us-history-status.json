@@ -1,41 +1,41 @@
 {
   "state": "archive_acquired_not_author_window_validated",
   "source": "Sharadar SFP (verified price primary); Alpaca SIP fallback and verified raw turnover",
-  "checkedAt": "2026-12-31T03:19:32.680321+00:00",
+  "checkedAt": "2027-01-01T03:28:17.718966+00:00",
   "rawDataPublished": false,
-  "dashboardReady": true,
+  "dashboardReady": false,
   "ordersSubmitted": false,
   "errors": {},
   "catalogState": "fresh",
-  "liquidityScopeProducts": 2160,
-  "liquidityRefreshQueued": 2160,
-  "liquidityRefreshAttempted": 2160,
-  "freshQueueProducts": 1428,
+  "liquidityScopeProducts": 2163,
+  "liquidityRefreshQueued": 2163,
+  "liquidityRefreshAttempted": 2163,
+  "freshQueueProducts": 1430,
   "repairEligibleProducts": 0,
   "repairQueuedProducts": 0,
   "repairAttemptedProducts": 0,
   "turnoverRowsRecovered": 0,
-  "incrementalProducts": 1331,
-  "fullRefreshProducts": 97,
-  "archivePriceRows": 5327608,
-  "activeCatalogPriceRows": 5305134,
-  "missingTurnoverRows": 143590,
-  "expectedProducts": 4067,
+  "incrementalProducts": 1382,
+  "fullRefreshProducts": 48,
+  "archivePriceRows": 5329107,
+  "activeCatalogPriceRows": 5306633,
+  "missingTurnoverRows": 142014,
+  "expectedProducts": 4069,
   "collectedProducts": 4042,
-  "completeCalendarProducts": 958,
-  "productsThroughLatest": 1428,
-  "priceRows": 5327608,
-  "latestExpectedSession": "2026-12-30",
-  "calendarSessions": 2764,
-  "newlyPersistedProducts": 1428,
+  "completeCalendarProducts": 960,
+  "productsThroughLatest": 1427,
+  "priceRows": 5329107,
+  "latestExpectedSession": "2026-12-31",
+  "calendarSessions": 2765,
+  "newlyPersistedProducts": 1430,
   "historyStart": "2016-01-01",
   "benchmarks": [
     {
       "code": "SPY",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-30",
-        "rows": 2764,
+        "last": "2026-12-31",
+        "rows": 2765,
         "state": "complete"
       }
     },
@@ -43,8 +43,8 @@
       "code": "BIL",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-30",
-        "rows": 2764,
+        "last": "2026-12-31",
+        "rows": 2765,
         "state": "complete"
       }
     },
@@ -52,39 +52,39 @@
       "code": "AGG",
       "status": {
         "first": "2016-01-04",
-        "last": "2026-12-30",
-        "rows": 2764,
+        "last": "2026-12-31",
+        "rows": 2765,
         "state": "complete"
       }
     }
   ],
-  "authorLiquidityChecksAtLatest": 2160,
-  "authorTurnoverRowsRecent": 136242,
+  "authorLiquidityChecksAtLatest": 2163,
+  "authorTurnoverRowsRecent": 136238,
   "authorRecentLiquidityAudit": {
-    "asof": "2026-12-30",
-    "exclusiveStart": "2026-09-30",
-    "currentCatalogProductsChecked": 2160,
+    "asof": "2026-12-31",
+    "exclusiveStart": "2026-10-01",
+    "currentCatalogProductsChecked": 2163,
     "actualRawRows": 136017,
     "validTurnoverRows": 136017,
     "missingAmountInActualRows": 0,
-    "productsWithValidRecentTurnover": 2159,
+    "productsWithValidRecentTurnover": 2162,
     "productsCheckedWithoutValidRecentTurnover": 1,
     "archiveNullAmountsAreNotAuthorAcceptanceGate": true
   },
   "authorWindows": {
     "ruleVersion": "2026-12-09",
     "market": "US",
-    "asof": "2026-12-30",
-    "catalogProducts": 4067,
-    "scopeProducts": 1428,
+    "asof": "2026-12-31",
+    "catalogProducts": 4069,
+    "scopeProducts": 1430,
     "windowProducts": {
-      "3": 1426,
-      "5": 1161,
-      "10": 853
+      "3": 1428,
+      "5": 1166,
+      "10": 855
     },
     "windowRejected": {
       "10:start_or_jump": 574,
-      "5:start_or_jump": 266,
+      "5:start_or_jump": 263,
       "3:statistics": 1,
       "5:statistics": 1,
       "10:statistics": 1,
@@ -128,11 +128,11 @@
       "sourceSnapshotOnly": true,
       "rawDataPublished": false
     },
-    "recentLiquidityChecked": 2160,
-    "classificationProducts": 1426,
+    "recentLiquidityChecked": 2163,
+    "classificationProducts": 1428,
     "cashFallbackWeeks": 492,
     "privatePackWritten": true,
-    "dashboardReady": true
+    "dashboardReady": false
   },
-  "archiveId": "18299174278"
+  "archiveId": "18379006488"
 }

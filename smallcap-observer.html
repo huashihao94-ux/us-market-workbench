@@ -81,6 +81,17 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 #a-share-momo-portfolio .portfolio-capital label{font-weight:650}
 #a-share-momo-portfolio .portfolio-capital input{width:clamp(160px,36vw,260px);max-width:100%;font-variant-numeric:tabular-nums;font-size:18px}
 #a-share-momo-portfolio .portfolio-capital small{flex-basis:100%}
+
+#a-share-momo-portfolio .portfolio-dynamic-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
+#a-share-momo-portfolio .portfolio-dynamic-controls label{font-size:13px;color:var(--muted)}
+#a-share-momo-portfolio .portfolio-dynamic-controls select{padding:6px 8px}
+#a-share-momo-portfolio .portfolio-dynamic-split{display:grid;gap:7px;margin-top:12px}
+#a-share-momo-portfolio .portfolio-dynamic-split div{padding:8px;border-radius:7px;background:#182434;border:1px solid var(--border)}
+#a-share-momo-portfolio .portfolio-dynamic-split .split-amount{display:block;font-size:clamp(15px,3.8vw,22px);color:var(--ink);font-weight:650;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#a-share-momo-portfolio .portfolio-scenarios{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+#a-share-momo-portfolio .portfolio-scenarios div{border:1px solid var(--border);background:#111c2c;padding:10px;border-radius:8px}
+#a-share-momo-portfolio .portfolio-scenarios small,#a-share-momo-portfolio .portfolio-scenarios strong{display:block;overflow-wrap:anywhere}
+
 #a-share-momo-portfolio .portfolio-grid .portfolio-money{font-size:clamp(18px,4.8vw,26px);font-weight:650;color:var(--ink);overflow-wrap:anywhere;display:block;margin:3px 0 5px;font-variant-numeric:tabular-nums}
 
 #a-share-momo-portfolio .portfolio-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
@@ -115,10 +126,19 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <small id="portfolioCapitalNote" role="status">可修改示例金额，自动按62% / 38%分配；金额仅在当前页面计算。</small>
 </div>
 <div class="portfolio-grid">
-<div class="tile"><span>A股中小盘多因子（20股动态版）</span><b>62%</b><output id="portfolioFactorMoney" class="portfolio-money" aria-label="多因子资金">¥620,000</output><small>子账户资金 · 股票仓位动态调整</small></div>
-<div class="tile"><span>沪深300 ETF（510300）</span><b style="color:#9abfff">38%</b><output id="portfolioMomoMoney" class="portfolio-money" aria-label="MOMO资金">¥380,000</output><small>MOMO 12倍买入 / 16倍卖出</small></div>
+<div class="tile"><span>A股中小盘多因子（20股动态版）</span><b>62%</b><output id="portfolioFactorMoney" class="portfolio-money" aria-label="多因子资金">¥620,000</output><small>子账户资金 · 股票仓位动态调整</small><div class="portfolio-dynamic-controls"><label for="portfolioFactorExposure">当月多因子股票仓位</label><select id="portfolioFactorExposure" aria-describedby="portfolioExposureSource"><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option><option value="60">60%</option><option value="70" selected>70%</option><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select><small id="portfolioExposureSource">70%为示例，可按当月正式模型仓位修改。</small></div>
+<div class="portfolio-dynamic-split">
+ <div><span id="portfolioFactorStockLabel">股票投入（子账户70%）</span><output class="split-amount" id="portfolioFactorStock" aria-label="多因子股票投入">¥434,000</output></div>
+ <div><span id="portfolioFactorCashLabel">保留现金（子账户30%）</span><output class="split-amount" id="portfolioFactorCash" aria-label="多因子现金">¥186,000</output></div>
+</div></div>
+<div class="tile"><span>沪深300 ETF（510300）</span><b style="color:#9abfff">38%</b><output id="portfolioMomoMoney" class="portfolio-money" aria-label="MOMO资金">¥380,000</output><small>MOMO 12倍买入 / 16倍卖出</small><div class="portfolio-dynamic-split"><div><span>达到买入条件后，子账户全部投入</span><output class="split-amount" id="portfolioMomoFull">¥380,000</output></div><div><span>空仓等待时，子账户全部保留现金</span><output class="split-amount" id="portfolioMomoCash">¥380,000</output></div></div></div>
 </div>
 <div class="portfolio-bar" aria-label="62%多因子，38%沪深300"><span></span><span></span></div>
+<h3>组合实际投入与现金（目标金额示意）</h3>
+<div class="portfolio-scenarios">
+<div><strong>MOMO已持仓</strong><small>股票及ETF投入 <output id="portfolioTotalHeld">¥814,000</output></small><small>保留现金 <output id="portfolioCashHeld">¥186,000</output></small></div>
+<div><strong>MOMO仍空仓</strong><small>股票投入 <output id="portfolioTotalEmpty">¥434,000</output></small><small>保留现金 <output id="portfolioCashEmpty">¥566,000</output></small></div>
+</div><p><small>两种情景均为目标金额，未假设实际持仓；不要把62%的预算当成62%的股票仓位。</small></p>
 <h3>历史组合回测</h3>
 <p><strong>2014-01-02 至 2026-11-27</strong> · 3,137个交易日 · 日频净值</p>
 <div class="portfolio-metrics">
@@ -155,9 +175,11 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <script id="portfolio-capital-script">
 (()=>{
  "use strict";
- const input=document.getElementById("portfolioCapital");
- const factor=document.getElementById("portfolioFactorMoney"),momo=document.getElementById("portfolioMomoMoney"),note=document.getElementById("portfolioCapitalNote");
+ const e=id=>document.getElementById(id);
+ const input=e("portfolioCapital"),select=e("portfolioFactorExposure"),note=e("portfolioCapitalNote"),source=e("portfolioExposureSource");
  const numberFormat=new Intl.NumberFormat("zh-CN");
+ const ids=["portfolioFactorMoney","portfolioMomoMoney","portfolioFactorStock","portfolioFactorCash","portfolioMomoFull","portfolioMomoCash","portfolioTotalHeld","portfolioCashHeld","portfolioTotalEmpty","portfolioCashEmpty"];
+ let manual=false;
  function parseCents(v){
   const s=v.normalize("NFKC").replace(/[,，\s]/g,"");
   if(!/^(?:\d{1,13})(?:\.\d{0,2})?$/.test(s))return null;
@@ -169,14 +191,32 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
   return "¥"+numberFormat.format(cents/100n)+(fraction===0n?"":"."+fraction.toString().padStart(2,"0"));
  }
  function render(){
-  const total=parseCents(input.value);
-  if(total===null){factor.textContent=momo.textContent="—";note.textContent="请输入非负人民币金额（最多两位小数）。";return;}
-  const a=(total*62n+50n)/100n,b=total-a;
-  factor.textContent=amount(a);momo.textContent=amount(b);
-  note.textContent="分配合计 "+amount(total)+"。这是两套子策略的资金预算，不是实时股票持仓金额；仅在当前页面计算。";
+  const total=parseCents(input.value),p=Number(select.value);
+  e("portfolioFactorStockLabel").textContent="股票投入（子账户"+p+"%）";
+  e("portfolioFactorCashLabel").textContent="保留现金（子账户"+(100-p)+"%）";
+  if(total===null){for(const id of ids)e(id).textContent="—";note.textContent="请输入非负人民币金额（最多两位小数）。";return;}
+  const a=(total*62n+50n)/100n,b=total-a,stock=(a*BigInt(p)+50n)/100n,cash=a-stock;
+  const values=[a,b,stock,cash,b,b,stock+b,cash,stock,cash+b];
+  for(let i=0;i<ids.length;i++)e(ids[i]).textContent=amount(values[i]);
+  note.textContent="分配合计 "+amount(total)+"。62%和38%是资金预算，股票及现金按当月目标仓位及MOMO状态拆分；金额仅在当前页面计算。";
+ }
+ function getCurrentMonth(){
+  const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit"}).formatToParts(new Date());
+  return parts.find(x=>x.type==="year").value+"-"+parts.find(x=>x.type==="month").value;
+ }
+ function useVerifiedSizing(){
+  const sizing=e("v2CurrentSizing"),dates=e("v2CurrentDates");
+  if(!sizing||sizing.hidden||!dates)return;
+  const p=sizing.textContent.match(/模型总目标仓位\s*(\d+)%/),d=dates.textContent.match(/计划调仓日\s*(\d{4}-\d{2}-\d{2})/);
+  if(!p||!d||!Array.from(select.options).some(x=>x.value===p[1]))return;
+  if(d[1].slice(0,7)===getCurrentMonth()&&!manual){
+    select.value=p[1];source.textContent="已读取本月核验的正式模型目标："+p[1]+"%（调仓日 "+d[1]+"）；仍可手动修改。";render();
+  } else if(!manual) source.textContent="最近已核验模型 "+p[1]+"%（调仓日 "+d[1]+"），不是本月信号；当前选择为示例，请按本月正式目标调整。";
  }
  input.addEventListener("input",render);
- render();
+ select.addEventListener("change",()=>{manual=true;source.textContent="手动选择的月度目标仓位，非实时成交。";render();});
+ const sizing=e("v2CurrentSizing");if(sizing&&typeof MutationObserver!=="undefined")new MutationObserver(useVerifiedSizing).observe(sizing,{attributes:true,attributeFilter:["hidden"],childList:true,subtree:true});
+ render();useVerifiedSizing();
 })();
 </script>
 <script id="momo-live-script">

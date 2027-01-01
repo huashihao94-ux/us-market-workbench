@@ -1,0 +1,81 @@
+name: Targeted four ETF research data
+on:
+  push:
+    branches: ['research/a-cn-hedge-etf-20270101']
+    paths: ['.github/workflows/a-cn-hedge-four-etfs.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install tushare pandas numpy six cryptography
+      - name: Retrieve only four requested ETF adjusted daily close series
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os,json,time,base64
+          from pathlib import Path
+          import tushare as ts,pandas as pd,numpy as np
+          from cryptography.hazmat.primitives import serialization,hashes
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          api=ts.pro_api(os.environ['TUSHARE_TOKEN'])
+          start={'518880.SH':'20130729','511010.SH':'20130325','159985.SZ':'20191205','511090.SH':'20230613'}
+          result={'source':'Tushare fund_daily close × fund_adj factor, normalized to first trading close','series':{}}
+          def query(endpoint,fields,**kwargs):
+              for n in range(2):
+                  try:
+                      time.sleep(1)
+                      d=api.query(endpoint,fields=fields,**kwargs)
+                      assert d is not None and set(fields.split(',')).issubset(d.columns)
+                      return d
+                  except Exception as e:
+                      print(endpoint, kwargs.get('ts_code','calendar'), 'attempt', n+1,type(e).__name__,flush=True)
+              raise ValueError('source request failed twice')
+          for code,listed in start.items():
+              ps=[];fs=[]
+              for lo,hi in [('20130101','20181231'),('20190101','20231231'),('20240101','20261127')]:
+                  lo=max(listed,lo)
+                  if lo>hi: continue
+                  p=query('fund_daily','ts_code,trade_date,close',ts_code=code,start_date=lo,end_date=hi)
+                  a=query('fund_adj','ts_code,trade_date,adj_factor',ts_code=code,start_date=lo,end_date=hi)
+                  assert not p.empty and not a.empty and len(p)<2000 and len(a)<2000,(code,len(p),len(a))
+                  ps.append(p);fs.append(a)
+              p=pd.concat(ps,ignore_index=True);a=pd.concat(fs,ignore_index=True)
+              for x in [p,a]:
+                  x['trade_date']=x.trade_date.astype(str)
+                  assert x.ts_code.eq(code).all() and not x.trade_date.duplicated().any()
+              j=p.merge(a,on=['ts_code','trade_date'],how='left',validate='one_to_one').sort_values('trade_date')
+              assert len(j)==len(p) and (j.close>0).all() and (j.adj_factor>0).all() and np.isfinite(j.close*j.adj_factor).all()
+              j['nav']=j.close*j.adj_factor
+              j['nav']/=j.nav.iloc[0]
+              result['series'][code]={'listed':listed,'adjustmentChanges':int(j.adj_factor.ne(j.adj_factor.shift()).sum()-1),'values':[[d,float(v)] for d,v in zip(j.trade_date,j.nav)]}
+              print(code,'sessions',len(j),'start',j.trade_date.iloc[0],'end',j.trade_date.iloc[-1],'factor changes',result['series'][code]['adjustmentChanges'],flush=True)
+          pub=serialization.load_pem_public_key(b'''-----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzkyJzViE5B1hmeFoSY1N
+          f/42dr4FAWxGOPJ3aaEAHQJCE2J2K//oF4l9PP666w1yk7TiEkpUwgmSflV4dOpG
+          h2X+rHp9C9ow7k5gBpZffb5yreGBBIUKxXQUtkmOi3muRp7xsIN813Ee5e90Chvp
+          C6gzJWX/i+TqGEP6q51pHa4jE19wivwgBJm79C/oj8rU3vMGAOwSMu6B/94YCzj3
+          aFGo/xNr9I04TFSQmyPWupw8CrLE565ExCn5K8ReRMKN3Oo6bYQMuji11Bek9+kY
+          WeF9xj+RdI9UC5Q/ivpjyGW2p/pQQziJMyy4c3kGZYFDxBABDFINfPSNS/FDJmuq
+          mQIDAQAB
+          -----END PUBLIC KEY-----''')
+          key=AESGCM.generate_key(bit_length=256);nonce=os.urandom(12)
+          cipher=AESGCM(key).encrypt(nonce,json.dumps(result,separators=(',',':'),ensure_ascii=False).encode(),None)
+          wrapped=pub.encrypt(key,padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          b=lambda x:base64.b64encode(x).decode()
+          Path('etf-research.enc.json').write_text(json.dumps({'wrapped':b(wrapped),'nonce':b(nonce),'cipher':b(cipher)}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: four-etf-aggregate-encrypted
+          path: etf-research.enc.json
+          retention-days: 7
+          if-no-files-found: error

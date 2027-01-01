@@ -76,6 +76,13 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <section class="panel" id="a-share-momo-portfolio" aria-labelledby="a-share-momo-title">
 <style>
 #a-share-momo-portfolio{max-width:1064px;margin:16px auto 48px}
+
+#a-share-momo-portfolio .portfolio-capital{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:#111c2c;border:1px solid var(--border);border-radius:10px;padding:12px;margin:14px 0}
+#a-share-momo-portfolio .portfolio-capital label{font-weight:650}
+#a-share-momo-portfolio .portfolio-capital input{width:clamp(160px,36vw,260px);max-width:100%;font-variant-numeric:tabular-nums;font-size:18px}
+#a-share-momo-portfolio .portfolio-capital small{flex-basis:100%}
+#a-share-momo-portfolio .portfolio-grid .portfolio-money{font-size:clamp(18px,4.8vw,26px);font-weight:650;color:var(--ink);overflow-wrap:anywhere;display:block;margin:3px 0 5px;font-variant-numeric:tabular-nums}
+
 #a-share-momo-portfolio .portfolio-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
 #a-share-momo-portfolio .portfolio-grid .tile small{display:block;margin-top:4px}
 #a-share-momo-portfolio .portfolio-grid .tile b{font-size:clamp(24px,5vw,34px);color:var(--accent)}
@@ -102,9 +109,14 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 </style>
 <h2 id="a-share-momo-title">独立组合策略 · A股动态多因子 + 沪深300（MOMO 12倍）</h2>
 <p>收益与回撤折中方案 · 固定研究配比，不改变上方原有多因子策略。</p>
+<div class="portfolio-capital">
+<label for="portfolioCapital">总投资资金（人民币元）</label>
+<input id="portfolioCapital" type="text" inputmode="decimal" value="1,000,000" maxlength="24" autocomplete="off" aria-describedby="portfolioCapitalNote" placeholder="例如 1000000">
+<small id="portfolioCapitalNote" role="status">可修改示例金额，自动按62% / 38%分配；金额仅在当前页面计算。</small>
+</div>
 <div class="portfolio-grid">
-<div class="tile"><span>A股中小盘多因子（20股动态版）</span><b>62%</b><small>子账户资金 · 股票仓位动态调整</small></div>
-<div class="tile"><span>沪深300 ETF（510300）</span><b style="color:#9abfff">38%</b><small>MOMO 12倍买入 / 16倍卖出</small></div>
+<div class="tile"><span>A股中小盘多因子（20股动态版）</span><b>62%</b><output id="portfolioFactorMoney" class="portfolio-money" aria-label="多因子资金">¥620,000</output><small>子账户资金 · 股票仓位动态调整</small></div>
+<div class="tile"><span>沪深300 ETF（510300）</span><b style="color:#9abfff">38%</b><output id="portfolioMomoMoney" class="portfolio-money" aria-label="MOMO资金">¥380,000</output><small>MOMO 12倍买入 / 16倍卖出</small></div>
 </div>
 <div class="portfolio-bar" aria-label="62%多因子，38%沪深300"><span></span><span></span></div>
 <h3>历史组合回测</h3>
@@ -139,6 +151,34 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 </section>
 
 
+
+<script id="portfolio-capital-script">
+(()=>{
+ "use strict";
+ const input=document.getElementById("portfolioCapital");
+ const factor=document.getElementById("portfolioFactorMoney"),momo=document.getElementById("portfolioMomoMoney"),note=document.getElementById("portfolioCapitalNote");
+ const numberFormat=new Intl.NumberFormat("zh-CN");
+ function parseCents(v){
+  const s=v.normalize("NFKC").replace(/[,，\s]/g,"");
+  if(!/^(?:\d{1,13})(?:\.\d{0,2})?$/.test(s))return null;
+  const [whole,fraction=""]=s.split(".");
+  return BigInt(whole)*100n+BigInt((fraction+"00").slice(0,2));
+ }
+ function amount(cents){
+  const fraction=cents%100n;
+  return "¥"+numberFormat.format(cents/100n)+(fraction===0n?"":"."+fraction.toString().padStart(2,"0"));
+ }
+ function render(){
+  const total=parseCents(input.value);
+  if(total===null){factor.textContent=momo.textContent="—";note.textContent="请输入非负人民币金额（最多两位小数）。";return;}
+  const a=(total*62n+50n)/100n,b=total-a;
+  factor.textContent=amount(a);momo.textContent=amount(b);
+  note.textContent="分配合计 "+amount(total)+"。这是两套子策略的资金预算，不是实时股票持仓金额；仅在当前页面计算。";
+ }
+ input.addEventListener("input",render);
+ render();
+})();
+</script>
 <script id="momo-live-script">
 (()=>{
 "use strict";

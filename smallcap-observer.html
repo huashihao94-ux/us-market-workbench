@@ -72,6 +72,49 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 </main>
 <p id="v2CurrentPublicStatus">作者 V2：2026-11-30 信号对应 2026-12-01 的 20 只目标股已核验；名单需解锁，正式总仓位及实际成交不在此项核验范围。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50196079975">核验记录</a></p>
 <section class="panel" id="v2CurrentTargets" hidden><h2>作者 V2 · 12 月目标选股</h2><p id="v2CurrentDates"></p><p id="v2CurrentSizing" hidden></p><p>此为模型目标，不是实际成交记录。</p><ol id="v2CurrentList"></ol></section>
+
+<section class="panel" id="a-share-momo-portfolio" aria-labelledby="a-share-momo-title">
+<style>
+#a-share-momo-portfolio{max-width:1064px;margin:16px auto 48px}
+#a-share-momo-portfolio .portfolio-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
+#a-share-momo-portfolio .portfolio-grid .tile small{display:block;margin-top:4px}
+#a-share-momo-portfolio .portfolio-grid .tile b{font-size:clamp(24px,5vw,34px);color:var(--accent)}
+#a-share-momo-portfolio .portfolio-bar{display:flex;overflow:hidden;border-radius:8px;height:12px;margin:14px 0}
+#a-share-momo-portfolio .portfolio-bar span:first-child{width:62%;background:#84e2ca}
+#a-share-momo-portfolio .portfolio-bar span:last-child{width:38%;background:#7aa8f6}
+#a-share-momo-portfolio .portfolio-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+#a-share-momo-portfolio .portfolio-metrics .tile b{font-size:clamp(19px,4vw,26px);white-space:nowrap}
+#a-share-momo-portfolio .portfolio-metrics .negative{color:#f6a9a9}
+#a-share-momo-portfolio .portfolio-rules{padding-left:22px;margin:8px 0}
+#a-share-momo-portfolio .portfolio-rules li{margin:8px 0}
+@media(max-width:1100px){#a-share-momo-portfolio{margin-left:18px;margin-right:18px}}
+@media(max-width:650px){#a-share-momo-portfolio .portfolio-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#a-share-momo-portfolio .portfolio-grid{gap:8px}#a-share-momo-portfolio .tile{padding:9px 8px}}
+</style>
+<h2 id="a-share-momo-title">独立组合策略 · A股动态多因子 + 沪深300（MOMO 12倍）</h2>
+<p>收益与回撤折中方案 · 固定研究配比，不改变上方原有多因子策略。</p>
+<div class="portfolio-grid">
+<div class="tile"><span>A股中小盘多因子（20股动态版）</span><b>62%</b><small>子账户资金 · 股票仓位动态调整</small></div>
+<div class="tile"><span>沪深300 ETF（510300）</span><b style="color:#9abfff">38%</b><small>MOMO 12倍买入 / 16倍卖出</small></div>
+</div>
+<div class="portfolio-bar" aria-label="62%多因子，38%沪深300"><span></span><span></span></div>
+<h3>历史组合回测</h3>
+<p><strong>2014-01-02 至 2026-11-27</strong> · 3,137个交易日 · 日频净值</p>
+<div class="portfolio-metrics">
+<div class="tile"><span>年化收益率</span><b>19.45%</b></div>
+<div class="tile"><span>最大回撤</span><b class="negative">-19.92%</b></div>
+<div class="tile"><span>年化夏普率</span><b>1.112</b></div>
+<div class="tile"><span>累计收益率</span><b>890.68%</b></div>
+</div>
+<p>同区间对照：100%原动态多因子年化22.58%、最大回撤-35.49%、夏普1.138（统一无风险利率2%）。组合回撤幅度减少约15.56个百分点。</p>
+<h3>怎么执行</h3>
+<ul class="portfolio-rules">
+<li><strong>多因子62%：</strong>沿用原20股动态策略，月底计算过去60日年化波动率，以15%目标波动率确定20%–100%的子账户股票仓位，按10个百分点取整；次月首个交易日调仓，未投资部分留现金。</li>
+<li><strong>MOMO 38%：</strong>每个交易日收盘检查沪深300指数滚动市盈率（PE-TTM，非ETF市盈率）。空仓且PE≤12时，下一交易日收盘用该子账户100%可用资金买入510300；持仓且PE≥16时，下一交易日收盘卖出全部。12&lt;PE&lt;16时维持原状态，已持仓不重复加仓。缺失数据不发新信号。</li>
+<li><strong>组合配比：</strong>每月恢复62% / 38%的子账户目标资金比例，分别执行内部规则；不是整体满仓。例如多因子当月50%股票仓位且MOMO持仓，整体股票仓位约69%，其余31%为现金。</li>
+</ul>
+<p><small>回测口径：使用已复核的原20股动态账户日净值及510300真实历史行情与分红，沪深300PE取<a href="https://www.csindex.com.cn/zh-CN/indices/index-detail/000300" target="_blank" rel="noopener">中证指数官方数据</a>；同区间176,851组1个百分点仓位网格，选择历史最大回撤幅度不超过20%时年化收益最高的方案。子策略原有费用保留，组合层月度换仓按单边0.05%，现金收益为0，夏普统一按年化2%无风险利率。此为历史样本内研究结果，非实时交易信号或未来收益承诺。</small></p>
+</section>
+
 <script>
 "use strict";
 const byId=id=>document.getElementById(id);

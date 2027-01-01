@@ -20,20 +20,31 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <h1>A股多因子策略中心</h1>
 <p>作者前后发布的两套策略；原版20股动态仓位作为当前组合的多因子部分。</p>
 <section class="panel">
- <div class="controls"><label for="password">原版策略名单</label><input id="password" type="password" autocomplete="off" placeholder="沿用工作台查看密码"><button id="unlock" type="button">解锁并刷新</button></div>
+ <div class="controls"><label for="password">策略名单（原工作台密码）</label><input id="password" type="password" autocomplete="off" placeholder="沿用工作台查看密码"><button id="unlock" type="button">解锁并刷新</button></div>
  <p id="state" role="status">等待解锁。</p>
 </section>
 <section class="panel" id="a-smallcap-original" aria-labelledby="a-smallcap-original-title">
 <h2 id="a-smallcap-original-title">旧版 · A股小盘多因子（20股动态仓位）</h2>
 <p>每月底选出20只小盘股票，按作者V2规则调整子账户股票仓位（20%–100%），次月首个交易日执行。</p>
 <p id="v2CurrentPublicStatus">最近已发布：2026-11-30信号，2026-12-01计划调仓，20只目标股已核验；名单及模型目标仓位解锁后查看。2027年1月新一期尚未发布。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50196079975">核验记录</a></p>
-<section class="panel" id="v2CurrentTargets" hidden><h2>旧版20股 · 最近一期目标名单（2026年12月）</h2><p id="v2CurrentDates"></p><p id="v2CurrentSizing" hidden></p><p>此为模型目标，不是实际成交记录。</p><ol id="v2CurrentList"></ol></section>
+<section class="panel" id="v2CurrentTargets" hidden>
+<style>
+#v2CurrentTargets{padding:12px;margin-top:12px}#v2CurrentTargets .v2-amount-box{background:#111c2c;border:1px solid var(--border);border-radius:8px;padding:10px;margin:10px 0}#v2CurrentTargets .v2-amount-box label{display:block;font-size:13px;margin-bottom:4px}#v2StockCapital{width:100%;max-width:270px;font-variant-numeric:tabular-nums}#v2CurrentTargets .v2-amount-box button{font-size:12px;margin-top:8px}#v2CurrentTargets .v2-amount-box p{font-size:13px;margin:5px 0}#v2CurrentTargets .v2-target-table{table-layout:fixed;width:100%;min-width:0;font-variant-numeric:tabular-nums;font-size:14px}#v2CurrentTargets .v2-target-table th,#v2CurrentTargets .v2-target-table td{padding:8px 4px}#v2CurrentTargets .v2-target-table th:first-child{width:12%}#v2CurrentTargets .v2-target-table th:last-child{width:39%;text-align:right}#v2CurrentTargets .v2-target-table td:last-child{text-align:right;overflow-wrap:anywhere;color:var(--accent)}#v2CurrentTargets .v2-target-table td small{display:block;font-size:11px;white-space:nowrap}#v2CurrentTargets .v2-target-table td strong{font-size:14px;overflow-wrap:anywhere}@media(max-width:600px){#v2CurrentTargets .v2-target-table{font-size:12px}#v2CurrentTargets .v2-target-table th{font-size:11px}#v2CurrentTargets .v2-target-table td strong{font-size:13px}#v2CurrentTargets .v2-target-table td small{font-size:10px}}
+</style>
+<h2>旧版20股 · 最近一期目标名单（2026年12月）</h2><p id="v2CurrentDates"></p><p id="v2CurrentSizing" hidden></p>
+<div class="v2-amount-box"><label for="v2StockCapital">本次实际投入股票总金额（人民币，不含保留现金）</label><input id="v2StockCapital" inputmode="decimal" type="text" autocomplete="off" placeholder="例如 310000" aria-describedby="v2StockCapitalNote"><br><button type="button" id="v2UseCombo">使用下方组合的股票投入金额</button><p id="v2StockCapitalNote" role="status">输入实际投资股票的总金额，20只等权分配，各占股票资金5%。不要再乘一次动态仓位。</p></div>
+<table class="v2-target-table"><thead><tr><th>序号</th><th>股票</th><th>目标金额（元）</th></tr></thead><tbody id="v2CurrentList"></tbody></table>
+<p><small>此为模型目标金额，不含交易费、整手取整，非实际成交记录。2026年12月名单不代表2027年1月新名单。</small></p>
+</section>
 <p><small>按作者规则，信号日后下一交易日收盘模拟成交；停牌、收盘涨停或当日复权涨幅超过10%时延后尝试买入。模型名单不代表实际成交。</small></p>
 </section>
 <section class="panel" id="a-size-combo-new" aria-labelledby="a-size-combo-title">
 <h2 id="a-size-combo-title">新版 · A股大小盘多因子（30股等权）</h2>
 <p>20只小盘股＋10只大盘股，各股目标权重约3.33%，总目标仓位100%。月底选股、次月第一个交易日调仓；不采用旧版动态仓位。</p>
-<p><small>2026-11-30作者样例名单实测匹配30/30；此处为已完成历史研究的备选策略，尚未接入实时目标名单，不作为当前组合调仓依据。</small></p>
+<p><small>2026-11-30作者样例名单实测匹配30/30。以下为2026年12月历史样例；2027年1月新一期未发布，不作为当前组合调仓依据。</small></p>
+<style>#sizeComboSample .size-list-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#sizeComboSample .size-list{width:100%;table-layout:fixed;min-width:0;font-size:14px}#sizeComboSample .size-list th,#sizeComboSample .size-list td{padding:6px 3px}#sizeComboSample .size-list th:first-child{width:15%}#sizeComboSample .size-list small{display:block;font-size:11px}#sizeComboSample .size-list strong{font-size:14px;overflow-wrap:anywhere}@media(max-width:600px){#sizeComboSample .size-list-grid{grid-template-columns:1fr}}</style>
+<p id="sizeComboSampleStatus" role="status">使用页面上方原工作台密码解锁查看30只历史样例名单。</p>
+<div id="sizeComboSample" hidden><p><small>2026-11-30信号 · 2026-12-01计划调仓 · 20小盘＋10大盘</small></p><div class="size-list-grid"><div><h3>小盘20只</h3><table class="size-list"><thead><tr><th>序号</th><th>股票</th></tr></thead><tbody id="sizeComboSmall"></tbody></table></div><div><h3>大盘10只</h3><table class="size-list"><thead><tr><th>序号</th><th>股票</th></tr></thead><tbody id="sizeComboLarge"></tbody></table></div></div></div>
 </section>
 <section class="panel" id="a-author-comparison" aria-labelledby="a-author-comparison-title">
 <style>#a-author-comparison .strategy-comparison{width:100%;min-width:0;table-layout:fixed;font-size:15px;font-variant-numeric:tabular-nums}#a-author-comparison .strategy-comparison th,#a-author-comparison .strategy-comparison td{padding:11px 5px;text-align:right;white-space:nowrap}#a-author-comparison .strategy-comparison th:first-child,#a-author-comparison .strategy-comparison td:first-child{width:36%;text-align:left;white-space:normal;overflow-wrap:anywhere}#a-author-comparison .strategy-comparison tr.primary{background:#18453d;color:#d5f5e3;font-weight:700}#a-author-comparison .strategy-comparison th{font-size:13px}@media(max-width:600px){#a-author-comparison .strategy-comparison{font-size:12px}#a-author-comparison .strategy-comparison th{font-size:11px}#a-author-comparison .strategy-comparison th,#a-author-comparison .strategy-comparison td{padding:10px 2px}}</style>
@@ -394,6 +405,37 @@ function render(){
  }));
  renderAudit(m);
 }
+function stockRow(s,withAmount=false){
+ const tr=node("tr"),stock=node("td");
+ stock.append(node("strong",s.name||s.code),node("small",s.code));
+ tr.append(node("td",s.rank),stock);
+ if(withAmount){const amt=node("td","—");amt.dataset.v2Amount="1";tr.append(amt)}
+ return tr;
+}
+function stockCents(raw){
+ const s=raw.normalize("NFKC").replace(/[,，\s¥￥]/g,"");
+ if(!/^\d{1,13}(?:\.\d{0,2})?$/.test(s))return null;
+ const [w,f=""]=s.split(".");return BigInt(w)*100n+BigInt((f+"00").slice(0,2));
+}
+const stockMoney=c=>"¥"+new Intl.NumberFormat("zh-CN").format(c/100n)+(c%100n?"."+String(c%100n).padStart(2,"0"):"");
+function renderV2StockCapital(){
+ const cells=[...byId("v2CurrentList").querySelectorAll("[data-v2-amount]")],t=stockCents(byId("v2StockCapital").value),note=byId("v2StockCapitalNote");
+ if(t===null||cells.length!==20){for(const e of cells)e.textContent="—";note.textContent="请输入实际股票投入总额（不含保留现金），20股等权分配，每股占股票资金5%。";return;}
+ const base=t/20n,remainder=t%20n;
+ cells.forEach((e,i)=>e.textContent=stockMoney(base+(BigInt(i)<remainder?1n:0n)));
+ note.textContent="股票投入合计 "+stockMoney(t)+"；20股等权，单股约 "+stockMoney(base)+"（仅目标金额，尾差分配到分）。";
+}
+byId("v2StockCapital").addEventListener("input",renderV2StockCapital);
+byId("v2UseCombo").addEventListener("click",()=>{const t=stockCents(byId("portfolioFactorStock").textContent);if(t===null)return;byId("v2StockCapital").value=String(t/100n)+"."+String(t%100n).padStart(2,"0");renderV2StockCapital()});
+async function showSizeComboSample(password){
+ const panel=byId("sizeComboSample"),status=byId("sizeComboSampleStatus");panel.hidden=true;
+ byId("sizeComboSmall").replaceChildren();byId("sizeComboLarge").replaceChildren();
+ try{
+  const d=await decrypt(await fetchJson("private-size-combo-author-sample.enc.json"),password,"author_size_combo_sample_only");
+  if(d.signal!=="20261130"||d.execution!=="20261201"||!Array.isArray(d.small)||!Array.isArray(d.large)||d.small.length!==20||d.large.length!==10||new Set([...d.small,...d.large].map(s=>s.code)).size!==30||[d.small,d.large].some(g=>g.some((s,i)=>s.rank!==i+1||!/^\d{6}\.(SH|SZ)$/.test(s.code)||typeof s.name!=="string")))throw Error("名单格式不符");
+  byId("sizeComboSmall").replaceChildren(...d.small.map(s=>stockRow(s)));byId("sizeComboLarge").replaceChildren(...d.large.map(s=>stockRow(s)));panel.hidden=false;status.textContent="已解锁：作者2026年12月公开历史样例（独立回测名单匹配30/30）。";
+ }catch(e){status.textContent="30股样例暂未成功读取，请刷新重试。";}
+}
 async function showV2Targets(password){
   const panel=byId("v2CurrentTargets");
   panel.hidden=true;
@@ -406,7 +448,8 @@ async function showV2Targets(password){
     if(!Array.isArray(d.stocks)||d.stocks.length!==20||new Set(d.stocks.map(x=>x.code)).size!==20
       ||d.stocks.some((s,i)=>s.rank!==i+1||typeof s.code!=="string")||d.signal!=="20261130"||d.execution!=="20261201")return;
     byId("v2CurrentDates").textContent="信号日 2026-11-30 · 计划调仓日 2026-12-01 · 20 只";
-    byId("v2CurrentList").replaceChildren(...d.stocks.map(s=>node("li",((s.name||"")+" "+s.code).trim())));
+    byId("v2CurrentList").replaceChildren(...d.stocks.map(s=>stockRow(s,true)));
+    renderV2StockCapital();
     const a=d.verifiedSizing;
     if(a?.version===1&&a.sourceRun===50212846337&&a.signal===d.signal&&a.execution===d.execution
       &&a.lastReturnClose===d.signal&&a.sessions===60&&a.fullChain===true&&a.checkpoints===true
@@ -432,6 +475,7 @@ async function unlock(){
   try{sessionStorage.setItem(sessionKey,password)}catch{}
   byId("password").value="";
   await showV2Targets(password);
+  await showSizeComboSample(password);
   byId("state").textContent=byId("v2CurrentTargets").hidden?"已解锁，但旧版作者V2目标名单未成功读取。":"已解锁旧版作者V2名单（2026年12月）。";
   render();
  }catch(error){byId("state").textContent=error.message;}

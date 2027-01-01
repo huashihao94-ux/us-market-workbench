@@ -28,18 +28,18 @@
       ]
     },
     "A": {
-      "expectedProducts": 1764,
-      "collectedProducts": 1764,
-      "latestExpectedSession": "20261230",
-      "productsThroughLatest": 1763,
-      "completeCalendarProducts": 1535,
-      "priceRows": 2400498,
-      "activeCatalogPriceRows": 1468304,
+      "expectedProducts": 1766,
+      "collectedProducts": 1766,
+      "latestExpectedSession": "20261231",
+      "productsThroughLatest": 1765,
+      "completeCalendarProducts": 1537,
+      "priceRows": 2402709,
+      "activeCatalogPriceRows": 1470069,
       "catalogScope": "guide_section_5_name_filter",
-      "unfilteredCatalogProducts": 2165,
+      "unfilteredCatalogProducts": 2167,
       "scopeExcludedProducts": 401,
-      "calendarSessions": 2042,
-      "verifiedBatchSessions": 2039,
+      "calendarSessions": 2043,
+      "verifiedBatchSessions": 2040,
       "remainingBatchSessions": 3,
       "newlyVerifiedSessions": 1,
       "partiallySavedSessionsThisRun": 0,
@@ -53,8 +53,8 @@
           "code": "512890.SH",
           "status": {
             "first": "20190118",
-            "last": "20261230",
-            "rows": 1927,
+            "last": "20261231",
+            "rows": 1928,
             "state": "gaps"
           }
         },
@@ -62,8 +62,8 @@
           "code": "510300.SH",
           "status": {
             "first": "20180801",
-            "last": "20261230",
-            "rows": 2042,
+            "last": "20261231",
+            "rows": 2043,
             "state": "complete"
           }
         },
@@ -71,8 +71,8 @@
           "code": "510210.SH",
           "status": {
             "first": "20180801",
-            "last": "20261230",
-            "rows": 2041,
+            "last": "20261231",
+            "rows": 2042,
             "state": "gaps"
           }
         },
@@ -80,23 +80,23 @@
           "code": "159915.SZ",
           "status": {
             "first": "20180801",
-            "last": "20261230",
-            "rows": 2041,
+            "last": "20261231",
+            "rows": 2042,
             "state": "gaps"
           }
         }
       ]
     }
   },
-  "checkedAt": "2026-12-31T03:30:49.090151+00:00",
+  "checkedAt": "2027-01-01T03:37:29.579617+00:00",
   "rawDataPublished": false,
-  "dashboardReady": true,
+  "dashboardReady": false,
   "mode": "A_batch_only",
   "authorWindows": {
     "ruleVersion": "2026-12-09 R2",
-    "asof": "2026-12-30",
+    "asof": "2026-12-31",
     "market": "A",
-    "catalogProducts": 1764,
+    "catalogProducts": 1766,
     "windowProducts": {
       "1": 1308,
       "3": 743,
@@ -131,12 +131,12 @@
     },
     "windowDataReady": true,
     "fullCalendarCompletionRequired": false,
-    "metadataWithFundType": 1764,
-    "metadataWithManager": 1764,
+    "metadataWithFundType": 1766,
+    "metadataWithManager": 1766,
     "defaultWindow": "3",
     "defaultWindowAvailable": true,
     "privatePackWritten": true,
-    "dashboardReady": true
+    "dashboardReady": false
   },
-  "archiveId": "18301500602"
+  "archiveId": "18378282934"
 }

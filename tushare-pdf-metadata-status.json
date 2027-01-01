@@ -1,18 +1,20 @@
 {
   "monthlyWeights": {
     "chinext100": {
-      "expectedMonths": 73,
-      "verifiedMonths": 72,
+      "expectedMonths": 74,
+      "verifiedMonths": 73,
       "missingMonths": [
-        "2026-12"
+        "2027-01"
       ],
-      "rows": 7200,
+      "rows": 7300,
       "source": "Tushare index_weight monthly observations; not effective-date membership"
     },
     "star50": {
-      "expectedMonths": 73,
+      "expectedMonths": 74,
       "verifiedMonths": 73,
-      "missingMonths": [],
+      "missingMonths": [
+        "2027-01"
+      ],
       "rows": 3650,
       "source": "Tushare index_weight monthly observations; not effective-date membership"
     }
@@ -272,9 +274,10 @@
     "D": 347,
     "P": 0
   },
-  "generatedAt": "2027-01-01T02:40:36.897053+08:00",
+  "generatedAt": "2027-01-02T02:51:44.923156+08:00",
   "issues": [
-    "chinext100 2026-12: No monthly observations"
+    "chinext100 2027-01: No monthly observations",
+    "star50 2027-01: No monthly observations"
   ],
   "officialEffectiveDatesVerified": false,
   "industryCoverageByTradingDayVerified": false,

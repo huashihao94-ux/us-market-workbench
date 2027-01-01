@@ -1,0 +1,55 @@
+name: Publish MOMO CSI 300 daily valuation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/momo-csi300-valuation.yml'
+      - 'scripts/update_momo_csi300_quote.py'
+  schedule:
+    - cron: '35 8 * * 1-5' # 16:35 Beijing, after China close
+    - cron: '35 11 * * 1-5' # 19:35 fallback, skips if same-day valid
+permissions:
+  contents: write
+concurrency:
+  group: momo-csi300-valuation
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check official date and PE schema
+        run: |
+          python - <<'PY'
+          import datetime as d
+          from scripts.update_momo_csi300_quote import snapshot
+          base = {"indexCode":"000300","tradeDate":"20261231","close":3985.8,"peg":13.3}
+          future = {**base,"tradeDate":"20270104","peg":12}
+          result = snapshot({"success":True,"data":[future,base]},d.date(2026,12,31))
+          assert result["date"] == "2026-12-31" and result["pe_ttm"] == 13.3
+          missing = snapshot({"success":True,"data":[{**base,"peg":None}]},d.date(2026,12,31))
+          assert missing["pe_ttm"] is None
+          PY
+      - name: Fetch official close and PE (same day skips)
+        run: python scripts/update_momo_csi300_quote.py
+      - name: Publish single public aggregate quote
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add momo-csi300-latest.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'chore: refresh public CSI300 close and rolling PE'
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort || true
+            sleep 2
+          done
+          exit 1

@@ -85,6 +85,16 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 #a-share-momo-portfolio .portfolio-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
 #a-share-momo-portfolio .portfolio-metrics .tile b{font-size:clamp(19px,4vw,26px);white-space:nowrap}
 #a-share-momo-portfolio .portfolio-metrics .negative{color:#f6a9a9}
+
+#a-share-momo-portfolio .momo-live{border:1px solid var(--border);border-radius:10px;padding:12px;margin:18px 0;background:#142032}
+#a-share-momo-portfolio .momo-live h3{margin:0 0 12px}
+#a-share-momo-portfolio .momo-live-quotes .tile b{font-size:clamp(20px,4.8vw,29px);overflow-wrap:anywhere}
+#a-share-momo-portfolio .momo-bands{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0;text-align:center}
+#a-share-momo-portfolio .momo-bands div{border:1px solid #35465d;border-radius:8px;padding:8px 3px;background:#111c2c;color:#a9bdd1}
+#a-share-momo-portfolio .momo-bands b,#a-share-momo-portfolio .momo-bands span{display:block;font-size:13px}
+#a-share-momo-portfolio .momo-bands [aria-current="true"]{border:2px solid #84e2ca;color:#edf4fb;background:#18534b}
+#a-share-momo-portfolio .momo-bands [data-zone="sell"][aria-current="true"]{border-color:#f6a9a9;background:#5b2936}
+
 #a-share-momo-portfolio .portfolio-rules{padding-left:22px;margin:8px 0}
 #a-share-momo-portfolio .portfolio-rules li{margin:8px 0}
 @media(max-width:1100px){#a-share-momo-portfolio{margin-left:18px;margin-right:18px}}
@@ -106,6 +116,19 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <div class="tile"><span>累计收益率</span><b>890.68%</b></div>
 </div>
 <p>同区间对照：100%原动态多因子年化22.58%、最大回撤-35.49%、夏普1.138（统一无风险利率2%）。组合回撤幅度减少约15.56个百分点。</p>
+
+<div class="momo-live" id="momo-live">
+<h3>最新沪深300行情与MOMO估值信号</h3>
+<div class="controls"><button type="button" id="momoRefresh">刷新最新行情与估值</button><small id="momoRefreshStatus" role="status">正在读取行情…</small></div>
+<div class="portfolio-grid momo-live-quotes">
+ <div class="tile"><span>沪深300指数（000300）</span><b id="momoIndexQuote">—</b><small id="momoIndexTime">行情时点待核实</small></div>
+ <div class="tile"><span>沪深300 ETF（510300）</span><b id="momoETFQuote">—</b><small id="momoETFTime">行情时点待核实</small></div>
+ <div class="tile"><span>官方滚动PE-TTM</span><b id="momoPE">—</b><small id="momoPETime">估值日期待核实</small></div>
+ <div class="tile"><span>当前估值区间</span><b id="momoZone">—</b><small id="momoSignal">等官方收盘估值发布</small></div>
+</div>
+<div class="momo-bands" aria-label="MOMO策略的三个估值区间"><div data-zone="buy"><b>≤12倍</b><span>买入区</span></div><div data-zone="hold"><b>12～16倍</b><span>维持区（不含边界）</span></div><div data-zone="sell"><b>≥16倍</b><span>卖出区</span></div></div>
+<p id="momoGap"></p><p><small>行情价为腾讯公开报价，可能存在延迟；每次打开页面或点击刷新重新获取。PE为中证指数官网最新已发布收盘估值，收盘后更新，盘中点位不会替代收盘PE触发交易。仅显示策略条件，不假设你的实际持仓，也不自动交易。</small></p>
+</div>
 <h3>怎么执行</h3>
 <ul class="portfolio-rules">
 <li><strong>多因子62%：</strong>沿用原20股动态策略，月底计算过去60日年化波动率，以15%目标波动率确定20%–100%的子账户股票仓位，按10个百分点取整；次月首个交易日调仓，未投资部分留现金。</li>
@@ -115,6 +138,91 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <p><small>回测口径：使用已复核的原20股动态账户日净值及510300真实历史行情与分红，沪深300PE取<a href="https://www.csindex.com.cn/zh-CN/indices/index-detail/000300" target="_blank" rel="noopener">中证指数官方数据</a>；同区间176,851组1个百分点仓位网格，选择历史最大回撤幅度不超过20%时年化收益最高的方案。子策略原有费用保留，组合层月度换仓按单边0.05%，现金收益为0，夏普统一按年化2%无风险利率。此为历史样本内研究结果，非实时交易信号或未来收益承诺。</small></p>
 </section>
 
+
+<script id="momo-live-script">
+(()=>{
+"use strict";
+const el=id=>document.getElementById(id);
+const fmt=(v,n)=>v.toLocaleString("zh-CN",{minimumFractionDigits:n,maximumFractionDigits:n});
+const positive=v=>typeof v==="number"&&Number.isFinite(v)&&v>0;
+const dateOK=s=>typeof s==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(s);
+const dateStamp=s=>s.slice(0,4)+"-"+s.slice(4,6)+"-"+s.slice(6,8);
+const quoteStamp=s=>dateStamp(s)+" "+s.slice(8,10)+":"+s.slice(10,12)+":"+s.slice(12,14);
+let official=null,quotes={};
+function validOfficial(x){
+ return x&&x.indexCode==="000300"&&dateOK(x.date)&&positive(x.close)&&(x.pe_ttm===null||positive(x.pe_ttm));
+}
+async function fetchOfficial(){
+ const path="momo-csi300-latest.json";
+ for(const u of ["https://raw.githubusercontent.com/huashihao94-ux/us-market-workbench/main/"+path,path]){
+  try{
+   const res=await fetch(u+"?v="+Date.now(),{cache:"no-store",signal:AbortSignal.timeout(9000)});
+   if(!res.ok)throw Error("HTTP "+res.status);
+   const data=await res.json();
+   if(!validOfficial(data))throw Error("invalid source");
+   if(official&&data.date<official.date)throw Error("older source");
+   if(official&&data.date===official.date&&positive(official.pe_ttm)&&data.pe_ttm===null)throw Error("missing PE");
+   official=data;return true;
+  }catch{}
+ }
+ return false;
+}
+function parseQuotes(input){
+ const out={};
+ for(const code of ["000300","510300"]){
+  const rx=new RegExp('v_sh'+code+'="([^"]*)"');const match=input.match(rx);if(!match)continue;
+  const a=match[1].split("~"),price=Number(a[3]),stamp=a[30]||"",change=Number(a[32]);
+  if(a[2]!==code||!positive(price)||!/^\d{14}$/.test(stamp))continue;
+  out[code]={price,stamp,change:Number.isFinite(change)?change:null};
+ }
+ return out;
+}
+async function fetchQuotes(){
+ try{
+  const res=await fetch("https://qt.gtimg.cn/q=sh000300,sh510300&_="+Date.now(),{cache:"no-store",signal:AbortSignal.timeout(9000)});
+  if(!res.ok)throw Error("HTTP "+res.status);
+  const fresh=parseQuotes(new TextDecoder("gb18030").decode(await res.arrayBuffer()));
+  for(const [code,value] of Object.entries(fresh))if(!quotes[code]||value.stamp>=quotes[code].stamp)quotes[code]=value;
+  return Object.keys(fresh).length===2;
+ }catch{return false}
+}
+function render(){
+ const renderQuote=(code,id,tid,decimals)=>{
+  const q=quotes[code];if(q){
+    el(id).textContent=fmt(q.price,decimals)+(code==="510300"?" 元":" 点");
+    el(tid).textContent=quoteStamp(q.stamp)+" 北京时间"+(q.change===null?"":" · "+(q.change>0?"+":"")+q.change.toFixed(2)+"%");
+  }else if(code==="000300"&&official){
+    el(id).textContent=fmt(official.close,2)+" 点";
+    el(tid).textContent=official.date+" 官方收盘（公开行情未获取）";
+  }else{
+    el(id).textContent="—";el(tid).textContent="行情暂不可用";
+  }
+ };
+ renderQuote("000300","momoIndexQuote","momoIndexTime",2);
+ renderQuote("510300","momoETFQuote","momoETFTime",3);
+ const p=official?.pe_ttm;
+ const z=positive(p)?p<=12?"buy":p>=16?"sell":"hold":null;
+ el("momoPE").textContent=positive(p)?p.toFixed(2)+" 倍":"—";
+ el("momoPETime").textContent=official?official.date+" 中证指数官方收盘估值":"官方估值未获取";
+ for(const b of document.querySelectorAll(".momo-bands [data-zone]")) b.setAttribute("aria-current",String(b.dataset.zone===z));
+ el("momoZone").textContent=z==="buy"?"买入区":z==="sell"?"卖出区":z==="hold"?"维持区":"待核实";
+ el("momoSignal").textContent=z==="buy"?"空仓：次交易日收盘买入；持仓不重复买":z==="sell"?"持仓：次交易日收盘卖出；空仓继续等待":z==="hold"?"持仓继续持有；空仓继续等待":"缺少有效PE，不发新信号";
+ let note=positive(p)?(z==="hold"?"距买入线 "+(p-12).toFixed(2)+" 倍；距卖出线 "+(16-p).toFixed(2)+" 倍。":z==="buy"?"已达到买入估值条件。":"已达到卖出估值条件。"):"";
+ const quoteDate=quotes["000300"]?dateStamp(quotes["000300"].stamp):null;
+ if(official&&quoteDate&&quoteDate>official.date)note+=" 行情已更新至 "+quoteDate+"；当日官方收盘PE尚未发布，以上区间仅据 "+official.date+" 的估值，不生成当日新信号。";
+ el("momoGap").textContent=note;
+}
+async function refresh(){
+ el("momoRefresh").disabled=true;el("momoRefreshStatus").textContent="读取公开行情和最新官方收盘估值…";
+ try{
+  const [a,b]=await Promise.all([fetchOfficial(),fetchQuotes()]);
+  render();
+  el("momoRefreshStatus").textContent=a&&b?"已刷新 · 行情与估值日期见下方":a?"估值已刷新，部分报价不可用；保留原日期":b?"报价已刷新，估值暂不可用或仅保留上次数据":"刷新失败；保留上次已核实数据与日期";
+ }finally{el("momoRefresh").disabled=false}
+}
+el("momoRefresh").addEventListener("click",refresh);refresh();
+})();
+</script>
 <script>
 "use strict";
 const byId=id=>document.getElementById(id);

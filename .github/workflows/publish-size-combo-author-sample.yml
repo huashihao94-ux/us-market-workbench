@@ -1,0 +1,49 @@
+name: Publish December size-combo author sample (one-time)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-size-combo-author-sample.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-size-combo-author-sample
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Encrypt author historical sample with existing viewer key and verify round trip
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          node <<'JS'
+          const fs=require('fs'),c=require('crypto'),assert=require('assert');
+          const password=process.env.WORKBENCH_DATA_KEY;
+          assert(password,'Existing viewer key not configured');
+          const from64=s=>Buffer.from(s,'base64');
+          const decode=x=>{let buf=from64(x.ciphertext);let cipher=c.createDecipheriv('aes-256-gcm',c.pbkdf2Sync(password,from64(x.salt),600000,32,'sha256'),from64(x.iv));cipher.setAuthTag(buf.subarray(-16));return JSON.parse(Buffer.concat([cipher.update(buf.subarray(0,-16)),cipher.final()]));};
+          const old=decode(JSON.parse(fs.readFileSync('private-smallcap-v2-target.enc.json','utf8')));
+          assert(old.mode==='author_v2_monthly_targets_only' && old.stocks.length===20);
+          const small=[["000913","钱江摩托"],["603689","皖天然气"],["002616","长青集团"],["002479","富春环保"],["603600","永艺股份"],["600351","亚宝药业"],["603153","上海建科"],["601518","吉林高速"],["605050","福然德"],["603967","中创物流"],["000411","英特集团"],["002758","浙农股份"],["300470","中密控股"],["600300","维维股份"],["601968","宝钢包装"],["001218","丽臣实业"],["603408","建霖家居"],["600526","菲达环保"],["603018","华设集团"],["603214","爱婴室"]],large=[["601857","中国石油"],["601088","中国神华"],["601398","工商银行"],["601998","中信银行"],["000333","美的集团"],["600938","中国海油"],["600036","招商银行"],["002415","海康威视"],["600941","中国移动"],["601728","中国电信"]];
+          const group=(v)=>v.map(([code,name],i)=>({rank:i+1,code:code+(code.startsWith('6')?'.SH':'.SZ'),name}));
+          const data={mode:'author_size_combo_sample_only',signal:'20261130',execution:'20261201',source:'author guide page 6; independently matched 20/20 and 10/10 in replay 51242489172',small:group(small),large:group(large)};
+          assert(data.small.length===20&&data.large.length===10&&new Set([...data.small,...data.large].map(x=>x.code)).size===30);
+          const salt=c.randomBytes(16),iv=c.randomBytes(12),key=c.pbkdf2Sync(password,salt,600000,32,'sha256'),cipher=c.createCipheriv('aes-256-gcm',key,iv);
+          const ciphertext=Buffer.concat([cipher.update(Buffer.from(JSON.stringify(data))),cipher.final(),cipher.getAuthTag()]);
+          const b=v=>v.toString('base64'), envelope={version:1,iterations:600000,salt:b(salt),iv:b(iv),ciphertext:b(ciphertext)};
+          assert.deepStrictEqual(decode(envelope),data);
+          fs.writeFileSync('private-size-combo-author-sample.enc.json',JSON.stringify(envelope)+'\n');
+          console.log('Viewer key compatible; 20 small plus 10 large historical author sample encrypted and round-trip verified.');
+          JS
+      - name: Publish encrypted sample only
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add private-size-combo-author-sample.enc.json
+          git commit -m 'ci: publish encrypted December 2026 size-combo author sample'
+          git pull --rebase origin main
+          git push origin HEAD:main

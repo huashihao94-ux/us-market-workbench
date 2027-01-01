@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>A股月度小市值观察池</title>
+<title>A股多因子策略中心</title>
 <style>
 :root{color-scheme:dark;--bg:#101824;--panel:#182434;--border:#35465d;--ink:#edf4fb;--muted:#a9bdd1;--accent:#84e2ca}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
@@ -17,39 +17,35 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <link rel="stylesheet" href="investment-nav.css?v=20261218-navigation2"></head>
 <body><header class="iw-shell" id="iw-shell"><div class="iw-top"><a class="iw-brand" href="workbench.html">投资工作台</a><nav class="iw-primary" aria-label="一级投资导航"><a href="a-share.html" class="current" aria-current="true">A股股票</a><a href="workbench.html">美股股票</a><a href="etf.html">ETF</a><a href="backend.html">后台</a></nav><div class="iw-actions"></div></div><nav class="iw-secondary" aria-label="当前市场功能"><a href="a-share.html">股息观察池</a><a href="a-share-sentiment.html">市场数据中心</a><a href="smallcap-observer.html" class="current" aria-current="page">中小盘多因子</a></nav></header><main>
 
-<h1>A 股月度小市值观察池</h1>
-<p>基于真实历史行情的观察版。正式 PDF V2 名单和仓位需完成数据口径复核。</p>
+<h1>A股多因子策略中心</h1>
+<p>作者前后发布的两套策略；原版20股动态仓位作为当前组合的多因子部分。</p>
 <section class="panel">
- <div class="controls"><label for="password">私人快照</label><input id="password" type="password" autocomplete="off" placeholder="沿用工作台查看密码"><button id="unlock" type="button">解锁并刷新</button></div>
+ <div class="controls"><label for="password">原版策略名单</label><input id="password" type="password" autocomplete="off" placeholder="沿用工作台查看密码"><button id="unlock" type="button">解锁并刷新</button></div>
  <p id="state" role="status">等待解锁。</p>
 </section>
-<section class="panel" id="monthPanel" hidden>
- <div class="controls"><label for="month">月末信号</label><select id="month"></select><small id="execution"></small></div>
- <div class="tiles" id="metrics"></div>
- <p id="allocationNote">解锁后可查看每只股票的观察权重。</p>
+<section class="panel" id="a-smallcap-original" aria-labelledby="a-smallcap-original-title">
+<h2 id="a-smallcap-original-title">旧版 · A股小盘多因子（20股动态仓位）</h2>
+<p>每月底选出20只小盘股票，按作者V2规则调整子账户股票仓位（20%–100%），次月首个交易日执行。</p>
+<p id="v2CurrentPublicStatus">最近已发布：2026-11-30信号，2026-12-01计划调仓，20只目标股已核验；名单及模型目标仓位解锁后查看。2027年1月新一期尚未发布。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50196079975">核验记录</a></p>
+<section class="panel" id="v2CurrentTargets" hidden><h2>旧版20股 · 最近一期目标名单（2026年12月）</h2><p id="v2CurrentDates"></p><p id="v2CurrentSizing" hidden></p><p>此为模型目标，不是实际成交记录。</p><ol id="v2CurrentList"></ol></section>
+<p><small>按作者规则，信号日后下一交易日收盘模拟成交；停牌、收盘涨停或当日复权涨幅超过10%时延后尝试买入。模型名单不代表实际成交。</small></p>
 </section>
-<section class="panel" id="listPanel" hidden>
- <h2>20 只观察名单</h2>
- <p>按红利、复合价值、低波动和行业内规模排名。点开个股理由可查看四项分位。</p>
- <div class="scroll"><table>
- <thead><tr><th>排名</th><th>股票</th><th>观察权重<br>占总资产</th><th>行业</th><th>综合分</th><th>入选理由</th></tr></thead><tbody id="stocks"></tbody>
- </table></div>
+<section class="panel" id="a-size-combo-new" aria-labelledby="a-size-combo-title">
+<h2 id="a-size-combo-title">新版 · A股大小盘多因子（30股等权）</h2>
+<p>20只小盘股＋10只大盘股，各股目标权重约3.33%，总目标仓位100%。月底选股、次月第一个交易日调仓；不采用旧版动态仓位。</p>
+<p><small>2026-11-30作者样例名单实测匹配30/30；此处为已完成历史研究的备选策略，尚未接入实时目标名单，不作为当前组合调仓依据。</small></p>
 </section>
-<section class="panel">
- <h2>什么时候看 · 买入价怎么定</h2>
- <p>每月末生成名单和仓位。平时看名单无需每天刷新。PDF 只在换仓和追踪未成交订单时按交易日处理，月中沿用原名单与目标仓位。本模块自动更新暂已暂停，刷新只读取已发布一期。</p>
- <p>PDF 按信号日后的下一交易日收盘价模拟成交，没有为单只股票设定建议买入价。停牌、收盘涨停或当日复权涨幅超过 10% 时，按规则延后尝试买入。</p>
+<section class="panel" id="a-author-comparison" aria-labelledby="a-author-comparison-title">
+<style>#a-author-comparison .strategy-comparison{width:100%;min-width:0;table-layout:fixed;font-size:15px;font-variant-numeric:tabular-nums}#a-author-comparison .strategy-comparison th,#a-author-comparison .strategy-comparison td{padding:11px 5px;text-align:right;white-space:nowrap}#a-author-comparison .strategy-comparison th:first-child,#a-author-comparison .strategy-comparison td:first-child{width:36%;text-align:left;white-space:normal;overflow-wrap:anywhere}#a-author-comparison .strategy-comparison tr.primary{background:#18453d;color:#d5f5e3;font-weight:700}#a-author-comparison .strategy-comparison th{font-size:13px}@media(max-width:600px){#a-author-comparison .strategy-comparison{font-size:12px}#a-author-comparison .strategy-comparison th{font-size:11px}#a-author-comparison .strategy-comparison th,#a-author-comparison .strategy-comparison td{padding:10px 2px}}</style>
+<h2 id="a-author-comparison-title">两套策略历史回测对比</h2>
+<p><strong>2014-01-02 至 2026-11-27</strong> · 3,137个交易日</p>
+<table class="strategy-comparison"><thead><tr><th>策略</th><th>年化收益</th><th>最大回撤</th><th>夏普率</th></tr></thead><tbody>
+<tr class="primary"><td>旧版20股动态</td><td>22.58%</td><td>-35.49%</td><td>1.247</td></tr>
+<tr><td>新版30股等权</td><td>19.23%</td><td>-39.62%</td><td>1.020</td></tr>
+</tbody></table>
+<p><small>以上为真实历史数据复现，同一结束日期、夏普无风险利率0。历史回测不代表未来收益。<a href="https://github.com/huashihao94-ux/us-market-workbench/blob/research/ashare-size-combo-20261223/research/size-combo-final-comparison.md">完整回测报告</a></small></p>
 </section>
-<section class="panel">
- <h2>数据覆盖与 V2 差异</h2>
- <p id="comparison">正式名单和仓位尚待输入数据验收。</p>
- <p id="coverage">尚未读取运行审计。</p>
- <ul id="gaps"></ul>
-</section>
-<section class="panel"><h2>接口样本与历史数据维护（独立于上方连续回测验收）</h2><p id="v2Validation">读取算法与真实数据验收结果…</p><p id="v2Remeasurement">读取真实行情重算结果…</p><p id="v2BulkProgress">读取批量历史数据采集进度…</p><a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-bulk.yml" target="_blank" rel="noopener">查看历史数据批量采集</a><ul id="v2Blockers"></ul><button type="button" id="reloadV2">刷新验收状态</button> <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-validation.yml" target="_blank" rel="noopener">查看实际运行记录</a></section>
 </main>
-<p id="v2CurrentPublicStatus">作者 V2：2026-11-30 信号对应 2026-12-01 的 20 只目标股已核验；名单需解锁，正式总仓位及实际成交不在此项核验范围。<a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/50196079975">核验记录</a></p>
-<section class="panel" id="v2CurrentTargets" hidden><h2>作者 V2 · 12 月目标选股</h2><p id="v2CurrentDates"></p><p id="v2CurrentSizing" hidden></p><p>此为模型目标，不是实际成交记录。</p><ol id="v2CurrentList"></ol></section>
 
 <section class="panel" id="a-share-momo-portfolio" aria-labelledby="a-share-momo-title">
 <style>
@@ -96,8 +92,8 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 @media(max-width:1100px){#a-share-momo-portfolio{margin-left:18px;margin-right:18px}}
 @media(max-width:650px){#a-share-momo-portfolio .portfolio-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#a-share-momo-portfolio .portfolio-grid{gap:8px}#a-share-momo-portfolio .tile{padding:9px 8px}}
 </style>
-<h2 id="a-share-momo-title">独立组合策略 · A股动态多因子 + 沪深300（MOMO 12倍）</h2>
-<p>收益与回撤折中方案 · 固定研究配比，不改变上方原有多因子策略。</p>
+<h2 id="a-share-momo-title">独立组合策略 · 旧版20股动态小盘多因子 + 沪深300（MOMO 12倍）</h2>
+<p>本组合明确采用上方<strong>旧版20股动态小盘多因子</strong>作为62%的子账户，不使用新版30股大小盘等权策略。</p>
 <div class="portfolio-capital">
 <label for="portfolioCapital">总投资资金（人民币元）</label>
 <input id="portfolioCapital" type="text" inputmode="decimal" value="1,000,000" maxlength="24" autocomplete="off" aria-describedby="portfolioCapitalNote" placeholder="例如 1000000">
@@ -175,6 +171,28 @@ input,button,select{font:inherit;background:#111c2c;color:var(--ink);border:1px 
 <p>满仓年化 30.91%，全期最大回撤 -48.72%。动态仓位年化 23.32%，全期最大回撤 -37.54%。</p>
 <details><summary>逐年收益与年内最大回撤（2026年截至11月底）</summary><div style="overflow:auto"><table><thead><tr><th>年份</th><th>满仓收益</th><th>满仓回撤</th><th>动态收益</th><th>动态回撤</th></tr></thead><tbody><tr><th>2014</th><td>62.55%</td><td>-11.92%</td><td>61.54%</td><td>-8.56%</td></tr><tr><th>2015</th><td>109.14%</td><td>-48.72%</td><td>55.95%</td><td>-23.58%</td></tr><tr><th>2016</th><td>20.84%</td><td>-27.42%</td><td>15.59%</td><td>-11.12%</td></tr><tr><th>2017</th><td>-10.85%</td><td>-22.00%</td><td>-13.64%</td><td>-21.28%</td></tr><tr><th>2018</th><td>-19.17%</td><td>-31.06%</td><td>-14.51%</td><td>-26.43%</td></tr><tr><th>2019</th><td>43.59%</td><td>-20.06%</td><td>34.69%</td><td>-12.75%</td></tr><tr><th>2020</th><td>36.58%</td><td>-13.62%</td><td>26.32%</td><td>-13.73%</td></tr><tr><th>2021</th><td>48.66%</td><td>-10.05%</td><td>42.05%</td><td>-9.09%</td></tr><tr><th>2022</th><td>16.20%</td><td>-23.03%</td><td>6.90%</td><td>-11.62%</td></tr><tr><th>2023</th><td>93.31%</td><td>-16.43%</td><td>73.52%</td><td>-15.34%</td></tr><tr><th>2024</th><td>17.50%</td><td>-34.15%</td><td>16.84%</td><td>-13.78%</td></tr><tr><th>2025</th><td>62.16%</td><td>-12.53%</td><td>39.63%</td><td>-8.72%</td></tr><tr><th>2026</th><td>-12.35%</td><td>-31.57%</td><td>-4.78%</td><td>-21.68%</td></tr></tbody></table></div></details>
 <p><a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/49993485237">查看成交修正对照日志</a> · <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/runs/49993233813">查看送转证据重算进度</a></p></section>
+<details id="a-legacy-observation"><summary>早期简化观察及技术维护记录（非作者选股策略，不作为调仓依据）</summary>
+<section class="panel" id="monthPanel" hidden>
+ <div class="controls"><label for="month">月末信号</label><select id="month"></select><small id="execution"></small></div>
+ <div class="tiles" id="metrics"></div>
+ <p id="allocationNote">解锁后可查看每只股票的观察权重。</p>
+</section><section class="panel" id="listPanel" hidden>
+ <h2>20 只观察名单</h2>
+ <p>按红利、复合价值、低波动和行业内规模排名。点开个股理由可查看四项分位。</p>
+ <div class="scroll"><table>
+ <thead><tr><th>排名</th><th>股票</th><th>观察权重<br>占总资产</th><th>行业</th><th>综合分</th><th>入选理由</th></tr></thead><tbody id="stocks"></tbody>
+ </table></div>
+</section><section class="panel">
+ <h2>什么时候看 · 买入价怎么定</h2>
+ <p>每月末生成名单和仓位。平时看名单无需每天刷新。PDF 只在换仓和追踪未成交订单时按交易日处理，月中沿用原名单与目标仓位。本模块自动更新暂已暂停，刷新只读取已发布一期。</p>
+ <p>PDF 按信号日后的下一交易日收盘价模拟成交，没有为单只股票设定建议买入价。停牌、收盘涨停或当日复权涨幅超过 10% 时，按规则延后尝试买入。</p>
+</section><section class="panel">
+ <h2>数据覆盖与 V2 差异</h2>
+ <p id="comparison">正式名单和仓位尚待输入数据验收。</p>
+ <p id="coverage">尚未读取运行审计。</p>
+ <ul id="gaps"></ul>
+</section><section class="panel"><h2>接口样本与历史数据维护（独立于连续回测验收）</h2><p id="v2Validation">读取算法与真实数据验收结果…</p><p id="v2Remeasurement">读取真实行情重算结果…</p><p id="v2BulkProgress">读取批量历史数据采集进度…</p><a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-bulk.yml" target="_blank" rel="noopener">查看历史数据批量采集</a><ul id="v2Blockers"></ul><button type="button" id="reloadV2">刷新验收状态</button> <a href="https://github.com/huashihao94-ux/us-market-workbench/actions/workflows/smallcap-v2-validation.yml" target="_blank" rel="noopener">查看实际运行记录</a></section>
+</details>
 </details>
 
 <script id="portfolio-capital-script">
@@ -406,15 +424,15 @@ async function unlock(){
  const password=byId("password").value||stored;
  if(!password){byId("state").textContent="请输入现有工作台查看密码。";return;}
  byId("unlock").disabled=true;
- byId("state").textContent="正在读取加密观察名单…";
+ byId("state").textContent="正在读取加密策略名单…";
  try{
   const d=await decrypt(await fetchJson("private-smallcap-observer.enc.json"),password);
   unlocked=true;
   setMonths(d.months);
   try{sessionStorage.setItem(sessionKey,password)}catch{}
   byId("password").value="";
-  byId("state").textContent="已解锁。最新信号日 "+months[0].signal+"。";
   await showV2Targets(password);
+  byId("state").textContent=byId("v2CurrentTargets").hidden?"已解锁，但旧版作者V2目标名单未成功读取。":"已解锁旧版作者V2名单（2026年12月）。";
   render();
  }catch(error){byId("state").textContent=error.message;}
  finally{byId("unlock").disabled=false;}

@@ -1,0 +1,88 @@
+name: One-time common monthly Buffett comparison
+on:
+  push:
+    branches: [research/buffett-kold-monthly-20270102]
+    paths: [.github/workflows/buffett-kold-monthly-once.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  long_monthly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'duckdb>=1.3,<2' cryptography pandas_market_calendars
+      - name: Restore privately authenticated source archives and existing monthly results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/factor-10y"
+          mkdir -p "$root"
+          restore_input() {
+            local run="$1" name="$2" member="$3" dest="$4" id
+            gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion' | grep -Fx success
+            id=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -er --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|if length==1 then .[0].id else error("missing archive") end')
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$root/input.zip"
+            unzip -p "$root/input.zip" "$member" > "$root/$dest"
+            test -s "$root/$dest"
+            rm "$root/input.zip"
+          }
+          restore_input 49970196711 us-author-last-trade-replay private-factor-replay.enc prior.enc
+          restore_input 49108154412 sharadar-encrypted-funds funds.enc funds.enc
+      - name: Compute only 176 shared months from frozen returns and actual ETF prices
+        env:
+          WORKBENCH_DATA_KEY: ${{ secrets.WORKBENCH_DATA_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export PYTHONPATH="$PWD/scripts"
+          cat > "$RUNNER_TEMP/factor-10y/compare.py" <<'PYCODE'
+          import sys,json,pathlib,math,statistics,duckdb
+          from sharadar_private_read import restore,attach
+          from sharadar_factor_replay import monthly_rf
+          root=pathlib.Path(sys.argv[1])
+          restore(root/'prior.enc',root/'prior.json')
+          prior=json.loads((root/'prior.json').read_text()); (root/'prior.json').unlink()
+          curve=prior['metrics']['triple']['curve']
+          months=[x['month'] for x in curve]; nav=[1.]+[float(x['nav']) for x in curve]
+          assert len(months)==312 and months[0]=='2000-07' and months[-1]=='2026-06'
+          i=months.index('2011-11'); m=months[i:]; assert len(m)==176
+          f=[b/a-1 for a,b in zip(nav,nav[1:])][i:]
+          rf,status=monthly_rf(m); assert all(x in rf for x in m)
+          db=duckdb.connect(); db.execute("SET memory_limit='2GB'"); db.execute("SET threads=2"); attach(db,root,'funds')
+          prices={}
+          rows=db.execute("""SELECT ticker,substr(cast(date as varchar),1,7) AS mon, arg_max(try_cast(closeadj as double),date) AS price FROM funds WHERE ticker in ('KOLD','SPY') AND date BETWEEN '2011-10-01' AND '2026-06-30' GROUP BY ticker,mon""").fetchall()
+          for t,mon,p in rows: prices[t,mon]=float(p)
+          months0=['2011-10']+m
+          assert all((t,mon) in prices for t in ('KOLD','SPY') for mon in months0)
+          k=[prices['KOLD',b]/prices['KOLD',a]-1 for a,b in zip(months0,months0[1:])]
+          s=[prices['SPY',b]/prices['SPY',a]-1 for a,b in zip(months0,months0[1:])]
+          def rebalance(vals,w):
+              total=sum(vals); after=total
+              for _ in range(12): after=total-.0005*sum(abs(wi*after-vi) for wi,vi in zip(w,vals))
+              return [wi*after for wi in w]
+          def sim(w):
+              vals=list(w); prev=1.; out=[]
+              for j,r in enumerate(zip(s,f,k)):
+                  vals=[v*(1+x) for v,x in zip(vals,r)]
+                  if j<len(m)-1: vals=rebalance(vals,w)
+                  n=sum(vals);out.append(n/prev-1);prev=n
+              return out
+          def stats(r):
+              n=peak=1.;dd=0.
+              for x in r:
+                  n*=1+x;peak=max(n,peak);dd=min(dd,n/peak-1)
+              exc=[x-float(rf[t]) for t,x in zip(m,r)]
+              return dict(cagr=n**(12/len(r))-1,mdd=dd,sharpe=statistics.mean(exc)/statistics.stdev(exc)*math.sqrt(12),mean_excess=statistics.mean(exc)*12)
+          print('BUFFETT_COMPARISON_RESULT='+json.dumps({'months':len(m),'start':m[0],'end':m[-1],'pure3':stats(f),'95_5':stats(sim([0,.95,.05])),'70_25_5':stats(sim([.7,.25,.05])),'SPY':stats(s)},allow_nan=False))
+          PYCODE
+          python "$RUNNER_TEMP/factor-10y/compare.py" "$RUNNER_TEMP/factor-10y"
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/factor-10y"
+
